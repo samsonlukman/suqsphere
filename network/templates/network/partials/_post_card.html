@@ -1,0 +1,62 @@
+{% load static %}
+<div class="card shadow-sm mb-3" id="post-{{ post.id }}">
+    <div class="card-body">
+        <div class="d-flex align-items-center mb-3">
+            <a href="{% url 'profile' user_id=post.user.id %}">
+                {% if post.user.profile_pics %}
+                    <img src="{{ post.user.profile_pics.url }}" alt="{{ post.user.username }}" class="profile-pic-post me-3">
+                {% else %}
+                    <i class="bi bi-person-circle fs-1 me-3 text-muted"></i>
+                {% endif %}
+            </a>
+            <div>
+                <a href="{% url 'profile' user_id=post.user.id %}" class="text-decoration-none text-dark fw-bold">{{ post.user.first_name }} {{ post.user.last_name }}</a>
+                <div class="text-muted small"><a href="{% url 'post_content' post_id=post.id %}" class="text-decoration-none text-muted">{{ post.timestamp|timesince }} ago</a></div>
+            </div>
+            
+            {% if post.user == request.user %}
+                <div class="dropdown ms-auto">
+                    <button class="btn btn-light btn-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><a class="dropdown-item" href="#">Edit</a></li>
+                        <li><a class="dropdown-item" href="#" onclick="deletePost({{ post.id }}); return false;">Delete</a></li>
+                    </ul>
+                </div>
+            {% endif %}
+        </div>
+        
+        <p class="card-text">{{ post.postContent }}</p>
+    </div>
+
+    {% if post.post_images.all %}
+        <div id="carousel-{{ post.id }}" class="carousel slide" data-bs-ride="carousel">
+            <div class="carousel-inner">
+                {% for image in post.post_images.all %}
+                    <div class="carousel-item {% if forloop.first %}active{% endif %}">
+                        <img src="{{ image.post_image.url }}" class="d-block w-100 card-post-image" alt="Post image">
+                    </div>
+                {% endfor %}
+            </div>
+            {% if post.post_images.all|length > 1 %}
+                <button class="carousel-control-prev" type="button" data-bs-target="#carousel-{{ post.id }}" data-bs-slide="prev">
+                    <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+                    <span class="visually-hidden">Previous</span>
+                </button>
+                <button class="carousel-control-next" type="button" data-bs-target="#carousel-{{ post.id }}" data-bs-slide="next">
+                    <span class="carousel-control-next-icon" aria-hidden="true"></span>
+                    <span class="visually-hidden">Next</span>
+                </button>
+            {% endif %}
+        </div>
+    {% endif %}
+
+    {% include "network/partials/_reactions.html" with post=post %}
+
+    <div class="card-footer bg-white border-top-0 pt-0">
+        {% with all_comments=comments|default:post.postComment.all %}
+            {% include "network/partials/_comment_section.html" with post=post all_comments=all_comments %}
+        {% endwith %}
+    </div>
+</div>

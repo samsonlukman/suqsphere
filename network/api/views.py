@@ -938,6 +938,22 @@ class CustomPasswordResetView(PasswordResetView):
         return JsonResponse({"detail": "Password reset email sent."}, status=200)
 
 
+class FeedbackListCreateView(generics.ListCreateAPIView):
+    queryset = Feedback.objects.all()
+    serializer_class = FeedbackSerializer
+
+@api_view(['POST'])
+def submit_feedback(request):
+    serializer = FeedbackSerializer(data=request.data)
+    if serializer.is_valid():
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+def feedback_template_view(request):
+    feedbacks = Feedback.objects.all()
+    return render(request, 'feedback/feedback_list.html', {'feedbacks': feedbacks})
+
 class CustomPasswordResetDoneView(PasswordResetDoneView):
     template_name = 'registration/password_reset_done.html'
 

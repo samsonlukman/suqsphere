@@ -143,3 +143,23 @@ admin.site.register(Review)
 admin.site.register(DeviceToken)
 admin.site.register(Notification)
 admin.site.register(CompletedPurchase)
+
+#AIFEEDBACK
+@admin.register(Feedback)
+class FeedbackAdmin(admin.ModelAdmin):
+    list_display = ['id', 'prompt_preview', 'response_preview', 'user_feedback_preview', 'created_at']
+    list_filter = ['created_at']
+    search_fields = ['prompt', 'response', 'user_feedback']
+    readonly_fields = ['created_at']
+    
+    def prompt_preview(self, obj):
+        return obj.prompt[:50] + '...' if len(obj.prompt) > 50 else obj.prompt
+    prompt_preview.short_description = 'Prompt'
+    
+    def response_preview(self, obj):
+        return obj.response[:50] + '...' if len(obj.response) > 50 else obj.response
+    response_preview.short_description = 'Response'
+    
+    def user_feedback_preview(self, obj):
+        return obj.user_feedback[:50] + '...' if len(obj.user_feedback) > 50 else obj.user_feedback
+    user_feedback_preview.short_description = 'Feedback'

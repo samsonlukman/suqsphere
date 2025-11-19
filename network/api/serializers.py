@@ -373,3 +373,9 @@ class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
         fields = '__all__'  
+
+class FeedbackSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Feedback
+        fields = ['id', 'prompt', 'response', 'user_feedback', 'created_at']
+        read_only_fields = ['id', 'created_at']

@@ -1,0 +1,206 @@
+{% extends "network/layout.html" %}
+{% load static %}
+
+
+
+{% block body %}
+    <div class="login-page-wrapper">
+        <div class="login-page-container">
+            
+            <div class="background-image-section">
+                <div class="logo-section">
+                    <img src="/media/skins/suqs.png" alt="Suqsphere Logo" class="logo-image">
+                    <span class="logo-text">S U Q S P H E R E</span>
+                </div>
+            </div>
+
+            <div class="login-form-section">
+                <div class="login-form-content">
+                    <h2 class="login-header">Sup!</h2>
+
+                    {% if message %}
+                        <div class="error-message">{{ message }}</div>
+                    {% endif %}
+
+                    <form action="{% url 'network_login' %}" method="post">
+                        {% csrf_token %}
+                        <input class="login-input" type="text" name="username" placeholder="Username" required>
+                        <input class="login-input" type="password" name="password" placeholder="Password" required>
+                        <input class="login-button" type="submit" value="Login">
+                    </form>
+
+                    <a href="{% url 'password_reset' %}" class="forgot-password">Forgotten your password?</a>
+
+                    <p class="terms-policy-text">
+                        By signing in, you agree to our <a href="{% url 'terms' %}" class="register-link">terms</a> and <a href="{% url 'privacy_policy' %}" class="register-link">policy</a>.
+                    </p>
+                    <p class="register-prompt">
+                        Don't have an account? <a href="{% url 'network_register' %}" class="register-link">Register here.</a>
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<style>
+	/* network/styles.css (Add or replace these styles) */
+
+/* 1. Base styles and Centering */
+body, html {
+    height: 100%;
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background-color: #f0f0f0; /* Light background for the screen area outside the login box */
+}
+
+.login-page-wrapper {
+    display: flex;
+    justify-content: center; /* Center horizontally */
+    align-items: center; /* Center vertically */
+    min-height: 100vh; /* Viewport height for centering */
+    padding: 20px; /* Padding for mobile safety */
+}
+
+.login-page-container {
+    display: flex;
+    /* This will be the main login box dimensions */
+    max-width: 800px; 
+    width: 100%;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+    border-radius: 50px; /* Match the curved corners */
+    overflow: hidden; /* Important to keep the rounded corners clean */
+}
+
+/* 2. Background Image Section - Fixed Gap */
+.background-image-section {
+    /* Use explicit width for the left side (e.g., 60%) and let the right side take 40% */
+    width: 60%;
+    min-height: 500px; /* Ensure a minimum height for the box */
+    background-image: url("/media/skins/loginanimate.png");
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    padding: 20px; /* To give the logo space from the edges */
+}
+
+/* 3. Login Form Section */
+.login-form-section {
+    width: 40%; /* Explicit width to fix the gap */
+    background-color: #e5f1ff; 
+    padding: 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    /* Removed individual border-radius settings as 'overflow: hidden' on the container handles it */
+}
+
+/* 4. Logo Styling */
+.logo-section {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    display: flex;
+    align-items: center;
+    background-color: rgba(0,0,0,0.5); 
+    padding: 5px 10px; 
+    border-radius: 5px;
+}
+
+.logo-image {
+    width: 24px; /* Adjust size as needed */
+    height: 24px;
+    margin-right: 5px;
+}
+
+.logo-text {
+    color: white; 
+    font-size: 1.2em; 
+    font-weight: bold;
+}
+
+/* General Form Styles (kept from original) */
+.login-form-content {
+    width: 100%;
+    max-width: 300px;
+    text-align: center;
+}
+
+.login-header {
+    font-size: 3em;
+    margin-bottom: 30px;
+    color: #333;
+}
+
+.login-input {
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 20px;
+    border: 1px solid #ccc;
+    border-radius: 20px;
+    box-sizing: border-box;
+    font-size: 1em;
+}
+
+.login-button {
+    width: 100%;
+    padding: 10px;
+    background-color: #6c757d;
+    color: white;
+    border: none;
+    border-radius: 20px;
+    cursor: pointer;
+    font-size: 1.1em;
+    margin-top: 10px;
+}
+
+.login-button:hover {
+    background-color: #5a6268;
+}
+
+.forgot-password, .register-link {
+    font-size: 0.9em;
+    margin-top: 10px;
+    color: #007bff;
+    text-decoration: none;
+}
+
+.terms-policy-text, .register-prompt {
+    font-size: 0.8em; 
+    color: #6c757d;
+    margin-top: 20px;
+}
+
+.error-message {
+    color: red; 
+    margin-bottom: 15px;
+}
+
+/* 5. Mobile Responsiveness */
+@media (max-width: 768px) {
+    .login-page-wrapper {
+        align-items: flex-start; /* Start from the top on small screens */
+    }
+
+    .login-page-container {
+        flex-direction: column; /* Stack sections vertically */
+        border-radius: 20px; /* Smoother curves on mobile */
+        max-width: 100%;
+    }
+
+    .background-image-section {
+        width: 100%;
+        min-height: 200px; /* Smaller visual area on mobile */
+        border-top-left-radius: 20px;
+        border-top-right-radius: 20px;
+        border-bottom-left-radius: 0;
+    }
+
+    .login-form-section {
+        width: 100%;
+        border-radius: 0 0 20px 20px; /* Curved bottom corners */
+        padding: 30px 20px;
+    }
+}
+</style>
+{% endblock %}

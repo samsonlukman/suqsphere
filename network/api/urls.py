@@ -10,6 +10,7 @@ router = DefaultRouter()
 # Register the ReviewViewSet with the router
 router.register(r'reviews', ReviewViewSet, basename='review')
 
+
 urlpatterns = [
     path('index', IndexView.as_view(), name='api_index'),
     path('random-posts', RandomPostsView.as_view(), name='api_random-posts'),
@@ -31,7 +32,11 @@ urlpatterns = [
     path('notifications', NotificationListView.as_view(), name='notifications'),
     path('notifications/<int:notification_id>/mark-read/', mark_notification_read, name='api_notification-mark-read'),
 
-
+    path('feedback/', views.FeedbackListCreateView.as_view(), name='feedback-list'),
+    path('feedback-submit/', views.submit_feedback, name='submit-feedback'),
+    
+    # Template view
+    path('ai-feedback/', views.feedback_template_view, name='ai-feedback-list'),
     path('login/', LoginView.as_view(), name='api_login'),
     path('logout/', LogoutView.as_view(), name='logout_functional_api'),
     path('password-reset/', CustomPasswordResetView.as_view(), name='password_reset'),

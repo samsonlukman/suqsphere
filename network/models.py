@@ -666,3 +666,17 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.notification_type} -> {self.recipient}"
+
+
+#KnowislamAI
+class Feedback(models.Model):
+    prompt = models.TextField()
+    response = models.TextField()
+    user_feedback = models.TextField()
+    created_at = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"Feedback {self.id} - {self.created_at.strftime('%Y-%m-%d %H:%M')}"

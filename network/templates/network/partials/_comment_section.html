@@ -1,0 +1,34 @@
+<div class="collapse" id="comment-section-{{ post.id }}">
+    <hr class="my-2">
+    <div class="comment-list mb-3" id="comment-list-{{ post.id }}">
+        {% for comment in all_comments|slice:":3" %} <div class="d-flex mb-2" id="comment-{{ comment.id }}">
+                <a href="{% url 'profile' user_id=comment.author.id %}">
+                    {% if comment.author.profile_pics %}
+                        <img src="{{ comment.author.profile_pics.url }}" alt="{{ comment.author.username }}" class="profile-pic-comment me-2" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
+                    {% else %}
+                        <i class="bi bi-person-circle fs-3 me-2 text-muted"></i>
+                    {% endif %}
+                </a>
+                <div class="bg-light rounded p-2 flex-grow-1">
+                    <a href="{% url 'profile' user_id=comment.author.id %}" class="text-decoration-none text-dark fw-bold small">{{ comment.author.username }}</a>
+                    <p class="mb-0 small">{{ comment.message }}</p>
+                </div>
+            </div>
+        {% endfor %}
+        {% if all_comments.count > 3 %}
+            <a href="{% url 'post_content' post_id=post.id %}" class="small text-decoration-none">View all {{ all_comments.count }} comments</a>
+        {% endif %}
+    </div>
+
+    <form onsubmit="handleComment(event, {{ post.id }})">
+        <div class="d-flex">
+            {% if request.user.profile_pics %}
+                <img src="{{ request.user.profile_pics.url }}" alt="{{ request.user.username }}" class="profile-pic-comment me-2" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
+            {% else %}
+                <i class="bi bi-person-circle fs-3 me-2 text-muted"></i>
+            {% endif %}
+            <input type="text" class="form-control form-control-sm" id="comment-input-{{ post.id }}" placeholder="Write a comment..." required>
+            <button type="submit" class="btn btn-primary btn-sm ms-2">Post</button>
+        </div>
+    </form>
+</div>
