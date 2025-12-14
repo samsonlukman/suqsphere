@@ -21,6 +21,7 @@ load_dotenv()
 def send_ai_motivation_notifications():
     """Send motivational AI messages to all users at 9 AM daily."""
     users = User.objects.all()
+    print(f"🌅 Starting AI motivation notifications for {users.count()} users...")
     for user in users:
         try:
             prompt = (
@@ -28,6 +29,7 @@ def send_ai_motivation_notifications():
                 f"about productivity, peace, or balance in life from the Qur'an and Sunnah."
             )
 
+            print(f"🤖 Generating AI message for {user.username}...")
             response = openai.ChatCompletion.create(
                 model="deepseek-chat",
                 messages=[{"role": "user", "content": prompt}],
@@ -41,13 +43,16 @@ def send_ai_motivation_notifications():
                 message=ai_message,
             )
 
-            # Send Expo push (if device token exists)
-            token_obj = getattr(user, "device_token", None)
-            if token_obj and token_obj.token:
-                send_push(token_obj.token, "🌅 Morning Motivation", ai_message)
+            # Send Expo push to all device tokens
+            device_tokens = user.device_tokens.all()
+            for token_obj in device_tokens:
+                if token_obj.token:
+                    send_push(token_obj.token, "🌅 Morning Motivation", ai_message)
 
         except Exception as e:
             print(f"⚠️ Error sending AI message to {user.username}: {e}")
+    
+    print(f"✅ Completed AI motivation notifications for {users.count()} users")
 
 
 # ============================================================
@@ -59,6 +64,9 @@ def send_market_update_notifications():
     users = User.objects.all()
     since = timezone.now() - timedelta(hours=24)
     recent_products = Product.objects.filter(created_at__gte=since).order_by("-created_at")[:5]
+    
+    print(f"🛍️ Starting market update notifications for {users.count()} users...")
+    print(f"   Found {recent_products.count()} recent products")
 
     for user in users:
         try:
@@ -75,10 +83,13 @@ def send_market_update_notifications():
                 message=market_msg,
             )
 
-            # Send Expo push (if device token exists)
-            token_obj = getattr(user, "device_token", None)
-            if token_obj and token_obj.token:
-                send_push(token_obj.token, "🛍️ SuqSphere Market", market_msg)
+            # Send Expo push to all device tokens
+            device_tokens = user.device_tokens.all()
+            for token_obj in device_tokens:
+                if token_obj.token:
+                    send_push(token_obj.token, "🛍️ SuqSphere Market", market_msg)
 
         except Exception as e:
             print(f"⚠️ Error sending market update to {user.username}: {e}")
+    
+    print(f"✅ Completed market update notifications for {users.count()} users")

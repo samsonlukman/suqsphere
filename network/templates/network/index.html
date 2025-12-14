@@ -2,217 +2,720 @@
 {% load custom_tags %}
 {% load my_filters %}
 {% load static %}
+
 {% block body %}
-
-
-<!--The create post container, border and button-->
-{% include 'network/create-post.html' %}
-
-<!-- Left Sidebar -->
-<div id="leftSidebar" class="sidebar-container">
-  {% include 'network/left-sidebar.html' %}
+<div class="main-content-wrapper">
+    <!-- Left Sidebar -->
+    <aside class="left-sidebar">
+        <div class="left-sidebar-content">
+            <!-- Quran Verse of the Day -->
+            <div class="sidebar-widget">
+                <h3>Quran Verse of the Day</h3>
+                <div class="quran-verse">
+                    "And whoever does righteous deeds, whether male or female, while being a believer - they will enter Paradise and will not be wronged even as much as the speck on a date seed."
+                </div>
+                <div class="quran-reference">- An-Nisa 4:124</div>
+            </div>
+            
+            <!-- Recent Followers -->
+            <div class="sidebar-widget">
+                <h3>Recent Followers</h3>
+                {% for follower in recent_followers %}
+                <a href="{% url 'profile' user_id=follower.id %}" class="follower-item">
+                    {% if follower.profile_pics %}
+                        <img src="{{ follower.profile_pics.url }}" class="follower-avatar" alt="{{ follower.username }}">
+                    {% else %}
+                        <img src="/media/post_image/nodp.jpg" class="follower-avatar" alt="{{ follower.username }}">
+                    {% endif %}
+                    <div class="follower-info">
+                        <div class="follower-name">{{ follower.first_name }} {{ follower.last_name }}</div>
+                        <div class="follower-handle">@{{ follower.username }}</div>
+                    </div>
+                </a>
+                {% empty %}
+                <p style="color: var(--text-light); font-size: 14px;">No recent followers</p>
+                {% endfor %}
+            </div>
+            
+            <!-- Top Posts -->
+            <div class="sidebar-widget">
+                <h3>Most Liked Posts</h3>
+                {% for top_post in top_posts %}
+                <a href="{% url 'post_content' post_id=top_post.id %}" class="top-post-item">
+                    <div class="top-post-content">{{ top_post.postContent|truncatewords:15 }}</div>
+                    <div class="top-post-likes">
+                        {% with total_likes=top_post.post_like.count|add:top_post.postLove.count|add:top_post.postHaha.count|add:top_post.postSad.count|add:top_post.postShock.count %}
+                        <i class="fas fa-heart"></i> {{ total_likes }} likes
+                        {% endwith %}
+                    </div>
+                </a>
+                {% empty %}
+                <p style="color: var(--text-light); font-size: 14px;">No posts yet</p>
+                {% endfor %}
+            </div>
+        </div>
+    </aside>
+    
+    <!-- Center Content -->
+    <main class="posts-container-wrapper">
+<!-- Feed Type Selector -->
+<div class="feed-type-selector">
+    <button class="feed-type-tab {% if feed_type == 'friends' %}active{% endif %}" 
+            data-feed-type="friends" 
+            data-url="{% url 'index' %}?feed=friends">
+        Friends
+    </button>
+    <button class="feed-type-tab {% if feed_type == 'all' %}active{% endif %}" 
+            data-feed-type="all" 
+            data-url="{% url 'index' %}?feed=all">
+        All Posts
+    </button>
 </div>
 
-<!-- Right Sidebar -->
-<div id="rightSidebar" class="sidebar-container">
-  {% include 'network/right-sidebar.html' %}
+<!-- Create Post Input -->
+<div class="create-post-container">
+    <div class="create-post-input">
+        {% if user.profile_pics %}
+            <img src="{{ user.profile_pics.url }}" class="create-post-avatar" alt="Profile">
+        {% else %}
+            <img src="/media/post_image/nodp.jpg" class="create-post-avatar" alt="Profile">
+        {% endif %}
+                <input type="text" class="create-post-field" placeholder="Share knowledge, goodness and fun..." onclick="if(typeof openModal === 'function') { openModal('postModal'); } else { document.getElementById('postModal').style.display = 'block'; }" readonly>
+    </div>
 </div>
 
-  
-
-
-
-            {% for posts in page_post %}
-            <br>
-            
-            <section class="container">
-                <br>
-                <div class="card post-card">
-                    <div class="card-body">
-                        <div class="d-flex align-items-center">
-                            {% if posts.user.profile_pics %}
-                            <a href="{% url 'profile' user_id=posts.user.id %}">
-                                <img src="{{ posts.user.profile_pics.url }}" class="rounded-circle" width="40" height="40">
-                            </a>
-                            {% else %}
-                            <a href="{% url 'profile' user_id=posts.user.id %}">
-                                <img src="/media/post_image/nodp.jpg" class="rounded-circle" width="40" height="40">
-                            </a>
-                            {% endif %}
-                            <div class="ml-3">
-                                <h5 class="card-title mb-1">
-                                    <!-- Display a link to the user's profile -->
-                                    <a class="card-title" style="text-decoration: none;" href="{% url 'profile' user_id=posts.user.id %}">
-                                        {{ posts.user.first_name|truncatechars:15 }} {{ posts.user.last_name|truncatechars:15 }}</a>
-                                </h5>
-                                <div class="mb-0">
-                                    {% if posts.user.username|length > 15 %}
-                                    <p>@{{posts.user.username | slice:":15"}}...</p>
-                                    {% else %}
-                                    <p>@{{posts.user.username}} <small class="text-muted">{{ posts.timestamp }}</small> </p>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        </div>
-                        <br>
-                        <br>
-                        <div class="card-text" id="content_{{ posts.id }}">
-                            {% for paragraph in posts.postContent|split_paragraphs|slice:":5" %} {# Limit to 5 paragraphs #}
-                            <p>{{ paragraph|urlize }}</p>
-                            {% endfor %}
-                            {% if posts.postContent|split_paragraphs|length >= 5 %}
-                            <a href="{% url 'post_content' post_id=posts.id %}">
-                                <p class="read-more" data-post="{{ posts.id }}">Read full content >>></p>
-                            </a>
-                            {% endif %}
-                            {% if posts.post_images.all %}
-                            <div id="carouselExampleIndicators-{{ posts.id }}" class="carousel slide" data-ride="carousel">
-                                <ol class="carousel-indicators">
-                                    {% for image in posts.post_images.all %}
-                                    <li data-target="#carouselExampleIndicators-{{ posts.id }}" data-slide-to="{{ forloop.counter0 }}" {% if forloop.first %}class="active"{% endif %}></li>
-                                    {% endfor %}
-                                </ol>
-                                <div class="carousel-inner">
-                                    {% for image in posts.post_images.all %}
-                                    <div class="carousel-item {% if forloop.first %}active{% endif %}">
-                                        <img class="d-block w-100" src="{{ image.post_image.url }}" alt="Post Image">
-                                    </div>
-                                    {% endfor %}
-                                </div>
-                                <a class="carousel-control-prev" href="#carouselExampleIndicators-{{ posts.id }}" role="button" data-slide="prev">
-                                    <span class="carousel-control-prev-icon" aria-hidden="true"></span>
-                                    <span class="sr-only">Previous</span>
-                                </a>
-                                <a class="carousel-control-next" href="#carouselExampleIndicators-{{ posts.id }}" role="button" data-slide="next">
-                                    <span class="carousel-control-next-icon" aria-hidden="true"></span>
-                                    <span class="sr-only">Next</span>
-                                </a>
-                            </div>
-                            {% endif %}
-                        </div>
-                        <!-- Add a delete button for each post -->
-                        
-
-                         
-                           <div class="reactions-container" data-post-id="{{ posts.id }}">
-
-                            <button class="react-button" data-reaction="like">
-                                <img src="/media/post_image/black.png" class="rounded-circle" style="background-color: white;" width="30" height="30" alt="Like post"/>
-                            </button>
-                            
-                            <button class="react-button" data-reaction="love">
-                                <img src="/media/post_image/mashaa.gif" class="rounded-circle" style="background-color: white;" width="30" height="30" alt="love post"/>
-                            </button>
-            
-                            <button class="react-button" data-reaction="sad">
-                                <img src="/media/post_image/sad_emoji.gif" class="rounded-circle" style="background-color: white;" width="30" height="30" alt="sad reaction"/>
-                            </button>
-                            <button class="react-button" data-reaction="haha">
-                                <img src="/media/post_image/funny.gif" class="rounded-circle" style="background-color: white;" width="30" height="30" alt="haha at post"/>
-                            
-                            </button>
-                            <button class="react-button" data-reaction="shock">
-                                <img src="/media/post_image/shock-emoji.gif" class="rounded-circle" style="background-color: white;" width="30" height="30" alt="shock reaction"/>
-                            </button>
-                        
-                            <!-- Display individual reaction counts 
-                            <div>
-                                <p>Love: <span class="post_love_count"></span></p>
-                                <p>Like: <span class="post_like_count"></span></p>
-                                <p>Sad: <span class="post_sad_count"></span></p>
-                                <p>Haha: <span class="post_haha_count"></span></p>
-                                <p>Shock: <span class="post_shock_count"></span></p>
-                            </div> -->
-                        
-                            <!-- Display total count 
-                            {% with total_count=posts.postLove.count|add:posts.postHaha.count|add:posts.postSad.count|add:posts.postShock.count|add:posts.post_like.count %}
-                          {% if total_count > 0 %}
-                          <p>Total Count: <span id="total_count" class="total_count">{{total_count}}</span></p>
-                          {% else %}
-                            <p>Total Count: <span id="total_count" class="total_count"></span></p>
-                            {% endif %}
-                            {% endwith %}-->
-                        </div>
-                        
-
-                        <!-- Display the number of likes for the post -->
-                        {% include 'network/likes.html' %}
-                        <hr>
-
-                        <!-- Urlize comments, read more comments, and display comments -->
-                        {% include 'network/comments.html' %}
-                        <!--Share To Friend -->
-                       
-        
-         
-
+<!-- Posts Container -->
+<div id="posts-container" class="posts-container">
+    {% for post in page_post %}
+    <div class="post-card" data-post-id="{{ post.id }}">
+        <div class="post-header">
+            <a href="{% url 'profile' user_id=post.user.id %}" class="post-user-link">
+                {% if post.user.profile_pics %}
+                    <img src="{{ post.user.profile_pics.url }}" class="post-avatar" alt="Profile">
+                {% else %}
+                    <img src="/media/post_image/nodp.jpg" class="post-avatar" alt="Profile">
+                {% endif %}
+                <div class="post-user-info">
+                    <div class="post-user-name">
+                        {{ post.user.first_name|truncatechars:15 }} {{ post.user.last_name|truncatechars:15 }}
+                    </div>
+                    <div class="post-user-handle">
+                        @{{ post.user.username }} · {{ post.timestamp|timesince }} ago
                     </div>
                 </div>
-            </section>
+            </a>
+        </div>
+
+        {% if post.tagged_users.all %}
+        <div class="post-tagged-users">
+            <span class="tagged-users-label">
+                <i class="fas fa-user-tag"></i>
+                {{ post.user.first_name }} is with
+            </span>
+            {% for tag in post.tagged_users.all %}
+                <span class="tagged-user-link" data-user-id="{{ tag.tagged_user.id }}" onclick="if(typeof window.openUserProfileModal === 'function') { window.openUserProfileModal({{ tag.tagged_user.id }}, event); } else { window.location.href='/profile/{{ tag.tagged_user.id }}/'; }" style="cursor: pointer;">
+                    {{ tag.tagged_user.first_name }} {{ tag.tagged_user.last_name }}{% if not forloop.last %},{% endif %}
+                </span>
             {% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="post-content">
+            {% for paragraph in post.postContent|split_paragraphs|slice:":3" %}
+                <p>{{ paragraph|parse_stickers|urlize }}</p>
+            {% endfor %}
+            {% if post.postContent|split_paragraphs|length > 3 %}
+                <a href="/post_content/{{ post.id }}" class="read-more-link">See More</a>
+            {% endif %}
+        </div>
+
+            {% if post.post_images.all %}
+                {% if post.post_images.all|length == 1 %}
+                    <div class="post-image-container">
+                        <img src="{{ post.post_images.all.0.post_image.url }}" 
+                             class="post-image" 
+                             data-post-id="{{ post.id }}"
+                             onclick="openImageViewer(['{{ post.post_images.all.0.post_image.url }}'], 0)"
+                             alt="Post image">
+                    </div>
+                {% else %}
+                    <div class="post-images-carousel" id="carousel-{{ post.id }}">
+                        <div class="carousel-inner">
+                            {% for image in post.post_images.all %}
+                                <div class="carousel-item {% if forloop.first %}active{% endif %}">
+                                    <img src="{{ image.post_image.url }}" 
+                                         class="post-image"
+                                         data-post-id="{{ post.id }}"
+                                         onclick="openImageViewer([{% for img in post.post_images.all %}'{{ img.post_image.url }}'{% if not forloop.last %},{% endif %}{% endfor %}], {{ forloop.counter0 }})"
+                                         alt="Post image">
+                                </div>
+                            {% endfor %}
+                        </div>
+                        {% if post.post_images.all|length > 1 %}
+                            <button class="carousel-control prev" data-post-id="{{ post.id }}" data-direction="prev">
+                                <i class="fas fa-chevron-left"></i>
+                            </button>
+                            <button class="carousel-control next" data-post-id="{{ post.id }}" data-direction="next">
+                                <i class="fas fa-chevron-right"></i>
+                            </button>
+                        {% endif %}
+                    </div>
+                {% endif %}
+            {% endif %}
+
+        <div class="post-actions">
+            {% with total_reactions=post.post_like.count|add:post.postLove.count|add:post.postHaha.count|add:post.postSad.count|add:post.postShock.count %}
+            <div class="reaction-wrapper">
+                <button class="post-action reaction-button-hover" data-post-id="{{ post.id }}">
+                    <i class="fas fa-thumbs-up"></i>
+                    <span class="reaction-count" onclick="openReactionsModal({{ post.id }})">{{ total_reactions }}</span>
+                </button>
+                <div class="reactions-menu" data-post-id="{{ post.id }}">
+                    <button class="reaction-button" data-post-id="{{ post.id }}" data-reaction="like" title="Like">
+                        <img src="/media/post_image/black.png" alt="Like">
+                    </button>
+                    <button class="reaction-button" data-post-id="{{ post.id }}" data-reaction="love" title="Love">
+                        <img src="/media/post_image/mashaa.gif" alt="Love">
+                    </button>
+                    <button class="reaction-button" data-post-id="{{ post.id }}" data-reaction="haha" title="Haha">
+                        <img src="/media/post_image/funny.gif" alt="Haha">
+                    </button>
+                    <button class="reaction-button" data-post-id="{{ post.id }}" data-reaction="sad" title="Sad">
+                        <img src="/media/post_image/sad_emoji.gif" alt="Sad">
+                    </button>
+                    <button class="reaction-button" data-post-id="{{ post.id }}" data-reaction="shock" title="Shock">
+                        <img src="/media/post_image/shock-emoji.gif" alt="Shock">
+            </button>
+                </div>
+            </div>
+            {% endwith %}
+            <button class="post-action open-comments" data-post-id="{{ post.id }}">
+                <i class="fas fa-comment"></i>
+                <span>{{ post.comments.count }}</span>
+            </button>
+            <button class="post-action share-action" data-post-id="{{ post.id }}">
+                <i class="fas fa-share"></i>
+                <span>Share</span>
+            </button>
+        </div>
+
+        </div>
         
+        <!-- Insert product slider after every 4 posts -->
+        {% if forloop.counter|divisibleby:4 and random_products %}
+        <div class="products-slider-container">
+            <div class="products-slider-header">
+                <h3 class="products-slider-title">Market Listing</h3>
+            </div>
+            <div class="products-slider">
+                {% for product in random_products|slice:":5" %}
+                <a href="{% url 'market_listing' id=product.id %}" class="products-slider-item">
+                    {% if product.images.all %}
+                        <img src="{{ product.images.first.image.url }}" class="products-slider-item-image" alt="{{ product.title }}">
+                    {% else %}
+                        <div class="products-slider-item-image" style="background-color: #E8ECEF; display: flex; align-items: center; justify-content: center;">
+                            <i class="fas fa-image" style="font-size: 32px; color: #BDC3C7;"></i>
+                        </div>
+                    {% endif %}
+                    <div class="products-slider-item-info">
+                        <div class="products-slider-item-title">{{ product.title|truncatechars:25 }}</div>
+                        <div class="products-slider-item-price">₦{{ product.price|floatformat:0 }}</div>
+                    </div>
+                </a>
+                {% endfor %}
+                <!-- See More arrow after 5th product -->
+                {% if random_products|length >= 5 %}
+                <a href="{% url 'market' %}" class="products-slider-see-more-item">
+                    <div class="products-slider-see-more-arrow">
+                        <i class="fas fa-arrow-right"></i>
+                        <span>See More</span>
+                    </div>
+                </a>
+                {% endif %}
+            </div>
+    </div>
+        {% endif %}
+        
+    {% empty %}
+    <div class="empty-feed">
+        <p>No posts available. Start following people to see their posts!</p>
+    </div>
+    {% endfor %}
+</div>
 
+<!-- Loading Indicator -->
+<div id="posts-loader" class="posts-loader" {% if not has_next_page %}style="display: none;"{% endif %}>
+    <div class="loader-spinner"></div>
+    <p>Loading more posts...</p>
+        </div>
+    </main>
+    
+    <!-- Right Sidebar -->
+    <aside class="right-sidebar">
+        <div class="sidebar-widget">
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+            <br>
+            <div class="ad-placeholder">
+                <i class="fas fa-ad"></i>
+                <div class="ad-placeholder-text">Advertisement Placeholder</div>
+                <p style="font-size: 12px; margin-top: var(--spacing-sm); opacity: 0.9;">Space available for ads</p>
+            </div>
+        </div>
+    </aside>
+</div>
 
-
-<!-- Your pagination code here -->
+<!-- Include Modals -->
 {% include 'network/newpost-modal.html' %}
 {% include 'network/share.html' %}
-<div class="pagination">
-<span class="step-links">
-  {% if page_post.has_previous %}
-  <a class="btn btn-primary" href="?page=1"> <<<< </a>
-  <a class="btn btn-primary" href="?page={{ page_post.previous_page_number }}">&raquo;</a>
-  {% endif %}
-  
-  {% if page_post.has_next %}
-  <a class="btn btn-primary" href="?page={{ page_post.next_page_number }}">&laquo;</a>
-  <a class="btn btn-primary" href="?page={{ page_post.paginator.num_pages }}"><span style="color: black;"> >>>></span></a>
-  {% endif %}
-</span>
-</div>
-</div>
+{% include 'network/modals/image-viewer.html' %}
+{% include 'network/modals/comments-modal.html' %}
 
 <script>
-
-// Attach a click event listener to each reaction button
-document.querySelectorAll('.react-button').forEach(button => {
-    button.addEventListener('click', () => handleReaction(button));
+// Set current user ID for JavaScript
+window.currentUserId = {{ user.id }};
+</script>
+<script src="{% static 'network/feed.js' %}"></script>
+<script src="{% static 'network/chat.js' %}"></script>
+<script>
+// Carousel navigation
+document.addEventListener('click', (e) => {
+    if (e.target.closest('.carousel-control')) {
+        const button = e.target.closest('.carousel-control');
+        const postId = button.dataset.postId;
+        const direction = button.dataset.direction;
+        const carousel = document.getElementById(`carousel-${postId}`);
+        
+        if (!carousel) return;
+        
+        const active = carousel.querySelector('.carousel-item.active');
+        if (!active) return;
+        
+        if (direction === 'next') {
+            const next = active.nextElementSibling || carousel.querySelector('.carousel-item:first-child');
+            active.classList.remove('active');
+            next.classList.add('active');
+        } else {
+            const prev = active.previousElementSibling || carousel.querySelector('.carousel-item:last-child');
+            active.classList.remove('active');
+            prev.classList.add('active');
+        }
+    }
 });
 
-// Function to handle reactions
-function handleReaction(button) {
-    const postContainer = button.closest('.reactions-container');
-    const post_id = postContainer.dataset.postId;
-    const reactionType = button.dataset.reaction;
+// Feed type switching
+document.querySelectorAll('.feed-type-tab').forEach(tab => {
+    tab.addEventListener('click', (e) => {
+        e.preventDefault();
+        const url = tab.dataset.url;
+        window.location.href = url;
+    });
+});
 
-    // Fetch URL for your Django view
-    const url = `/post_add_or_remove_reaction/${post_id}/${reactionType}/`;
-
-    fetch(url, {
-        method: 'POST',
-        headers: {
-            'X-CSRFToken': getCookie('csrftoken'),
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        },
-    })
-    .then(response => response.json())
-    .then(data => {
-        // Update the HTML based on the server's response
-        postContainer.querySelector(`.post_${reactionType}_count`).textContent = data.data[`post_${reactionType}`];
-
-        // Update the total count
-        postContainer.querySelector('.total_count').textContent = data.data.total_count;
-
-        // Optionally, you can handle the success flag to show a message or perform additional actions
-        if (data.data.success) {
-            console.log(`Reaction ${reactionType} added`);
-        } else {
-            console.log(`Reaction ${reactionType} removed`);
+// Modern Reaction menu functionality - hover or long press (2 seconds)
+document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.reaction-button-hover').forEach(button => {
+        const postId = button.dataset.postId;
+        const menu = document.querySelector(`.reactions-menu[data-post-id="${postId}"]`);
+        
+        if (!menu) return;
+        
+        let longPressTimer = null;
+        let isLongPressing = false;
+        const LONG_PRESS_DURATION = 2000; // 2 seconds
+        
+        // Show menu function
+        function showMenu() {
+            menu.style.opacity = '1';
+            menu.style.visibility = 'visible';
+            menu.style.transform = 'translateY(0) scale(1)';
+            menu.style.pointerEvents = 'all';
         }
-    })
-    .catch(error => console.error('Error:', error));
+        
+        // Hide menu function
+        function hideMenu() {
+            menu.style.opacity = '0';
+            menu.style.visibility = 'hidden';
+            menu.style.transform = 'translateY(8px) scale(0.95)';
+            menu.style.pointerEvents = 'none';
+        }
+        
+        // Desktop: Show on hover
+        button.addEventListener('mouseenter', function() {
+            if (window.innerWidth > 767) { // Desktop only
+                showMenu();
+            }
+        });
+        
+        // Keep menu visible when hovering over it
+        menu.addEventListener('mouseenter', function() {
+            if (window.innerWidth > 767) {
+                showMenu();
+            }
+        });
+        
+        // Hide menu when mouse leaves (desktop)
+        button.addEventListener('mouseleave', function() {
+            if (window.innerWidth > 767) {
+                setTimeout(() => {
+                    if (!menu.matches(':hover')) {
+                        hideMenu();
+                    }
+                }, 150);
+            }
+        });
+        
+        menu.addEventListener('mouseleave', function() {
+            if (window.innerWidth > 767) {
+                setTimeout(() => {
+                    if (!button.matches(':hover')) {
+                        hideMenu();
+                    }
+                }, 150);
+            }
+        });
+        
+        // Mobile/Touch: Long press (2 seconds)
+        button.addEventListener('touchstart', function(e) {
+            if (window.innerWidth <= 767) { // Mobile only
+                isLongPressing = false;
+                longPressTimer = setTimeout(function() {
+                    isLongPressing = true;
+                    showMenu();
+                    // Add haptic feedback if available
+                    if (navigator.vibrate) {
+                        navigator.vibrate(50);
+                    }
+                }, LONG_PRESS_DURATION);
+            }
+        });
+        
+        button.addEventListener('touchend', function(e) {
+            if (window.innerWidth <= 767) {
+                if (longPressTimer) {
+                    clearTimeout(longPressTimer);
+                    longPressTimer = null;
+                }
+                // If it was a long press, prevent default to avoid opening modal
+                if (isLongPressing) {
+                    e.preventDefault();
+                    isLongPressing = false;
+                }
+            }
+        });
+        
+        button.addEventListener('touchcancel', function() {
+            if (window.innerWidth <= 767) {
+                if (longPressTimer) {
+                    clearTimeout(longPressTimer);
+                    longPressTimer = null;
+                }
+                isLongPressing = false;
+            }
+        });
+        
+        // Mouse down for desktop long press (in case user holds)
+        button.addEventListener('mousedown', function(e) {
+            if (window.innerWidth > 767 && e.button === 0) { // Left click only
+                longPressTimer = setTimeout(function() {
+                    showMenu();
+                }, LONG_PRESS_DURATION);
+            }
+        });
+        
+        button.addEventListener('mouseup', function() {
+            if (window.innerWidth > 767 && longPressTimer) {
+                clearTimeout(longPressTimer);
+                longPressTimer = null;
+            }
+        });
+        
+        // Close menu when clicking outside (mobile)
+        document.addEventListener('click', function(e) {
+            if (window.innerWidth <= 767 && 
+                !button.contains(e.target) && 
+                !menu.contains(e.target)) {
+                hideMenu();
+        }
+        });
+    });
+});
+
+// Function to open reactions modal when reaction count is clicked
+function openReactionsModal(postId) {
+    // Load reaction data and show modal
+    fetch(`/api/posts/${postId}/reactions/`)
+        .then(response => response.json())
+        .then(data => {
+            showReactionsModal(postId, data);
+        })
+        .catch(error => {
+            console.error('Error loading reactions:', error);
+        });
 }
 
+async function showReactionsModal(postId, data) {
+    // Create or get modal element
+    let modal = document.getElementById('reactions-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'reactions-modal';
+        modal.className = 'reactions-detail-modal';
+        document.body.appendChild(modal);
+    }
+    
+    const totalCounts = data.total_counts || {};
+    
+    // Group reactors by reaction type - fetch users for each type
+    const reactionTypes = ['like', 'love', 'haha', 'sad', 'shock'];
+    const reactionEmojis = {
+        'like': '/media/post_image/black.png',
+        'love': '/media/post_image/mashaa.gif',
+        'haha': '/media/post_image/funny.gif',
+        'sad': '/media/post_image/sad_emoji.gif',
+        'shock': '/media/post_image/shock-emoji.gif'
+    };
+    
+    // Fetch current user's following list to show follow buttons
+    let followingIds = [];
+    try {
+        // Get following IDs - friends are mutual follows, so use friends as a proxy
+        const friendsResponse = await fetch('/api/friends/', {
+            credentials: 'include'
+        });
+        if (friendsResponse.ok) {
+            const friendsData = await friendsResponse.json();
+            followingIds = friendsData.map(f => f.id);
+        }
+        
+        // Also get all following (non-mutual)
+        const profileResponse = await fetch('/api/profile/' + window.currentUserId + '/', {
+            credentials: 'include'
+        });
+        if (profileResponse.ok) {
+            const profileData = await profileResponse.json();
+            if (profileData.following && Array.isArray(profileData.following)) {
+                const following = profileData.following.map(f => {
+                    if (typeof f === 'object') return f.id || f.following || f;
+                    return f;
+                });
+                followingIds = [...new Set([...followingIds, ...following])];
+            }
+        }
+    } catch (e) {
+        console.error('Error fetching following data:', e);
+    }
+    
+    let modalHTML = `
+        <div class="reactions-modal-overlay" onclick="closeReactionsModal()"></div>
+        <div class="reactions-modal-content">
+            <div class="reactions-modal-header">
+                <h3>Reactions</h3>
+                <button class="reactions-modal-close" onclick="closeReactionsModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="reactions-modal-body">
+    `;
+    
+    // Load users for each reaction type
+    for (const type of reactionTypes) {
+        const count = totalCounts[`${type}_count`] || 0;
+        if (count > 0) {
+            try {
+                const typeResponse = await fetch(`/api/posts/${postId}/reactions/?type=${type}`, {
+                    credentials: 'include'
+                });
+                const typeData = await typeResponse.json();
+                const reactors = typeData.reactors || [];
+                
+                modalHTML += `
+                    <div class="reaction-type-section">
+                        <div class="reaction-type-header">
+                            <img src="${reactionEmojis[type]}" alt="${type}" class="reaction-emoji-small">
+                            <span class="reaction-type-name">${type.charAt(0).toUpperCase() + type.slice(1)}</span>
+                            <span class="reaction-type-count">${count}</span>
+                        </div>
+                        <div class="reaction-users-list">
+                `;
+                
+                reactors.forEach(reactor => {
+                    const isFollowing = followingIds.includes(reactor.id);
+                    const profilePic = reactor.profile_pics || '/media/post_image/nodp.jpg';
+                    modalHTML += `
+                        <div class="reaction-user-item">
+                            <a href="/profile/${reactor.id}/" class="reaction-user-link">
+                                <img src="${profilePic}" alt="${reactor.username}" class="reaction-user-avatar">
+                                <span class="reaction-user-name">@${reactor.username}</span>
+                            </a>
+                            ${!isFollowing ? `
+                                <button class="follow-btn-small" onclick="followUser(${reactor.id}, this); event.preventDefault(); event.stopPropagation();">
+                                    Follow
+                                </button>
+                            ` : `
+                                <span class="following-badge">Following</span>
+                            `}
+                        </div>
+                    `;
+                });
+                
+                modalHTML += `
+                        </div>
+                    </div>
+                `;
+            } catch (error) {
+                console.error(`Error loading ${type} reactors:`, error);
+            }
+        }
+    }
+    
+    modalHTML += `
+            </div>
+        </div>
+    `;
+    
+    modal.innerHTML = modalHTML;
+    modal.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+}
+
+async function followUser(userId, buttonElement) {
+    try {
+        const csrfToken = getCookie('csrftoken');
+        const response = await fetch(`/api/follow/${userId}/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': csrfToken,
+                'Content-Type': 'application/json',
+            },
+            credentials: 'include'
+        });
+        
+        if (response.ok) {
+            buttonElement.outerHTML = '<span class="following-badge">Following</span>';
+        }
+    } catch (error) {
+        console.error('Error following user:', error);
+    }
+}
+
+function closeReactionsModal() {
+    const modal = document.getElementById('reactions-modal');
+    if (modal) {
+        modal.style.display = 'none';
+        document.body.style.overflow = '';
+    }
+}
+
+// Handle reaction button clicks
+document.addEventListener('click', function(e) {
+    if (e.target.closest('.reaction-button')) {
+        const button = e.target.closest('.reaction-button');
+        e.preventDefault();
+        e.stopPropagation();
+        const postId = button.dataset.postId;
+        const reactionType = button.dataset.reaction;
+        
+        handleReaction(postId, reactionType);
+    }
+});
+
+async function handleReaction(postId, reactionType) {
+    try {
+        const csrfToken = getCookie('csrftoken');
+        const response = await fetch(`/post_add_or_remove_reaction/${postId}/${reactionType}/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': csrfToken,
+                'Content-Type': 'application/json',
+            },
+            credentials: 'include'
+        });
+        
+        if (response.ok) {
+            const data = await response.json();
+            // Update reaction count
+            const reactionButton = document.querySelector(`.reaction-button-hover[data-post-id="${postId}"]`);
+            if (reactionButton) {
+                const countSpan = reactionButton.querySelector('.reaction-count');
+                if (countSpan && data.data && data.data.total_count !== undefined) {
+                    countSpan.textContent = data.data.total_count;
+                }
+            }
+            // Hide menu after selection
+            const menu = document.querySelector(`.reactions-menu[data-post-id="${postId}"]`);
+            if (menu) {
+                menu.style.opacity = '0';
+                menu.style.visibility = 'hidden';
+                menu.style.transform = 'translateY(8px) scale(0.95)';
+            }
+            // Reload page to show updated reactions (or use AJAX to update)
+            window.location.reload();
+    }
+    } catch (error) {
+        console.error('Error reacting to post:', error);
+    }
+}
+
+// Helper function to get CSRF token
+function getCookie(name) {
+    let cookieValue = null;
+    if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+            const cookie = cookies[i].trim();
+            if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                break;
+            }
+        }
+    }
+    return cookieValue;
+}
 </script>
 {% endblock %}

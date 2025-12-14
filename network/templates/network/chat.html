@@ -1,0 +1,88 @@
+{% extends "network/layout.html" %}
+{% load static %}
+
+{% block body %}
+<div class="chat-container" style="margin-top: 48px;">
+    <div class="chat-layout">
+        <!-- Friends Sidebar -->
+        <div class="chat-sidebar" id="chat-sidebar">
+            <div class="chat-sidebar-header">
+                <h3>Messages</h3>
+                <button class="sidebar-toggle" onclick="toggleSidebar()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="chat-search">
+                <i class="fas fa-search"></i>
+                <input type="text" id="friend-search" placeholder="Search friends..." onkeyup="filterFriends()">
+            </div>
+            <div class="friends-list" id="friends-list">
+                {% for friend in friends_list %}
+                <div class="friend-item" onclick="openChat({{ friend.id }}, '{{ friend.username }}')">
+                    {% if friend.profile_pics %}
+                        <img src="{{ friend.profile_pics.url }}" class="friend-avatar" alt="{{ friend.username }}">
+                    {% else %}
+                        <img src="/media/post_image/nodp.jpg" class="friend-avatar" alt="{{ friend.username }}">
+                    {% endif %}
+                    <div class="friend-info">
+                        <div class="friend-name">{{ friend.first_name }} {{ friend.last_name }}</div>
+                        <div class="friend-handle">@{{ friend.username }}</div>
+                    </div>
+                    <i class="fas fa-chevron-right"></i>
+                </div>
+                {% empty %}
+                <div class="empty-friends">
+                    <p>No friends yet. Start following people to chat with them!</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Chat Area -->
+        <div class="chat-main" id="chat-main">
+            {% if selected_user_id %}
+                <div id="chat-messages-container" data-user-id="{{ selected_user_id }}"></div>
+            {% else %}
+                <div class="chat-placeholder">
+                    <i class="fas fa-comments"></i>
+                    <p>Select a friend to start chatting</p>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<script src="{% static 'network/chat.js' %}"></script>
+<script>
+function toggleSidebar() {
+    const sidebar = document.getElementById('chat-sidebar');
+    sidebar.classList.toggle('collapsed');
+}
+
+function filterFriends() {
+    const search = document.getElementById('friend-search').value.toLowerCase();
+    const friends = document.querySelectorAll('.friend-item');
+    
+    friends.forEach(friend => {
+        const name = friend.querySelector('.friend-name').textContent.toLowerCase();
+        const handle = friend.querySelector('.friend-handle').textContent.toLowerCase();
+        
+        if (name.includes(search) || handle.includes(search)) {
+            friend.style.display = 'flex';
+        } else {
+            friend.style.display = 'none';
+        }
+    });
+}
+
+function openChat(userId, username) {
+    window.location.href = `/chat/${userId}/`;
+}
+
+// Mobile responsive: hide sidebar on small screens when chat is open
+if (window.innerWidth < 768 && {{ selected_user_id|default:0 }}) {
+    document.getElementById('chat-sidebar').classList.add('collapsed');
+}
+</script>
+{% endblock %}
+

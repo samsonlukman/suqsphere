@@ -1,0 +1,241 @@
+<!-- User Profile Modal -->
+<div id="userProfileModal" class="user-profile-modal" style="display: none;">
+  <div class="user-profile-modal-overlay" onclick="closeUserProfileModal()"></div>
+  <div class="user-profile-modal-content" onclick="event.stopPropagation()">
+    <div class="user-profile-modal-header">
+      <h3>User Profile</h3>
+      <button type="button" class="user-profile-modal-close" onclick="closeUserProfileModal()">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <div class="user-profile-modal-body" id="user-profile-modal-body">
+      <div class="user-profile-loading">Loading...</div>
+    </div>
+  </div>
+</div>
+
+<style>
+.user-profile-modal {
+  display: none;
+  position: fixed;
+  z-index: 10000;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  animation: fadeIn 0.2s ease;
+}
+
+.user-profile-modal.show {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.user-profile-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  z-index: 10001;
+  cursor: pointer;
+}
+
+.user-profile-modal-content {
+  position: relative;
+  z-index: 10002;
+  background: white;
+  border-radius: 16px;
+  width: 90%;
+  max-width: 400px;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+
+.user-profile-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  border-bottom: 1px solid #E8ECEF;
+}
+
+.user-profile-modal-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-dark);
+}
+
+.user-profile-modal-close {
+  background: none;
+  border: none;
+  font-size: 24px;
+  color: var(--text-light);
+  cursor: pointer;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  transition: all 0.2s;
+}
+
+.user-profile-modal-close:hover {
+  background-color: #F5F7FA;
+  color: var(--text-dark);
+}
+
+.user-profile-modal-body {
+  padding: 24px;
+}
+
+.user-profile-loading {
+  text-align: center;
+  padding: 40px;
+  color: var(--text-light);
+}
+
+.user-profile-info {
+  text-align: center;
+}
+
+.user-profile-avatar-large {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin-bottom: 16px;
+  border: 3px solid var(--brand-brown);
+}
+
+.user-profile-avatar-section h2 {
+  margin: 0 0 8px 0;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text-dark);
+}
+
+.user-profile-username {
+  color: var(--text-light);
+  font-size: 14px;
+  margin-bottom: 24px;
+}
+
+.user-profile-about {
+  text-align: left;
+  margin-bottom: 24px;
+  padding: 16px;
+  background-color: #F5F7FA;
+  border-radius: 8px;
+}
+
+.user-profile-about p {
+  margin: 0;
+  color: var(--text-dark);
+  line-height: 1.6;
+}
+
+.user-profile-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.user-profile-view-btn {
+  background-color: var(--brand-brown);
+  color: white;
+  padding: 12px 24px;
+  border-radius: 24px;
+  text-decoration: none;
+  font-weight: 600;
+  transition: all 0.2s;
+  display: inline-block;
+}
+
+.user-profile-view-btn:hover {
+  background-color: var(--brand-brown-dark);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(101, 67, 33, 0.3);
+}
+</style>
+
+<script>
+window.openUserProfileModal = function(userId, event) {
+  if (event) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  
+  const modal = document.getElementById('userProfileModal');
+  const modalBody = document.getElementById('user-profile-modal-body');
+  
+  if (!modal || !modalBody) {
+    console.error('User profile modal elements not found');
+    return;
+  }
+  
+  // Show loading
+  modalBody.innerHTML = '<div class="user-profile-loading">Loading...</div>';
+  modal.style.display = 'flex';
+  modal.classList.add('show');
+  document.body.style.overflow = 'hidden';
+  
+  // Fetch user profile
+  fetch(`/api/profile/${userId}/`)
+    .then(response => response.json())
+    .then(data => {
+      const profileHtml = `
+        <div class="user-profile-info">
+          <div class="user-profile-avatar-section">
+            <img src="${data.profile_pics || '/media/post_image/nodp.jpg'}" 
+                 class="user-profile-avatar-large" 
+                 alt="${data.username}">
+            <h2>${data.first_name || ''} ${data.last_name || ''}</h2>
+            <p class="user-profile-username">@${data.username}</p>
+          </div>
+          ${data.about ? `<div class="user-profile-about"><p>${escapeHtml(data.about)}</p></div>` : ''}
+          <div class="user-profile-actions">
+            <a href="/profile/${userId}/" class="user-profile-view-btn">
+              View Full Profile
+            </a>
+          </div>
+        </div>
+      `;
+      modalBody.innerHTML = profileHtml;
+    })
+    .catch(error => {
+      console.error('Error fetching user profile:', error);
+      modalBody.innerHTML = '<div class="user-profile-loading">Error loading profile</div>';
+    });
+};
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+window.closeUserProfileModal = function() {
+  const modal = document.getElementById('userProfileModal');
+  if (modal) {
+    modal.style.display = 'none';
+    modal.classList.remove('show');
+    document.body.style.overflow = '';
+  }
+}
+
+// Close on Escape key
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') {
+    closeUserProfileModal();
+  }
+});
+</script>
+

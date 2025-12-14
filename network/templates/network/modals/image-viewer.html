@@ -1,0 +1,158 @@
+<!-- Image Viewer Modal - Full Screen -->
+<div id="image-viewer-modal" class="image-viewer-modal" style="display: none;">
+    <div class="image-viewer-overlay" onclick="closeImageViewer()"></div>
+    <div class="image-viewer-container">
+        <button class="image-viewer-close" onclick="closeImageViewer()">
+            <i class="fas fa-times"></i>
+        </button>
+        <div class="image-viewer-content">
+            <div class="image-viewer-carousel" id="image-viewer-carousel">
+                <!-- Images will be dynamically inserted here -->
+            </div>
+            <div class="image-viewer-indicator" id="image-viewer-indicator">
+                <span id="current-image-index">1</span> / <span id="total-images">1</span>
+            </div>
+            <button class="image-viewer-nav prev" id="image-viewer-prev" onclick="imageViewerPrev()">
+                <i class="fas fa-chevron-left"></i>
+            </button>
+            <button class="image-viewer-nav next" id="image-viewer-next" onclick="imageViewerNext()">
+                <i class="fas fa-chevron-right"></i>
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+let imageViewerData = {
+    images: [],
+    currentIndex: 0
+};
+
+function openImageViewer(images, initialIndex = 0) {
+    if (!images || images.length === 0) return;
+    
+    imageViewerData.images = images;
+    imageViewerData.currentIndex = initialIndex;
+    
+    const modal = document.getElementById('image-viewer-modal');
+    const carousel = document.getElementById('image-viewer-carousel');
+    const indicator = document.getElementById('image-viewer-indicator');
+    const currentIndexSpan = document.getElementById('current-image-index');
+    const totalImagesSpan = document.getElementById('total-images');
+    
+    // Clear previous images
+    carousel.innerHTML = '';
+    
+    // Add images
+    images.forEach((imageUrl, index) => {
+        const imgDiv = document.createElement('div');
+        imgDiv.className = `image-viewer-slide ${index === initialIndex ? 'active' : ''}`;
+        imgDiv.innerHTML = `<img src="${imageUrl}" alt="Image ${index + 1}">`;
+        carousel.appendChild(imgDiv);
+    });
+    
+    // Update indicator
+    currentIndexSpan.textContent = initialIndex + 1;
+    totalImagesSpan.textContent = images.length;
+    
+    // Show/hide navigation buttons
+    const prevBtn = document.getElementById('image-viewer-prev');
+    const nextBtn = document.getElementById('image-viewer-next');
+    prevBtn.style.display = images.length > 1 ? 'flex' : 'none';
+    nextBtn.style.display = images.length > 1 ? 'flex' : 'none';
+    indicator.style.display = images.length > 1 ? 'flex' : 'none';
+    
+    // Show modal
+    modal.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+    
+    // Update active slide
+    updateImageViewerSlide();
+}
+
+function closeImageViewer() {
+    const modal = document.getElementById('image-viewer-modal');
+    modal.style.display = 'none';
+    document.body.style.overflow = '';
+    imageViewerData.images = [];
+    imageViewerData.currentIndex = 0;
+}
+
+function imageViewerNext() {
+    if (imageViewerData.currentIndex < imageViewerData.images.length - 1) {
+        imageViewerData.currentIndex++;
+        updateImageViewerSlide();
+    }
+}
+
+function imageViewerPrev() {
+    if (imageViewerData.currentIndex > 0) {
+        imageViewerData.currentIndex--;
+        updateImageViewerSlide();
+    }
+}
+
+function updateImageViewerSlide() {
+    const slides = document.querySelectorAll('.image-viewer-slide');
+    const currentIndexSpan = document.getElementById('current-image-index');
+    
+    slides.forEach((slide, index) => {
+        slide.classList.remove('active');
+        if (index === imageViewerData.currentIndex) {
+            slide.classList.add('active');
+        }
+    });
+    
+    currentIndexSpan.textContent = imageViewerData.currentIndex + 1;
+    
+    // Update nav button visibility
+    const prevBtn = document.getElementById('image-viewer-prev');
+    const nextBtn = document.getElementById('image-viewer-next');
+    prevBtn.style.display = imageViewerData.currentIndex > 0 ? 'flex' : 'none';
+    nextBtn.style.display = imageViewerData.currentIndex < imageViewerData.images.length - 1 ? 'flex' : 'none';
+}
+
+// Keyboard navigation
+document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('image-viewer-modal');
+    if (modal.style.display === 'none') return;
+    
+    if (e.key === 'Escape') {
+        closeImageViewer();
+    } else if (e.key === 'ArrowLeft') {
+        imageViewerPrev();
+    } else if (e.key === 'ArrowRight') {
+        imageViewerNext();
+    }
+});
+
+// Swipe support for touch devices
+let touchStartX = 0;
+let touchEndX = 0;
+
+document.addEventListener('touchstart', (e) => {
+    touchStartX = e.changedTouches[0].screenX;
+}, { passive: true });
+
+document.addEventListener('touchend', (e) => {
+    touchEndX = e.changedTouches[0].screenX;
+    handleSwipe();
+}, { passive: true });
+
+function handleSwipe() {
+    const modal = document.getElementById('image-viewer-modal');
+    if (modal.style.display === 'none') return;
+    
+    const swipeThreshold = 50;
+    const diff = touchStartX - touchEndX;
+    
+    if (Math.abs(diff) > swipeThreshold) {
+        if (diff > 0) {
+            imageViewerNext();
+        } else {
+            imageViewerPrev();
+        }
+    }
+}
+</script>
+

@@ -13,6 +13,7 @@
     <script async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>
     <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css" integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh" crossorigin="anonymous">
     <link href="{% static 'market/styles.css' %}" rel="stylesheet">
+    <link href="{% static 'network/figma-design.css' %}" rel="stylesheet">
     <script src="{% static 'market/script.js' %}"></script>
     <link rel="icon" type="image/png" href="{% static 'favicon.png' %}">
     <style>
@@ -33,45 +34,75 @@
     </style>
 </head>
 <body>
-    <div class="header-text">
-        <h1 id="page-title">iNetwork Market</h1>
+    {% if user.is_authenticated %}
+    <!-- Top Header Bar -->
+    <div class="top-header">
+        <a href="{% url 'market' %}" class="logo">SUQSPHERE</a>
+        <div class="header-icons">
+            <a href="#" class="header-icon" title="Notifications">
+                <i class="fas fa-bell"></i>
+            </a>
+            <a href="{% url 'search' %}" class="header-icon" title="Search">
+                <i class="fas fa-search"></i>
+            </a>
+            {% if user.profile_pics %}
+                <a href="{% url 'profile' user_id=user.id %}">
+                    <img src="{{ user.profile_pics.url }}" class="user-avatar" alt="Profile">
+                </a>
+            {% else %}
+                <a href="{% url 'profile' user_id=user.id %}">
+                    <img src="/media/post_image/nodp.jpg" class="user-avatar" alt="Profile">
+                </a>
+            {% endif %}
+        </div>
     </div>
-    <ul class="nav">
-        <li class="nav-item">
-            <a class="nav-link" href="{% url 'market' %}">Home</a>
-        </li>
-        {% if user.is_authenticated %}
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'market_logout' %}">Log Out</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'index' %}">iNetwork</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'auctions' %}">Auctions</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'post_item' %}">Sell Item</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'cart' %}">My Cart</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'my_items' %}">My Items</a>
-            </li>
-        {% else %}
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'market_login' %}">Log In</a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link" href="{% url 'market_register' %}">Register</a>
-            </li>
-        {% endif %}
-    </ul>
-    <hr>
+
+    <!-- Navigation Tabs -->
+    <div class="nav-tabs-container">
+        <a href="{% url 'market' %}" class="nav-tab active">Marketplace</a>
+        <a href="{% url 'index' %}" class="nav-tab">Friend</a>
+    </div>
+
+    <!-- Shopping Cart Icon -->
+    <a href="{% url 'cart' %}" class="shopping-cart-icon" title="Shopping Cart">
+        <i class="fas fa-shopping-cart"></i>
+    </a>
+    {% endif %}
         
+    <!-- Main Content -->
+    <div class="main-content">
         {% block body %}
         {% endblock %}
-    
+    </div>
+
+    {% if user.is_authenticated %}
+    <!-- Bottom Navigation Bar -->
+    <div class="bottom-nav">
+        <a href="{% url 'market' %}" class="bottom-nav-item active" title="Marketplace">
+            <i class="fas fa-store icon"></i>
+            <span class="label">Market</span>
+        </a>
+        <a href="{% url 'index' %}" class="bottom-nav-item" title="Home">
+            <i class="fas fa-home icon"></i>
+            <span class="label">Home</span>
+        </a>
+        <a href="{% url 'post_item' %}" class="bottom-nav-item" title="Sell Item">
+            <i class="fas fa-plus-circle icon"></i>
+            <span class="label">Sell</span>
+        </a>
+        <a href="#" class="bottom-nav-item" title="Messages">
+            <i class="fas fa-comment icon"></i>
+            <span class="label">Chat</span>
+        </a>
+        <a href="{% url 'profile' user_id=user.id %}" class="bottom-nav-item" title="Profile">
+            {% if user.profile_pics %}
+                <img src="{{ user.profile_pics.url }}" class="icon" style="border-radius: 50%; width: 24px; height: 24px; object-fit: cover;" alt="Profile">
+            {% else %}
+                <img src="/media/post_image/nodp.jpg" class="icon" style="border-radius: 50%; width: 24px; height: 24px; object-fit: cover;" alt="Profile">
+            {% endif %}
+            <span class="label">Profile</span>
+        </a>
+    </div>
+    {% endif %}
 </body>
 </html>

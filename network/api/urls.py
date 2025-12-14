@@ -20,6 +20,7 @@ urlpatterns = [
     
     path('user/', views.get_user_details, name='api_get_user_details'),
     path('users_by_ids/', get_users_by_ids, name='users-by-ids'),
+    path('user_by_username/', get_user_by_username, name='user-by-username'),
     
     path('comments/', CommentListCreateView.as_view(), name='api_comment-list-create'),
     path('comments/<int:pk>/', CommentDetailView.as_view(), name='api_comment-detail'),
@@ -52,6 +53,7 @@ urlpatterns = [
     path('posts/create/', CreatePostAPIView.as_view(), name='api_create-post'),
 
     path('friends/', FriendsListView.as_view(), name='api_friends-list'),
+    path('friends/search/', SearchFriendsView.as_view(), name='api_friends-search'),
     path('conversations/<int:other_user_id>/', ConversationView.as_view(), name='api_conversation-detail'),
 
     #Marketplace URLs

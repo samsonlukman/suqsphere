@@ -39,50 +39,66 @@ from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from network.notifications.service import NotificationService
 
 def index(request):
-    """This is the index page"""
+    """This is the index page - supports both Friends and All Posts feeds"""
     if not request.user.is_authenticated:
         return HttpResponseRedirect(reverse('network_login'))
+    
     user = User.objects.get(pk=request.user.id)
-
+    feed_type = request.GET.get('feed', 'friends')  # 'friends' or 'all'
+    
     # Get users followed by the current user
     following = Follow.objects.filter(follower=user).values_list('following', flat=True)
-
     # Get users who are following the current user
     followers = Follow.objects.filter(following=user).values_list('follower', flat=True)
-
-    following_only = User.objects.filter(id__in=followers).exclude(id__in=following)
-    
-    
-    users_i_follow = Follow.objects.filter(follower=user).select_related('following')
-    # Find users who both follow the current user and are followed by the current user
+    # Friends (mutual follows)
     friends = set(following).intersection(followers)
-    # Get the posts by the users who are friends with the current user
-    post = Post.objects.filter(user__in=friends).order_by('-timestamp')
-
-    paginator = Paginator(post, 3) # Show 20 contacts per page.
-    page_number = request.GET.get('page')
+    
+    # Get posts based on feed type
+    if feed_type == 'friends':
+        # Posts from friends only (matching mobile app Feed.js)
+        post = Post.objects.filter(user__in=friends).order_by('-pinned', '-timestamp')
+    else:
+        # All posts (matching mobile app RandomPosts.js)
+        post = Post.objects.all().order_by('-pinned', '-timestamp')
+    
+    # Pagination for initial load (JavaScript will handle endless scroll)
+    paginator = Paginator(post, 10)
+    page_number = request.GET.get('page', 1)
     page_post = paginator.get_page(page_number)
-    suggested_groups = Group.objects.all()
-    groups = Group.objects.filter(members=user)
-    is_member = groups.exists()  # Check if the user is a member of at least one group
-    is_not_member = not is_member  # Check if the user is not a member of any group
+    
+    # Get user info
     profile_pics = user.profile_pics
-    # Get comments for the posts displayed on the page
-    comments = Comment.objects.filter(post__in=page_post)
-    following = Follow.objects.filter(following=user)
-    follower = Follow.objects.filter(follower=user)
+    following_count = Follow.objects.filter(follower=user).count()
+    follower_count = Follow.objects.filter(following=user).count()
+    
+    # Get recent 3 followers for left sidebar
+    recent_followers = User.objects.filter(
+        id__in=followers
+    ).order_by('-id')[:3]
+    
+    # Get top posts by likes for left sidebar
+    top_posts = Post.objects.annotate(
+        total_likes=Count('post_like') + Count('postLove') + Count('postHaha') + Count('postSad') + Count('postShock')
+    ).order_by('-total_likes')[:3]
+    
+    # Get random products for product slider (5 products) - prefetch images for performance
+    import random
+    all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
+    random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
 
+    
     return render(request, "network/index.html", {
-        "is_member": is_member,
-        "following_only": following_only,
-        "is_not_member": is_not_member,
-        "suggested_groups": suggested_groups,
         "page_post": page_post,
-        "groups": groups,
-        "profile_pics": profile_pics,
-        "comments": comments,
+        "feed_type": feed_type,
         "user": user,
-        "follower": follower,
+        "profile_pics": profile_pics,
+        "following_count": following_count,
+        "follower_count": follower_count,
+        "has_next_page": page_post.has_next(),
+        "next_page_url": f"?page={page_post.next_page_number()}" if page_post.has_next() else None,
+        "recent_followers": recent_followers,
+        "top_posts": top_posts,
+        "random_products": random_products,
     })
 
 def myfollowing(request):
@@ -946,6 +962,28 @@ def edit_profile(request, user_id):
     return render(request, "network/user_profile.html", context)
 
 
+
+@login_required
+def chat(request, user_id=None):
+    """Messaging page - matches mobile app MessagesScreen.js"""
+    if not request.user.is_authenticated:
+        return HttpResponseRedirect(reverse('network_login'))
+    
+    user = request.user
+    
+    # Get friends list for sidebar
+    following = Follow.objects.filter(follower=user).values_list('following', flat=True)
+    followers = Follow.objects.filter(following=user).values_list('follower', flat=True)
+    friends = set(following).intersection(followers)
+    friends_list = User.objects.filter(id__in=friends)
+    
+    context = {
+        'user': user,
+        'friends_list': friends_list,
+        'selected_user_id': user_id,
+    }
+    
+    return render(request, "network/chat.html", context)
 
 def post_content(request, post_id):
     if not request.user.is_authenticated:

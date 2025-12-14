@@ -1,164 +1,165 @@
 {% extends "market/layout.html" %}
+{% load static %}
 
 {% block body %}
-<div class="shop-now">
-    <section class="upper-page">
-        <div class="category-select">
-            <form action="{% url 'selectedCategories' %}" method="post">
-                {% csrf_token %}
-                <div class="cat-border">
-                    <!-- Display all categories as options in the dropdown menu -->
-                    <select name="category" id="category">
-                        {% for cat in category %}
-                        <option value="{{ cat }}">{{ cat }}</option>
-                        {% endfor %}
-                    </select>
+<!-- Feed Type Selector -->
+<div class="feed-type-selector" style="margin-top: 48px;">
+    <button class="feed-type-tab {% if feed_type == 'all' %}active{% endif %}" 
+            data-feed-type="all" 
+            onclick="window.location.href='{% url 'market' %}?feed=all'">
+        All Products
+    </button>
+    <button class="feed-type-tab {% if feed_type == 'friends' %}active{% endif %}" 
+            data-feed-type="friends" 
+            onclick="window.location.href='{% url 'market' %}?feed=friends'">
+        Friends
+    </button>
+</div>
+
+<!-- Featured Section -->
+{% if featured_products and feed_type == 'all' %}
+<div class="featured-section">
+    <span class="featured-label">Featured</span>
+    <div class="horizontal-scroll">
+        {% for product in featured_products %}
+        <div class="horizontal-scroll-item">
+            <a href="{% url 'market_listing' product.id %}" style="text-decoration: none; color: inherit;">
+                <div class="product-card">
+                    {% if product.images.first %}
+                        <img src="{{ product.images.first.image.url }}" class="product-image" alt="{{ product.title }}">
+                    {% else %}
+                        <img src="/media/post_image/nodp.jpg" class="product-image" alt="{{ product.title }}">
+                    {% endif %}
+                    <div class="product-info">
+                        <div class="product-name">{{ product.title|truncatechars:20 }}</div>
+                        <div class="product-price">
+                            {% if product.currency %}{{ product.currency.currencyName }}{% else %}NGN{% endif %} {{ product.price|floatformat:2 }}
+                        </div>
+                        {% if product.seller.profile_pics %}
+                            <div class="product-seller">
+                                <img src="{{ product.seller.profile_pics.url }}" class="product-seller-avatar" alt="Seller">
+                                <span class="product-seller-handle">@{{ product.seller.username|truncatechars:15 }}</span>
+                            </div>
+                        {% endif %}
+                    </div>
                 </div>
-                <hr>
-                <input type="submit" style="background-color: #555; color: white" value="Select a category">
-            </form>
+            </a>
         </div>
-        <div class="welcome-to-store">
-            <h1>Welcome</h1>
-            <h1>to our eCommerce</h1>
-            <h1>store!</h1>
-            <p>Discover the latest products and shop with confidence.</p>
-            <a href="{% url 'market_category' category='Art' %}" style="background-color: #555; color: white" class="btn">Shop Now</a>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<!-- Products Section -->
+<div class="section-title">
+    {% if feed_type == 'friends' %}Friends' Products{% else %}All Products{% endif %}
+</div>
+<div class="product-grid" id="products-container">
+    {% for product in item %}
+    <a href="{% url 'market_listing' product.id %}" style="text-decoration: none; color: inherit;">
+        <div class="product-card">
+            {% if product.images.first %}
+                <img src="{{ product.images.first.image.url }}" class="product-image" alt="{{ product.title }}">
+            {% else %}
+                <img src="/media/post_image/nodp.jpg" class="product-image" alt="{{ product.title }}">
+            {% endif %}
+            <div class="product-info">
+                <div class="product-name">{{ product.title|truncatechars:20 }}</div>
+                <div class="product-price">
+                    {% if product.currency %}{{ product.currency.currencyName }}{% else %}NGN{% endif %} {{ product.price|floatformat:2 }}
+                </div>
+                {% if product.seller.profile_pics %}
+                    <div class="product-seller">
+                        <img src="{{ product.seller.profile_pics.url }}" class="product-seller-avatar" alt="Seller">
+                        <span class="product-seller-handle">@{{ product.seller.username|truncatechars:15 }}</span>
+                    </div>
+                {% endif %}
+            </div>
         </div>
-    </section>
+    </a>
+    {% empty %}
+    <div class="empty-feed" style="grid-column: 1 / -1; text-align: center; padding: 40px;">
+        <p>{% if feed_type == 'friends' %}None of your friends are selling items yet.{% else %}No products available right now.{% endif %}</p>
+    </div>
+    {% endfor %}
 </div>
 
-<br>
-
-<div class="section-box">
-    <section class="featured-products">
-        <div class="product-list">
-            <div class="product">
-                <h2 class="cat-head">Featured Products</h2>
-                <hr>
-                <img src="/media/market_pics/featured.jpg">
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Discount</h2>
-                <hr>
-                <img src="/media/market_pics/discount.jpg">
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Newest</h2>
-                <hr>
-                <img src="/media/market_pics/newest.png">
-            </div>
-        </div>
-    </section>
+<!-- Loading Indicator -->
+{% if has_next_page %}
+<div id="products-loader" class="posts-loader">
+    <div class="loader-spinner"></div>
+    <p>Loading more products...</p>
 </div>
+{% endif %}
 
-<div class="section-box">
-    <section class="featured-products">
-        <div class="product-list">
-            <div class="product">
-                <h2 class="cat-head">Phones and Laptops</h2>
-                <hr>
-                <img src="/media/market_pics/laptop.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Phones and Laptops' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Furnitures</h2>
-                <hr>
-                <img src="/media/market_pics/furniture.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Furnitures' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Books</h2>
-                <hr>
-                <img src="/media/market_pics/books.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Books' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Gaming</h2>
-                <hr>
-                <img src="/media/market_pics/gaming.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Gaming' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Art</h2>
-                <hr>
-                <img src="/media/market_pics/art.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Art' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">For the Kitchen</h2>
-                <hr>
-                <img src="/media/market_pics/kitchen.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Kitchen' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-        </div>
-    </section>
-</div>
+<script>
+// Endless scroll for products
+let isLoadingProducts = false;
+let nextPageUrl = '{% if has_next_page %}{{ next_page_url }}{% endif %}';
 
-<div class="section-box">
-    <section class="featured-products">
-        <div class="product-list">
-            <div class="product">
-                <h2 class="cat-head">Home Gadgets</h2>
-                <hr>
-                <img src="/media/market_pics/electronics.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Home Gadgets' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Fashion</h2>
-                <hr>
-                <img src="/media/market_pics/fashion.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Fashion' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-            <div class="product">
-                <h2 class="cat-head">Accessories</h2>
-                <hr>
-                <img src="/media/market_pics/accessories.jpg">
-                <br>
-                <br>
-                <a href="{% url 'market_category' category='Accessories' %}">
-                    <p style="color: black;">See all 👁️</p>
-                </a>
-            </div>
-        </div>
-    </section>
-</div>
+window.addEventListener('scroll', () => {
+    if (isLoadingProducts || !nextPageUrl) return;
+    
+    const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+    const windowHeight = window.innerHeight;
+    const documentHeight = document.documentElement.scrollHeight;
+    
+    if ((scrollTop + windowHeight) >= (documentHeight * 0.8)) {
+        loadMoreProducts();
+    }
+});
 
-<footer>
-    <p>&copy; Built by TinkTechy 2023. Mail us at mail@tinktechy.com</p>
-</footer>
+async function loadMoreProducts() {
+    if (isLoadingProducts || !nextPageUrl) return;
+    
+    isLoadingProducts = true;
+    const loader = document.getElementById('products-loader');
+    if (loader) loader.style.display = 'block';
+    
+    try {
+        const url = '{% url "market" %}' + nextPageUrl + '&feed={{ feed_type }}';
+        const response = await fetch(url, {
+            credentials: 'include',
+            headers: { 'Accept': 'text/html' }
+        });
+        
+        if (!response.ok) throw new Error('Failed to load products');
+        
+        const html = await response.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, 'text/html');
+        const newProducts = doc.querySelectorAll('#products-container > a, #products-container > .empty-feed');
+        
+        const container = document.getElementById('products-container');
+        newProducts.forEach(product => {
+            container.appendChild(product.cloneNode(true));
+        });
+        
+        // Check if there's a next page
+        const nextLoader = doc.getElementById('products-loader');
+        if (nextLoader && nextLoader.style.display === 'none') {
+            nextPageUrl = null;
+            if (loader) loader.style.display = 'none';
+        } else {
+            // Try to extract next page URL from pagination
+            const paginationLink = doc.querySelector('.pagination a[href*="page="]');
+            if (paginationLink) {
+                const match = paginationLink.href.match(/page=(\d+)/);
+                if (match) {
+                    nextPageUrl = `?page=${match[1]}&feed={{ feed_type }}`;
+                } else {
+                    nextPageUrl = null;
+                }
+            } else {
+                nextPageUrl = null;
+            }
+        }
+    } catch (error) {
+        console.error('Error loading more products:', error);
+        if (loader) loader.style.display = 'none';
+    } finally {
+        isLoadingProducts = false;
+    }
+}
+</script>
 {% endblock %}
-
-

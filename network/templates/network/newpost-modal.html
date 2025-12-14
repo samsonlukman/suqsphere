@@ -1,19 +1,962 @@
-<div id="postModal" class="modal">
-    <div class="modal-dialog">
-      <div class="modal-content">
-        <span class="close" onclick="closeModal()">&times;</span>
-        <form action="{% url 'newPost' %}" method="POST" enctype="multipart/form-data">
-          {% csrf_token %}
-          <div class="form-group">
-            <textarea style="height: 300px;" id="new-post" class="form-control" name="post_content" placeholder="Share a thought..." required></textarea>
-          </div>
-          <div class="form-group">
-            <input type="file" name="post_image[]" class="form-control-file" accept="image/*" multiple>
-          </div>
-          <div class="text-right">
-            <button id="post-btn" type="submit" class="btn btn-primary">Post</button>
-          </div>
-        </form>
+<div id="postModal" class="modern-post-modal">
+  <div class="modal-overlay"></div>
+  <div class="modal-dialog modern-modal-dialog">
+    <div class="modern-modal-content">
+      <!-- Modal Header -->
+      <div class="modal-header-modern">
+        <h3 class="modal-title-modern">Create Post</h3>
+        <button type="button" class="modal-close-btn" id="modal-close-btn" aria-label="Close">
+          <i class="fas fa-times"></i>
+        </button>
       </div>
+      
+      <!-- Modal Body -->
+      <form action="{% url 'newPost' %}" method="POST" enctype="multipart/form-data" id="new-post-form" class="modern-post-form">
+        {% csrf_token %}
+        
+        <!-- Tagged Users Display -->
+        <div id="tagged-users-display" class="mentioned-users-display" style="display: none;"></div>
+        
+        <!-- User Info Section -->
+        <div class="modal-user-section">
+          {% if user.profile_pics %}
+            <img src="{{ user.profile_pics.url }}" class="modal-user-avatar" alt="Profile">
+          {% else %}
+            <img src="/media/post_image/nodp.jpg" class="modal-user-avatar" alt="Profile">
+          {% endif %}
+          <div class="modal-user-info">
+            <div class="modal-user-name">{{ user.first_name }} {{ user.last_name }}</div>
+            <div class="modal-user-handle">@{{ user.username }}</div>
+          </div>
+        </div>
+        
+        <!-- Post Content Textarea -->
+        <div class="form-group-modern" style="position: relative;">
+          <textarea 
+            id="new-post" 
+            class="modern-textarea" 
+            name="post_content" 
+            placeholder="Share knowledge, goodness and fun... 
+
+مَنْ كَانَ يُؤْمِنُ بِاللَّهِ وَالْيَوْمِ الْآخِرِ فَلْيَقُلْ خَيْرًا أَوْ لِيَصْمُتْ
+&quot;Whoever believes in Allah and the Last Day should speak good or remain silent.&quot;
+(SahihBukhari, no. 6475; Sahih Muslim, no. 47)" 
+            required
+            rows="8"></textarea>
+          <!-- Mention Autocomplete Dropdown -->
+          <div id="mention-autocomplete" class="mention-autocomplete" style="display: none;">
+            <div class="mention-autocomplete-list" id="mention-autocomplete-list"></div>
+          </div>
+          <!-- Hidden inputs for tagged users -->
+          <div id="tagged-users-hidden-inputs"></div>
+          <div class="char-counter">
+            <span id="char-count">0</span>/5000
+          </div>
+        </div>
+        
+        <!-- Image Upload Section -->
+        <div class="image-upload-section">
+          <div class="image-upload-area" id="image-upload-area">
+            <input 
+              type="file" 
+              name="post_image[]" 
+              id="post-image-input" 
+              class="image-input-hidden" 
+              accept="image/*" 
+              multiple>
+            <div class="upload-placeholder" id="upload-placeholder-btn">
+              <i class="fas fa-image"></i>
+              <span>Add Photos/Videos</span>
+              <small>You can select multiple files</small>
+            </div>
+          </div>
+          
+          <!-- Image Preview Container -->
+          <div class="image-preview-container" id="image-preview-container"></div>
+        </div>
+        
+        <!-- Modal Footer -->
+        <div class="modal-footer-modern">
+          <div class="modal-footer-options">
+            <button type="button" class="footer-icon-btn" id="footer-image-btn" title="Add Photo">
+              <i class="fas fa-image"></i>
+            </button>
+            <button type="button" class="footer-icon-btn" id="post-sticker-btn" onclick="openStickerPicker('new-post')" title="Add Sticker">
+              <i class="far fa-smile"></i>
+            </button>
+            <button type="button" class="footer-icon-btn" id="post-tag-btn" onclick="openFriendTagPicker(handleTaggedFriends)" title="Tag Friends">
+              <i class="fas fa-user-tag"></i>
+            </button>
+          </div>
+          <button type="submit" class="modern-post-btn" id="post-submit-btn">
+            Post
+          </button>
+        </div>
+      </form>
     </div>
   </div>
+</div>
+
+<style>
+/* Modern Post Modal Styles */
+.modern-post-modal {
+  display: none;
+  position: fixed;
+  z-index: 10000;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  animation: fadeIn 0.2s ease;
+}
+
+.modern-post-modal.show {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  z-index: 10001;
+  cursor: pointer;
+}
+
+.modern-modal-dialog {
+  position: relative;
+  z-index: 10002;
+  width: 100%;
+  max-width: 600px;
+  margin: 20px;
+  animation: slideUp 0.3s ease;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.modern-modal-content {
+  background-color: var(--white);
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+
+.modal-header-modern {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  border-bottom: 1px solid #E8ECEF;
+}
+
+.modal-title-modern {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-dark);
+  font-family: 'Open Sans', sans-serif;
+}
+
+.modal-close-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--text-light);
+  font-size: 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.modal-close-btn:hover {
+  background-color: #E8ECEF;
+  transform: rotate(90deg);
+}
+
+.modal-user-section {
+  display: flex;
+  align-items: center;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid #E8ECEF;
+}
+
+.modal-user-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  margin-right: 12px;
+  object-fit: cover;
+}
+
+.modal-user-info {
+  flex: 1;
+}
+
+.modal-user-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin-bottom: 2px;
+}
+
+.modal-user-handle {
+  font-size: 14px;
+  color: var(--text-light);
+}
+
+.modern-post-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.form-group-modern {
+  padding: 0 24px;
+  position: relative;
+}
+
+.modern-textarea {
+  width: 100%;
+  min-height: 200px;
+  padding: 16px;
+  border: 2px solid #E8ECEF;
+  border-radius: 12px;
+  font-size: 16px;
+  font-family: 'Open Sans', sans-serif;
+  color: var(--text-dark);
+  resize: vertical;
+  transition: all 0.2s;
+  line-height: 1.6;
+}
+
+.modern-textarea:focus {
+  outline: none;
+  border-color: var(--brand-brown);
+  box-shadow: 0 0 0 4px rgba(101, 67, 33, 0.1);
+}
+
+.modern-textarea::placeholder {
+  color: var(--text-light);
+  font-style: italic;
+}
+
+/* Mention Autocomplete Styles */
+.mention-autocomplete {
+  position: absolute;
+  bottom: 100%;
+  left: 24px;
+  right: 24px;
+  background: white;
+  border: 1px solid #E8ECEF;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  max-height: 200px;
+  overflow-y: auto;
+  z-index: 1000;
+  margin-bottom: 8px;
+}
+
+.mention-autocomplete-list {
+  padding: 4px 0;
+}
+
+.mention-autocomplete-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.mention-autocomplete-item:hover,
+.mention-autocomplete-item.active {
+  background-color: #F5F7FA;
+}
+
+.mention-autocomplete-item-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  margin-right: 10px;
+  object-fit: cover;
+}
+
+.mention-autocomplete-item-info {
+  flex: 1;
+}
+
+.mention-autocomplete-item-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-dark);
+  margin-bottom: 2px;
+}
+
+.mention-autocomplete-item-handle {
+  font-size: 12px;
+  color: var(--text-light);
+}
+
+.char-counter {
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-light);
+  margin-top: 8px;
+  padding-right: 4px;
+}
+
+.image-upload-section {
+  padding: 16px 24px;
+}
+
+.image-upload-area {
+  margin-bottom: 16px;
+}
+
+.image-input-hidden {
+  display: none;
+}
+
+.upload-placeholder {
+  border: 2px dashed #E8ECEF;
+  border-radius: 12px;
+  padding: 40px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  background-color: #FAFBFC;
+}
+
+.upload-placeholder:hover {
+  border-color: var(--brand-brown);
+  background-color: rgba(101, 67, 33, 0.02);
+}
+
+.upload-placeholder i {
+  font-size: 48px;
+  color: var(--text-light);
+  margin-bottom: 12px;
+  display: block;
+}
+
+.upload-placeholder span {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin-bottom: 4px;
+}
+
+.upload-placeholder small {
+  display: block;
+  font-size: 13px;
+  color: var(--text-light);
+}
+
+.image-preview-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.image-preview-item {
+  position: relative;
+  width: 100px;
+  height: 100px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid #E8ECEF;
+}
+
+.image-preview-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.image-preview-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: white;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.mentioned-users-display {
+  padding: 12px 24px;
+  border-bottom: 1px solid #E8ECEF;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.mentioned-user-chip {
+  display: inline-flex;
+  align-items: center;
+  background-color: #F5F7FA;
+  padding: 4px 8px;
+  border-radius: 16px;
+  font-size: 13px;
+  color: var(--text-dark);
+}
+
+.mentioned-user-chip-remove {
+  margin-left: 6px;
+  cursor: pointer;
+  color: var(--text-light);
+  font-weight: bold;
+}
+
+.mentioned-user-chip-remove:hover {
+  color: var(--brand-brown);
+}
+
+.modal-footer-modern {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 24px;
+  border-top: 1px solid #E8ECEF;
+}
+
+.modal-footer-options {
+  display: flex;
+  gap: 8px;
+}
+
+.footer-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--brand-brown);
+  font-size: 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.footer-icon-btn:hover {
+  background-color: #F5F7FA;
+  transform: scale(1.1);
+}
+
+.modern-post-btn {
+  background-color: var(--brand-brown);
+  color: var(--white);
+  border: none;
+  border-radius: 24px;
+  padding: 12px 32px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.2s;
+  font-family: 'Open Sans', sans-serif;
+}
+
+.modern-post-btn:hover {
+  background-color: var(--brand-brown-dark);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(101, 67, 33, 0.3);
+}
+
+.modern-post-btn:active {
+  transform: translateY(0);
+}
+
+.modern-post-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* Mobile Responsive */
+@media (max-width: 767px) {
+  .modern-modal-dialog {
+    margin: 0;
+    max-width: 100%;
+    height: 100vh;
+    display: flex;
+    align-items: flex-end;
+  }
+  
+  .modern-modal-content {
+    border-radius: 20px 20px 0 0;
+    max-height: 90vh;
+    width: 100%;
+  }
+  
+  .modal-header-modern {
+    padding: 16px 20px;
+  }
+  
+  .modal-user-section {
+    padding: 16px 20px 12px;
+  }
+  
+  .form-group-modern {
+    padding: 0 20px;
+  }
+  
+  .image-upload-section {
+    padding: 12px 20px;
+  }
+  
+  .modal-footer-modern {
+    padding: 12px 20px;
+  }
+  
+  .modern-textarea {
+    min-height: 150px;
+    font-size: 16px; /* Prevents zoom on iOS */
+  }
+}
+</style>
+
+<script>
+// Character counter and @ mention autocomplete
+document.addEventListener('DOMContentLoaded', function() {
+  const textarea = document.getElementById('new-post');
+  const charCount = document.getElementById('char-count');
+  const mentionAutocomplete = document.getElementById('mention-autocomplete');
+  const mentionList = document.getElementById('mention-autocomplete-list');
+  const taggedUsersInput = document.getElementById('tagged-users-hidden-inputs');
+  let taggedUsers = new Set();
+  let mentionQuery = '';
+  let mentionStart = -1;
+  let selectedIndex = -1;
+  let friendsList = [];
+  let allFriendsForMention = [];
+  
+  // Load all friends for @ mention
+  fetch('/api/friends/')
+    .then(response => response.json())
+    .then(data => {
+      allFriendsForMention = data;
+    })
+    .catch(error => {
+      console.error('Error loading friends for mentions:', error);
+    });
+  
+  if (textarea && charCount) {
+    textarea.addEventListener('input', function(e) {
+      const length = this.value.length;
+      charCount.textContent = length;
+      
+      if (length > 5000) {
+        charCount.style.color = '#e74c3c';
+      } else if (length > 4500) {
+        charCount.style.color = '#f39c12';
+      } else {
+        charCount.style.color = 'var(--text-light)';
+      }
+      
+      // Check for @ mentions
+      handleMentionInput(e);
+    });
+    
+    textarea.addEventListener('keydown', function(e) {
+      if (mentionAutocomplete && mentionAutocomplete.style.display !== 'none') {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          selectedIndex = Math.min(selectedIndex + 1, friendsList.length - 1);
+          updateMentionSelection();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          selectedIndex = Math.max(selectedIndex - 1, -1);
+          updateMentionSelection();
+        } else if (e.key === 'Enter' && selectedIndex >= 0) {
+          e.preventDefault();
+          selectMention(friendsList[selectedIndex]);
+        } else if (e.key === 'Escape') {
+          hideMentionAutocomplete();
+        }
+      }
+    });
+  }
+  
+  function handleMentionInput(e) {
+    const text = textarea.value;
+    const cursorPos = textarea.selectionStart;
+    
+    // Find @ mention before cursor
+    const textBeforeCursor = text.substring(0, cursorPos);
+    const mentionMatch = textBeforeCursor.match(/@(\w*)$/);
+    
+    if (mentionMatch) {
+      mentionQuery = mentionMatch[1].toLowerCase();
+      mentionStart = cursorPos - mentionMatch[0].length;
+      
+      // Filter friends like Facebook - show closest matches
+      if (allFriendsForMention.length > 0) {
+        filterFriendsForMention(mentionQuery);
+      }
+    } else {
+      hideMentionAutocomplete();
+    }
+  }
+  
+  function filterFriendsForMention(query) {
+    if (!query || query.length === 0) {
+      // Show all friends if no query
+      friendsList = allFriendsForMention.slice(0, 10);
+    } else {
+      // Filter and sort by relevance (closest match first)
+      friendsList = allFriendsForMention
+        .map(friend => {
+          const fullName = `${friend.first_name || ''} ${friend.last_name || ''}`.toLowerCase();
+          const username = (friend.username || '').toLowerCase();
+          let score = 0;
+          
+          // Exact username match gets highest score
+          if (username.startsWith(query)) score += 100;
+          // Username contains query
+          else if (username.includes(query)) score += 50;
+          
+          // First name starts with query
+          if ((friend.first_name || '').toLowerCase().startsWith(query)) score += 80;
+          // Last name starts with query
+          else if ((friend.last_name || '').toLowerCase().startsWith(query)) score += 70;
+          // Full name contains query
+          else if (fullName.includes(query)) score += 30;
+          
+          return { friend, score };
+        })
+        .filter(item => item.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 10)
+        .map(item => item.friend);
+    }
+    
+    if (friendsList.length > 0) {
+      displayMentionAutocomplete(friendsList);
+      selectedIndex = -1;
+    } else {
+      hideMentionAutocomplete();
+    }
+  }
+  
+  function displayMentionAutocomplete(friends) {
+    mentionList.innerHTML = '';
+    friends.forEach((friend, index) => {
+      const item = document.createElement('div');
+      item.className = 'mention-autocomplete-item';
+      item.dataset.index = index;
+      item.innerHTML = `
+        <img src="${friend.profile_pics || '/media/post_image/nodp.jpg'}" 
+             class="mention-autocomplete-item-avatar" 
+             alt="${friend.username}">
+        <div class="mention-autocomplete-item-info">
+          <div class="mention-autocomplete-item-name">
+            ${friend.first_name || ''} ${friend.last_name || ''}
+          </div>
+          <div class="mention-autocomplete-item-handle">@${friend.username}</div>
+        </div>
+      `;
+      item.addEventListener('click', () => selectMention(friend));
+      mentionList.appendChild(item);
+    });
+    mentionAutocomplete.style.display = 'block';
+  }
+  
+  function updateMentionSelection() {
+    const items = mentionList.querySelectorAll('.mention-autocomplete-item');
+    items.forEach((item, index) => {
+      if (index === selectedIndex) {
+        item.classList.add('active');
+        item.scrollIntoView({ block: 'nearest' });
+      } else {
+        item.classList.remove('active');
+      }
+    });
+  }
+  
+  function selectMention(friend) {
+    const text = textarea.value;
+    const beforeMention = text.substring(0, mentionStart);
+    const afterMention = text.substring(textarea.selectionStart);
+    const mentionText = `@${friend.username} `;
+    
+    textarea.value = beforeMention + mentionText + afterMention;
+    textarea.focus();
+    textarea.setSelectionRange(beforeMention.length + mentionText.length, beforeMention.length + mentionText.length);
+    
+    // Add to tagged users
+    taggedUsers.add(friend.id.toString());
+    updateTaggedUsersInput();
+    
+    hideMentionAutocomplete();
+    
+    // Trigger input event to update char count
+    textarea.dispatchEvent(new Event('input'));
+  }
+  
+  function hideMentionAutocomplete() {
+    if (mentionAutocomplete) {
+      mentionAutocomplete.style.display = 'none';
+    }
+    selectedIndex = -1;
+  }
+  
+  function updateTaggedUsersInput() {
+    const container = document.getElementById('tagged-users-hidden-inputs');
+    if (container) {
+      container.innerHTML = '';
+      taggedUsers.forEach(userId => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'tagged_users[]';
+        input.value = userId;
+        container.appendChild(input);
+      });
+    }
+  }
+  
+  // Handle tagged friends from friend tag picker
+  window.handleTaggedFriends = function(friendIds) {
+    taggedUsers = new Set(friendIds);
+    updateTaggedUsersInput();
+    displayTaggedUsers(friendIds);
+  };
+  
+  function displayTaggedUsers(friendIds) {
+    const display = document.getElementById('tagged-users-display');
+    if (!display) return;
+    
+    if (friendIds.length === 0) {
+      display.style.display = 'none';
+      return;
+    }
+    
+    // Fetch friend details
+    Promise.all(friendIds.map(id => 
+      fetch(`/api/profile/${id}/`).then(r => r.json())
+    )).then(friends => {
+      display.innerHTML = friends.map(friend => `
+        <div class="mentioned-user-chip">
+          ${friend.first_name || ''} ${friend.last_name || ''}
+          <span class="mentioned-user-chip-remove" onclick="removeTaggedUser(${friend.id})">×</span>
+        </div>
+      `).join('');
+      display.style.display = 'flex';
+    });
+  }
+  
+  window.removeTaggedUser = function(userId) {
+    taggedUsers.delete(userId.toString());
+    updateTaggedUsersInput();
+    const friendIds = Array.from(taggedUsers).map(id => parseInt(id));
+    displayTaggedUsers(friendIds);
+  };
+  
+  // Click outside to close autocomplete
+  document.addEventListener('click', function(e) {
+    if (mentionAutocomplete && !mentionAutocomplete.contains(e.target) && e.target !== textarea) {
+      hideMentionAutocomplete();
+    }
+  });
+  
+  // Image upload button handlers
+  const imageInput = document.getElementById('post-image-input');
+  const uploadPlaceholderBtn = document.getElementById('upload-placeholder-btn');
+  const footerImageBtn = document.getElementById('footer-image-btn');
+  
+  if (imageInput) {
+    if (uploadPlaceholderBtn) {
+      uploadPlaceholderBtn.addEventListener('click', function() {
+        imageInput.click();
+      });
+    }
+    
+    if (footerImageBtn) {
+      footerImageBtn.addEventListener('click', function() {
+        imageInput.click();
+      });
+    }
+  }
+  
+  // Image preview functionality
+  const previewContainer = document.getElementById('image-preview-container');
+  const uploadArea = document.getElementById('image-upload-area');
+  
+  if (imageInput && previewContainer) {
+    imageInput.addEventListener('change', function(e) {
+      previewContainer.innerHTML = '';
+      const files = Array.from(e.target.files);
+      
+      files.forEach((file, index) => {
+        if (file.type.startsWith('image/')) {
+          const reader = new FileReader();
+          reader.onload = function(event) {
+            const previewItem = document.createElement('div');
+            previewItem.className = 'image-preview-item';
+            previewItem.innerHTML = `
+              <img src="${event.target.result}" alt="Preview ${index + 1}">
+              <button type="button" class="image-preview-remove" data-image-index="${index}">
+                <i class="fas fa-times"></i>
+              </button>
+            `;
+            previewContainer.appendChild(previewItem);
+            
+            const removeBtn = previewItem.querySelector('.image-preview-remove');
+            if (removeBtn) {
+              removeBtn.addEventListener('click', function() {
+                removeImage(index);
+              });
+            }
+          };
+          reader.readAsDataURL(file);
+        }
+      });
+      
+      if (files.length > 0 && uploadArea) {
+        const placeholder = uploadArea.querySelector('.upload-placeholder');
+        if (placeholder) {
+          placeholder.style.display = 'none';
+        }
+      }
+    });
+  }
+  
+  function removeImage(index) {
+    const imageInput = document.getElementById('post-image-input');
+    const previewContainer = document.getElementById('image-preview-container');
+    const uploadArea = document.getElementById('image-upload-area');
+    
+    if (!imageInput || !previewContainer) return;
+    
+    const files = Array.from(imageInput.files);
+    if (index >= 0 && index < files.length) {
+      files.splice(index, 1);
+      
+      const dt = new DataTransfer();
+      files.forEach(file => dt.items.add(file));
+      imageInput.files = dt.files;
+      
+      if (files.length === 0) {
+        previewContainer.innerHTML = '';
+        if (uploadArea) {
+          const placeholder = uploadArea.querySelector('.upload-placeholder');
+          if (placeholder) {
+            placeholder.style.display = 'block';
+          }
+        }
+      } else {
+        previewContainer.innerHTML = '';
+        files.forEach((file, newIndex) => {
+          if (file.type.startsWith('image/')) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+              const previewItem = document.createElement('div');
+              previewItem.className = 'image-preview-item';
+              previewItem.innerHTML = `
+                <img src="${event.target.result}" alt="Preview ${newIndex + 1}">
+                <button type="button" class="image-preview-remove" data-image-index="${newIndex}">
+                  <i class="fas fa-times"></i>
+                </button>
+              `;
+              previewContainer.appendChild(previewItem);
+              
+              const removeBtn = previewItem.querySelector('.image-preview-remove');
+              if (removeBtn) {
+                removeBtn.addEventListener('click', function() {
+                  removeImage(newIndex);
+                });
+              }
+            };
+            reader.readAsDataURL(file);
+          }
+        });
+      }
+    }
+  }
+  
+  // Handle modal close button
+  const closeBtn = document.getElementById('modal-close-btn');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const modal = document.getElementById('postModal');
+      if (modal) {
+        modal.style.display = 'none';
+        modal.classList.remove('show');
+        document.body.style.overflow = '';
+      }
+      return false;
+    });
+  }
+  
+  // Handle modal overlay click
+  const modal = document.getElementById('postModal');
+  if (modal) {
+    const overlay = modal.querySelector('.modal-overlay');
+    const dialog = modal.querySelector('.modern-modal-dialog');
+    
+    if (overlay) {
+      overlay.addEventListener('click', function(e) {
+        e.stopPropagation();
+        modal.style.display = 'none';
+        modal.classList.remove('show');
+        document.body.style.overflow = '';
+      });
+    }
+    
+    if (dialog) {
+      dialog.addEventListener('click', function(e) {
+        e.stopPropagation();
+      });
+    }
+  }
+});
+</script>

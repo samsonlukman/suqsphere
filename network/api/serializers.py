@@ -31,7 +31,7 @@ class FollowSerializer(serializers.ModelSerializer):
 class FriendsSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['id', 'username', 'profile_pics']
+        fields = ['id', 'username', 'first_name', 'last_name', 'profile_pics']
 
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
@@ -95,6 +95,7 @@ class PostSerializer(serializers.ModelSerializer):
     user = UserSerializer()
     post_images = PostImageSerializer(many=True, read_only=True)
     comments = CommentSerializer(many=True, read_only=True, source='postComment')
+    tagged_users = serializers.SerializerMethodField()
     total_likes = serializers.SerializerMethodField()
     total_sads = serializers.SerializerMethodField()
     total_loves = serializers.SerializerMethodField()
@@ -107,9 +108,23 @@ class PostSerializer(serializers.ModelSerializer):
         model = Post
         fields = [
             'id', 'user', 'postContent', 'timestamp', 'post_images',
-            'comments', 'total_likes', 'total_sads', 'total_loves',
+            'comments', 'tagged_users', 'total_likes', 'total_sads', 'total_loves',
             'total_hahas', 'total_shocks', 'total_reactions', 'total_comments',
             
+        ]
+    
+    def get_tagged_users(self, obj):
+        """Return list of tagged users with their details"""
+        tagged_users = obj.tagged_users.all()
+        return [
+            {
+                'id': tag.tagged_user.id,
+                'username': tag.tagged_user.username,
+                'first_name': tag.tagged_user.first_name,
+                'last_name': tag.tagged_user.last_name,
+                'profile_pics': tag.tagged_user.profile_pics.url if tag.tagged_user.profile_pics else None,
+            }
+            for tag in tagged_users
         ]
 
     def get_total_likes(self, obj):

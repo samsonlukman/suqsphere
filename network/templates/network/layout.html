@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css"
         integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh" crossorigin="anonymous">
     <link href="{% static 'network/styles.css' %}" rel="stylesheet">
+    <link href="{% static 'network/figma-design.css' %}" rel="stylesheet">
+    <link href="{% static 'network/reactions-modal.css' %}" rel="stylesheet">
     <script src="https://code.jquery.com/jquery-3.4.1.slim.min.js"
         integrity="sha384-J6qa4849blE2+poT4WnyKhv5vZF5SrPo0iEjwBvKU7imGFAV0wwj1yYfoRSJoZ+n" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/popper.js@1.16.0/dist/umd/popper.min.js"
@@ -23,69 +25,225 @@
 
     <script src="{% static '/network/share.js' %}"></script>
     <link rel="icon" type="image/png" href="{% static 'network/favicon.png' %}">
+    
+    <script>
+        // Mobile Menu Toggle
+        function toggleMobileMenu() {
+            const menu = document.getElementById('mobile-nav-menu');
+            const hamburger = document.getElementById('hamburger-menu');
+            menu.classList.toggle('active');
+            hamburger.classList.toggle('active');
+        }
+        
+        function closeMobileMenu() {
+            const menu = document.getElementById('mobile-nav-menu');
+            const hamburger = document.getElementById('hamburger-menu');
+            menu.classList.remove('active');
+            hamburger.classList.remove('active');
+        }
+        
+        // Close mobile menu when clicking outside
+        document.addEventListener('click', function(event) {
+            const menu = document.getElementById('mobile-nav-menu');
+            const hamburger = document.getElementById('hamburger-menu');
+            if (menu && hamburger && !menu.contains(event.target) && !hamburger.contains(event.target)) {
+                closeMobileMenu();
+            }
+        });
+        
+        // Mobile App Banner
+        function closeMobileBanner() {
+            const banner = document.getElementById('mobile-app-banner');
+            if (banner) {
+                banner.classList.remove('active');
+                banner.classList.add('hidden');
+                // Store preference in localStorage
+                localStorage.setItem('mobileBannerDismissed', 'true');
+            }
+        }
+        
+        // Show mobile banner on mobile devices (unless dismissed)
+        function checkMobileBanner() {
+            if (window.innerWidth <= 767 && !localStorage.getItem('mobileBannerDismissed')) {
+                const banner = document.getElementById('mobile-app-banner');
+                if (banner) {
+                    setTimeout(() => {
+                        banner.classList.add('active');
+                        banner.classList.remove('hidden');
+                    }, 2000); // Show after 2 seconds
+                }
+            }
+        }
+        
+        // Swipe to dismiss banner
+        function initBannerSwipe() {
+            const banner = document.getElementById('mobile-app-banner');
+            if (!banner) return;
+            
+            let touchStartY = 0;
+            let touchEndY = 0;
+            
+            banner.addEventListener('touchstart', function(e) {
+                touchStartY = e.changedTouches[0].screenY;
+            }, { passive: true });
+            
+            banner.addEventListener('touchend', function(e) {
+                touchEndY = e.changedTouches[0].screenY;
+                const swipeDistance = touchStartY - touchEndY;
+                
+                // If swiped up more than 50px, dismiss banner
+                if (swipeDistance > 50) {
+                    closeMobileBanner();
+                }
+            }, { passive: true });
+        }
+        
+        // Check on load and resize
+        window.addEventListener('load', function() {
+            checkMobileBanner();
+            initBannerSwipe();
+        });
+        window.addEventListener('resize', checkMobileBanner);
+    </script>
 
 </head>
 
 <body class="" id="body">
     {% if request.user.is_authenticated %}
-    <div class="container-fluid top-page">
-        <div class="row">
-            <div class="col-l" style="margin-left: 40px;">
-                <a href="{% url 'index' %}">
-                <img src="/media/post_image/suqlogo.png" id="index-suqlogo">
+    <!-- Top Header Bar -->
+    <div class="top-header">
+        <div style="display: flex; align-items: center;">
+            <button class="hamburger-menu" id="hamburger-menu" onclick="toggleMobileMenu()">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+            <a href="{% url 'index' %}" class="logo">
+                <img src="/media/post_image/suqlogo.png" alt="SUQSPHERE" class="logo-image">
+                <span>SUQSPHERE</span>
             </a>
-            </div>
-            <!-- Left sidebar toggle -->
-<button id="leftSidebarToggle" class="btn btn-light d-md-none">
-  <i class="fas fa-bars"></i>
-</button>
-
-<!-- Right sidebar toggle -->
-<button id="rightSidebarToggle" class="btn btn-light d-md-none float-right">
-  <i class="fas fa-ellipsis-v"></i>
-</button>
-
-            <div class="col-md-3">
-                <div id="searchicon">
-                    <form action="{% url 'search' %}" method="get" style="margin-top: 10px;">
-                      <input id="search-button" type="text" name="q" placeholder="Search" style="background-image: url('media/post_image/search.png'); background-repeat: no-repeat; background-position: left center; padding-left: 15px; outline: none;">
-                    </form>
-                  </div>
-                  
-            </div>
-            <div class="col-md-2">
-                <!-- Content for Column 3 -->
-                <a href="{% url 'index' %}">
-                <i class="fas fa-home top-page" style="margin-top: 10px;"></i>
-            </a>
+        </div>
+        <div class="top-nav-tabs">
+            <a href="{% url 'index' %}" class="top-nav-tab {% if request.path == '/' or '/index' in request.path %}active{% endif %}" title="Home">
+                <i class="fas fa-home"></i>
                 
-            </div>
-            <div class="col-md-2">
-                <!-- Content for Column 4 -->
-                <a href="{% url 'network_logout' %}">
-                <i class="fas fa-sign-out-alt top-page" style="margin-top: 10px;"></i>
+            </a>
+            <a href="{% url 'market' %}" class="top-nav-tab {% if '/market' in request.path %}active{% endif %}" title="Marketplace">
+                <i class="fas fa-store"></i>
+                
+            </a>
+            <a href="#" class="top-nav-tab" id="open-chat-btn" title="Messages" onclick="openChatModal(); return false;">
+                <i class="fas fa-comment"></i>
+                
+            </a>
+            
+        </div>
+        <div class="header-icons">
+            <div class="notifications-dropdown-container">
+                <a href="#" class="header-icon notifications-icon" title="Notifications" onclick="toggleNotifications(event)">
+                    <i class="fas fa-bell"></i>
+                    <span class="notification-badge" id="notification-badge" style="display: none;">0</span>
                 </a>
+                <div class="notifications-dropdown" id="notifications-dropdown" style="display: none;">
+                    <div class="notifications-header">
+                        <h4>Notifications</h4>
+                        <button onclick="markAllAsRead()">Mark all as read</button>
+                    </div>
+                    <div class="notifications-list" id="notifications-list">
+                        <div class="notifications-loading">
+                            <div class="loader-spinner"></div>
+                            <p>Loading notifications...</p>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div class="col-md-2" style="margin-top: 10px;">
-                <!-- Content for Column 5 -->
-                <p><label class="switch-label">
-                    <i id="mode-icon" class="fas fa-sun"></i>
-                     <label class="switch">
-                       <input onclick="toggleBackgroundColor()" type="checkbox" id="toggleSwitch">
-                       <span class="slider round"></span>
-                     </label>
-                   </label></p>
-            </div>
-            <div class="col-md-2">
-                <!-- Content for Column 6 -->
-            <i class="fas fa-bell top-page" style="margin-top: 10px;"></i>
-            </div>
+            <a href="{% url 'search' %}" class="header-icon" title="Search">
+                <i class="fas fa-search"></i>
+            </a>
+            {% if request.user.profile_pics %}
+                <a href="{% url 'profile' user_id=request.user.id %}">
+                    <img src="{{ request.user.profile_pics.url }}" class="user-avatar" alt="Profile">
+                </a>
+            {% else %}
+                <a href="{% url 'profile' user_id=request.user.id %}">
+                    <img src="/media/post_image/nodp.jpg" class="user-avatar" alt="Profile">
+                </a>
+            {% endif %}
         </div>
     </div>
 
+    <!-- Mobile Navigation Menu -->
+    <div class="mobile-nav-menu" id="mobile-nav-menu">
+        <div class="top-nav-tabs">
+            <a href="{% url 'index' %}" class="top-nav-tab {% if request.path == '/' or '/index' in request.path %}active{% endif %}" onclick="closeMobileMenu()">
+                <i class="fas fa-home"></i>
+                <span>Home</span>
+            </a>
+            <a href="{% url 'market' %}" class="top-nav-tab {% if '/market' in request.path %}active{% endif %}" onclick="closeMobileMenu()">
+                <i class="fas fa-store"></i>
+                <span>Market</span>
+            </a>
+            <a href="#" class="top-nav-tab" id="open-chat-btn-mobile" onclick="openChatModal(); closeMobileMenu(); return false;">
+                <i class="fas fa-comment"></i>
+                <span>Messages</span>
+            </a>
+            <a href="{% url 'profile' user_id=request.user.id %}" class="top-nav-tab {% if '/profile' in request.path and request.user.id|stringformat:'s' in request.path %}active{% endif %}" onclick="closeMobileMenu()">
+                {% if request.user.profile_pics %}
+                    <img src="{{ request.user.profile_pics.url }}" class="top-nav-avatar" alt="Profile">
+                {% else %}
+                    <img src="/media/post_image/nodp.jpg" class="top-nav-avatar" alt="Profile">
+                {% endif %}
+                <span>Profile</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- Mobile App Download Banner -->
+    <div class="mobile-app-banner" id="mobile-app-banner">
+        <div class="banner-content">
+            <div class="banner-icon">
+                <i class="fas fa-mobile-alt"></i>
+            </div>
+            <div class="banner-text">
+                <div class="banner-title">Get the SuqSphere App</div>
+                <div class="banner-subtitle">Download now for the best experience</div>
+            </div>
+        </div>
+        <div class="banner-actions">
+            <a href="https://play.google.com/store/apps/details?id=com.suqsphere.app" target="_blank" class="banner-download-btn" onclick="closeMobileBanner()">
+                Download
+            </a>
+            <button class="banner-close" onclick="closeMobileBanner()" aria-label="Close">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs (only show on index/market pages) -->
+    {% block nav_tabs %}{% endblock %}
+
     {% endif %}
     
-        {% block body %}{% endblock %}
+    <!-- Main Content -->
+    <div class="main-content">
+    {% block body %}{% endblock %}
+</div>
+
+<!-- Include Modals -->
+{% include 'network/modals/image-viewer.html' %}
+{% include 'network/modals/comments-modal.html' %}
+{% include 'network/modals/chat-modal.html' %}
+{% include 'network/modals/user-profile-modal.html' %}
+{% include 'network/modals/sticker-picker.html' %}
+{% include 'network/modals/friend-tag-picker.html' %}
+
+<script src="{% static 'network/notifications.js' %}"></script>
+
+    {% if request.user.is_authenticated %}
+    <!-- Bottom Navigation Bar - Hidden (moved to top) -->
+    <div class="bottom-nav" style="display: none;">
+    </div>
+    {% endif %}
     
 
 <script>
@@ -192,6 +350,21 @@ document.addEventListener('DOMContentLoaded', () => {
             sidebar.classList.toggle('open');
         });
     
+    // Set active state for bottom nav based on current URL
+    document.addEventListener('DOMContentLoaded', function() {
+        const currentPath = window.location.pathname;
+        const bottomNavItems = document.querySelectorAll('.bottom-nav-item');
+        
+        bottomNavItems.forEach(item => {
+            item.classList.remove('active');
+            const href = item.getAttribute('href');
+            if (href && currentPath.includes(href.replace('/', '')) || 
+                (currentPath === '/' && href.includes('index')) ||
+                (currentPath.includes('/market') && href.includes('market'))) {
+                item.classList.add('active');
+            }
+        });
+    });
 </script>
 </body>
 

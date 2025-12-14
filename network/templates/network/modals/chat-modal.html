@@ -1,0 +1,502 @@
+<!-- Chat Modal -->
+<div id="chat-modal" class="chat-modal" style="display: none;">
+    <div class="chat-modal-overlay" onclick="closeChatModal()"></div>
+    <div class="chat-modal-container">
+        <div class="chat-modal-header">
+            <h3>Messages</h3>
+            <button class="chat-modal-close" onclick="closeChatModal()">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="chat-modal-body">
+            <div class="chat-sidebar">
+                <div class="chat-friends-list" id="chat-friends-list">
+                    <div class="chat-loading">
+                        <div class="loader-spinner"></div>
+                        <p>Loading conversations...</p>
+                    </div>
+                </div>
+            </div>
+            <div class="chat-main" id="chat-main">
+                <div class="chat-placeholder">
+                    <i class="fas fa-comments"></i>
+                    <p>Select a conversation to start chatting</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+let chatManager = null;
+let currentConversationId = null;
+
+function openChatModal() {
+    const modal = document.getElementById('chat-modal');
+    modal.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+    loadFriendsList();
+}
+
+function closeChatModal() {
+    const modal = document.getElementById('chat-modal');
+    modal.style.display = 'none';
+    document.body.style.overflow = '';
+    if (chatWebSocket) {
+        chatWebSocket.close();
+        chatWebSocket = null;
+    }
+}
+
+async function loadFriendsList() {
+    try {
+        const response = await fetch('/api/friends/', {
+            credentials: 'include',
+            headers: { 'Accept': 'application/json' }
+        });
+        
+        if (!response.ok) throw new Error('Failed to load friends');
+        
+        const friends = await response.json();
+        const friendsList = document.getElementById('chat-friends-list');
+        
+        if (friends.length === 0) {
+            friendsList.innerHTML = '<div class="chat-empty">No friends to chat with yet</div>';
+            return;
+        }
+        
+        friendsList.innerHTML = friends.map(friend => {
+            const profilePic = friend.profile_pics || '/media/post_image/nodp.jpg';
+            return `
+                <div class="chat-friend-item" onclick="openChatWithUser(${friend.id}, '${friend.username}')">
+                    <img src="${profilePic}" alt="${friend.username}" class="chat-friend-avatar">
+                    <div class="chat-friend-info">
+                        <div class="chat-friend-name">@${friend.username}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    } catch (error) {
+        console.error('Error loading friends:', error);
+        document.getElementById('chat-friends-list').innerHTML = 
+            '<div class="chat-error">Failed to load conversations</div>';
+    }
+}
+
+async function openChatWithUser(userId, username) {
+    currentConversationId = null;
+    const chatMain = document.getElementById('chat-main');
+    
+    // Load conversation
+    try {
+        const response = await fetch(`/api/conversations/${userId}/`, {
+            credentials: 'include',
+            headers: { 'Accept': 'application/json' }
+        });
+        
+        if (!response.ok) throw new Error('Failed to load conversation');
+        
+        const data = await response.json();
+        currentConversationId = data.conversation_id;
+        
+        // Get user details
+        const userResponse = await fetch(`/api/profile/${userId}/`, {
+            credentials: 'include'
+        });
+        const userData = await userResponse.ok ? await userResponse.json() : { username: username };
+        
+        // Render chat interface
+        chatMain.innerHTML = `
+            <div class="chat-conversation-header">
+                <div class="chat-conversation-user">
+                    <img src="${userData.profile_pics || '/media/post_image/nodp.jpg'}" 
+                         alt="${userData.username}" 
+                         class="chat-header-avatar">
+                    <span>@${userData.username}</span>
+                </div>
+            </div>
+            <div class="chat-messages-container" id="chat-messages-container" data-user-id="${userId}">
+                ${renderMessages(data.results || [])}
+            </div>
+            <div class="chat-input-container">
+                <input type="text" 
+                       id="chat-message-input" 
+                       class="chat-input" 
+                       placeholder="Type a message..."
+                       onkeypress="handleChatKeyPress(event)">
+                <button id="chat-send-btn" class="chat-send-btn" onclick="sendChatMessage()">
+                    <i class="fas fa-paper-plane"></i>
+                </button>
+            </div>
+        `;
+        
+        // Initialize WebSocket connection
+        initializeChatWebSocket(data.conversation_id);
+        
+    } catch (error) {
+        console.error('Error opening chat:', error);
+        chatMain.innerHTML = '<div class="chat-error">Failed to load conversation</div>';
+    }
+}
+
+function renderMessages(messages) {
+    if (messages.length === 0) {
+        return '<div class="chat-empty">No messages yet. Start the conversation!</div>';
+    }
+    
+    // Get current user ID from page
+    const currentUserId = window.currentUserId;
+    
+    return messages.map(msg => {
+        const isSent = msg.sender && msg.sender.id == currentUserId;
+        return `
+            <div class="chat-message ${isSent ? 'sent' : 'received'}">
+                <div class="chat-message-content">
+                    ${msg.content}
+                </div>
+                <div class="chat-message-time">${formatMessageTime(msg.timestamp)}</div>
+            </div>
+        `;
+    }).join('');
+}
+
+function formatMessageTime(timestamp) {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diff = now - date;
+    const minutes = Math.floor(diff / 60000);
+    
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${minutes}m ago`;
+    
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function handleChatKeyPress(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        sendChatMessage();
+    }
+}
+
+let chatWebSocket = null;
+
+function initializeChatWebSocket(conversationId) {
+    if (!conversationId) return;
+    
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/ws/chat/${conversationId}/`;
+    
+    chatWebSocket = new WebSocket(wsUrl);
+    
+    chatWebSocket.onopen = () => {
+        console.log('Chat WebSocket connected');
+    };
+    
+    chatWebSocket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'chat_message') {
+            addChatMessage(message);
+        }
+    };
+    
+    chatWebSocket.onerror = (error) => {
+        console.error('Chat WebSocket error:', error);
+    };
+    
+    chatWebSocket.onclose = () => {
+        console.log('Chat WebSocket disconnected');
+        // Attempt to reconnect after 3 seconds
+        setTimeout(() => initializeChatWebSocket(conversationId), 3000);
+    };
+}
+
+function addChatMessage(message) {
+    const container = document.getElementById('chat-messages-container');
+    if (!container) return;
+    
+    const currentUserId = window.currentUserId;
+    const isSent = message.sender && message.sender.id == currentUserId;
+    
+    const messageHTML = `
+        <div class="chat-message ${isSent ? 'sent' : 'received'}">
+            <div class="chat-message-content">${escapeHtml(message.content)}</div>
+            <div class="chat-message-time">${formatMessageTime(message.timestamp)}</div>
+        </div>
+    `;
+    
+    container.insertAdjacentHTML('beforeend', messageHTML);
+    container.scrollTop = container.scrollHeight;
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+async function sendChatMessage() {
+    const input = document.getElementById('chat-message-input');
+    const message = input.value.trim();
+    
+    if (!message || !chatWebSocket) return;
+    
+    if (chatWebSocket.readyState === WebSocket.OPEN) {
+        chatWebSocket.send(JSON.stringify({ message: message }));
+        input.value = '';
+    } else {
+        console.error('WebSocket not connected');
+    }
+}
+
+// ChatManager is loaded from chat.js
+// Ensure it's available when needed
+</script>
+
+<style>
+.chat-modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-modal-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+}
+
+.chat-modal-container {
+  position: relative;
+  width: 90%;
+  max-width: 900px;
+  height: 80vh;
+  background-color: var(--white);
+  border-radius: var(--border-radius);
+  display: flex;
+  flex-direction: column;
+  z-index: 10001;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+
+.chat-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--spacing-lg);
+  border-bottom: 1px solid #E8ECEF;
+}
+
+.chat-modal-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.chat-modal-close {
+  background: none;
+  border: none;
+  font-size: 24px;
+  cursor: pointer;
+  color: var(--text-light);
+}
+
+.chat-modal-body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+.chat-sidebar {
+  width: 300px;
+  border-right: 1px solid #E8ECEF;
+  overflow-y: auto;
+}
+
+.chat-friends-list {
+  padding: var(--spacing-sm);
+}
+
+.chat-friend-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md);
+  cursor: pointer;
+  border-radius: var(--border-radius-small);
+  transition: background-color 0.2s;
+}
+
+.chat-friend-item:hover {
+  background-color: #F8F9FA;
+}
+
+.chat-friend-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.chat-friend-name {
+  font-weight: 500;
+  color: var(--text-dark);
+}
+
+.chat-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.chat-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-light);
+}
+
+.chat-placeholder i {
+  font-size: 64px;
+  margin-bottom: var(--spacing-md);
+  opacity: 0.3;
+}
+
+.chat-conversation-header {
+  padding: var(--spacing-md) var(--spacing-lg);
+  border-bottom: 1px solid #E8ECEF;
+  display: flex;
+  align-items: center;
+}
+
+.chat-header-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin-right: var(--spacing-sm);
+}
+
+.chat-messages-container {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--spacing-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.chat-message {
+  display: flex;
+  flex-direction: column;
+  max-width: 70%;
+  margin-bottom: var(--spacing-sm);
+}
+
+.chat-message.sent {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.chat-message.received {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.chat-message-content {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: 18px;
+  word-wrap: break-word;
+  line-height: 1.4;
+}
+
+.chat-message.sent .chat-message-content {
+  background-color: var(--primary-color);
+  color: var(--white);
+  border-bottom-right-radius: 4px;
+}
+
+.chat-message.received .chat-message-content {
+  background-color: #E8ECEF;
+  color: var(--text-dark);
+  border-bottom-left-radius: 4px;
+}
+
+.chat-message-time {
+  font-size: 11px;
+  color: var(--text-light);
+  margin-top: 4px;
+  padding: 0 var(--spacing-xs);
+}
+
+.chat-input-container {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border-top: 1px solid #E8ECEF;
+}
+
+.chat-input {
+  flex: 1;
+  border: 1px solid #E8ECEF;
+  border-radius: 24px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  outline: none;
+  font-size: 14px;
+}
+
+.chat-input:focus {
+  border-color: var(--primary-color);
+}
+
+.chat-send-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background-color: var(--primary-color);
+  color: var(--white);
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s;
+}
+
+.chat-send-btn:hover {
+  background-color: var(--primary-color-dark);
+}
+
+.chat-loading, .chat-empty, .chat-error {
+  padding: var(--spacing-xl);
+  text-align: center;
+  color: var(--text-light);
+}
+
+@media (max-width: 768px) {
+  .chat-sidebar {
+    display: none;
+  }
+  
+  .chat-modal-container {
+    width: 100%;
+    height: 100vh;
+    max-width: 100%;
+    border-radius: 0;
+  }
+}
+</style>
+

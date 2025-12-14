@@ -28,12 +28,17 @@ class NotificationService:
             metadata=metadata
         )
 
+        sender_name = sender.username if sender else "System"
+        print(f"🔔 Notification created: {notification_type} -> {recipient.username} (from: {sender_name})")
+        print(f"   Message: {message}")
+
         # 🔔 Send push notifications to all devices of the recipient
         device_tokens = DeviceToken.objects.filter(user=recipient)
         if not device_tokens.exists():
-            print(f"ℹ️ No device tokens found for user {recipient}.")
+            print(f"ℹ️ No device tokens found for user {recipient.username}.")
             return notification
 
+        print(f"📱 Sending push to {device_tokens.count()} device(s) for {recipient.username}")
         for dt in device_tokens:
             try:
                 send_push(

@@ -145,11 +145,17 @@ class IndexView(APIView):
         is_member = groups.exists()
         is_not_member = not is_member
 
+        # Get random products for product slider (5 products)
+        import random
+        all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
+        random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
+
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True)
         groups_serializer = GroupSerializer(groups, many=True)
         suggested_groups_serializer = GroupSerializer(suggested_groups, many=True)
         following_only_serializer = UserSerializer(following_only, many=True)
+        random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
 
         return paginator.get_paginated_response({
             "is_member": is_member,
@@ -158,6 +164,7 @@ class IndexView(APIView):
             "suggested_groups": suggested_groups_serializer.data,
             "posts": posts_serializer.data,
             "groups": groups_serializer.data,
+            "random_products": random_products_serializer.data,
         })
 
 class GlobalSearchAPIView(APIView):
@@ -240,11 +247,19 @@ class RandomPostsView(APIView):
         # Paginate posts
         paginator = CustomPagination()
         page_posts = paginator.paginate_queryset(posts, request)
+        
+        # Get random products for product slider (5 products)
+        import random
+        all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
+        random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
+        
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True)
+        random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
 
         return paginator.get_paginated_response({
-            "posts": posts_serializer.data
+            "posts": posts_serializer.data,
+            "random_products": random_products_serializer.data,
         })
 class ProfileView(APIView):
     """
@@ -392,20 +407,75 @@ class CreatePostAPIView(APIView):
                     post_image=image
                 )
 
-            # 🧠 Notify mutual followers (friends)
-            followers = Follow.objects.filter(following=request.user).values_list('follower', flat=True)
-            following = Follow.objects.filter(follower=request.user).values_list('following', flat=True)
-            friends_ids = set(followers).intersection(following)
+            # 🏷️ Handle Tagged Users (from tag button)
+            tagged_user_ids = request.data.getlist('tagged_users[]')
+            tagged_user_ids_set = set()
+            if tagged_user_ids:
+                for user_id in tagged_user_ids:
+                    try:
+                        tagged_user = User.objects.get(id=int(user_id))
+                        PostTag.objects.create(post=post, tagged_user=tagged_user)
+                        tagged_user_ids_set.add(tagged_user.id)
+                        # Notify tagged user
+                        if tagged_user != request.user:
+                            NotificationService.create(
+                                recipient=tagged_user,
+                                sender=request.user,
+                                notification_type='tag',
+                                message=f"{request.user.username} tagged you in a post.",
+                                metadata={'post_id': post.id}
+                            )
+                    except (User.DoesNotExist, ValueError):
+                        continue
+            
+            # 🔔 Handle @ Mentions in post content
+            import re
+            mention_pattern = r'@(\w+)'
+            mentioned_usernames = re.findall(mention_pattern, post_content)
+            mentioned_users_set = set()
+            for username in mentioned_usernames:
+                try:
+                    mentioned_user = User.objects.get(username=username)
+                    # Only notify if not already tagged and not the post author
+                    if mentioned_user.id != request.user.id and mentioned_user.id not in tagged_user_ids_set:
+                        NotificationService.create(
+                            recipient=mentioned_user,
+                            sender=request.user,
+                            notification_type='mention',
+                            message=f"{request.user.username} mentioned you in a post.",
+                            metadata={'post_id': post.id}
+                        )
+                        mentioned_users_set.add(mentioned_user.id)
+                except User.DoesNotExist:
+                    continue
 
-            for friend_id in friends_ids:
-                friend = User.objects.get(id=friend_id)  # ✅ Fetch user instance
-                NotificationService.create(
-                    recipient=friend,  # ✅ must be a User instance
-                    sender=request.user,
-                    notification_type='post',
-                    message=f"{request.user.username} shared a new post.",
-                    metadata={'post_id': post.id}
-                )
+            # 👑 If user is admin, notify ALL users
+            if request.user.is_staff:
+                all_users = User.objects.exclude(id=request.user.id)  # Exclude the admin themselves
+                print(f"👑 Admin post detected! Notifying {all_users.count()} users about post {post.id}")
+                for user in all_users:
+                    NotificationService.create(
+                        recipient=user,
+                        sender=request.user,
+                        notification_type='post',
+                        message=f"Admin {request.user.username} shared a new post.",
+                        metadata={'post_id': post.id}
+                    )
+            else:
+                # 🧠 Notify mutual followers (friends) for non-admin users
+                followers = Follow.objects.filter(following=request.user).values_list('follower', flat=True)
+                following = Follow.objects.filter(follower=request.user).values_list('following', flat=True)
+                friends_ids = set(followers).intersection(following)
+
+                for friend_id in friends_ids:
+                    friend = User.objects.get(id=friend_id)  # ✅ Fetch user instance
+                    NotificationService.create(
+                        recipient=friend,  # ✅ must be a User instance
+                        sender=request.user,
+                        notification_type='post',
+                        message=f"{request.user.username} shared a new post.",
+                        metadata={'post_id': post.id}
+                    )
 
             
 
@@ -456,7 +526,7 @@ class CommentListCreateView(ListCreateAPIView):
 
     def perform_create(self, serializer):
         """
-        Create a new comment and send notification to post owner.
+        Create a new comment, handle @ mentions, and send notifications.
         """
         user = self.request.user
         if not user.is_authenticated:
@@ -466,6 +536,7 @@ class CommentListCreateView(ListCreateAPIView):
 
         comment = serializer.instance
         post_owner = comment.post.user
+        comment_message = serializer.validated_data.get('message', '')
 
         # Notify the post owner if someone else comments
         if post_owner != user:
@@ -476,6 +547,29 @@ class CommentListCreateView(ListCreateAPIView):
                 message=f"{user.username} commented on your post.",
                 metadata={'post_id': comment.post.id, 'comment_id': comment.id}
             )
+        
+        # 🔔 Handle @ Mentions in comment content
+        import re
+        mention_pattern = r'@(\w+)'
+        mentioned_usernames = re.findall(mention_pattern, comment_message)
+        mentioned_users_set = set()
+        for username in mentioned_usernames:
+            try:
+                mentioned_user = User.objects.get(username=username)
+                # Only notify if not the comment author and not the post owner (already notified above)
+                if mentioned_user.id != user.id and mentioned_user.id != post_owner.id:
+                    NotificationService.create(
+                        recipient=mentioned_user,
+                        sender=user,
+                        notification_type='mention',
+                        message=f"{user.username} mentioned you in a comment.",
+                        metadata={'post_id': comment.post.id, 'comment_id': comment.id}
+                    )
+                    mentioned_users_set.add(mentioned_user.id)
+                    # Create CommentTag for mentioned users
+                    CommentTag.objects.get_or_create(comment=comment, tagged_user=mentioned_user)
+            except User.DoesNotExist:
+                continue
 
 
 
@@ -673,6 +767,24 @@ def get_users_by_ids(request):
     users = User.objects.filter(id__in=user_ids)
     serializer = UserSerializer(users, many=True)
     return Response(serializer.data, status=status.HTTP_200_OK)
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_user_by_username(request):
+    """
+    Returns a User object given a username.
+    Example: /api/user_by_username/?username=john_doe
+    """
+    username = request.query_params.get('username', '').strip()
+    if not username:
+        return Response({"error": "Username parameter is required."}, status=status.HTTP_400_BAD_REQUEST)
+    
+    try:
+        user = User.objects.get(username=username)
+        serializer = UserSerializer(user, context={'request': request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    except User.DoesNotExist:
+        return Response({"error": "User not found."}, status=status.HTTP_404_NOT_FOUND)
     
 class FriendsListView(APIView):
     permission_classes = [IsAuthenticated]
@@ -682,9 +794,69 @@ class FriendsListView(APIView):
         following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
         followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
         friends_ids = set(following_ids).intersection(followers_ids)
-        friends = User.objects.filter(id__in=friends_ids)
+        # Sort friends alphabetically by first_name, then last_name, then username
+        friends = User.objects.filter(id__in=friends_ids).order_by('first_name', 'last_name', 'username')
         serializer = FriendsSerializer(friends, many=True)
         return Response(serializer.data)
+
+class SearchFriendsView(APIView):
+    """
+    API view to search friends for tagging and @ mentions.
+    Returns friends first (sorted by relevance), then other users.
+    Endpoint: /api/friends/search/?q=<query>
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request):
+        query = request.query_params.get('q', '').strip()
+        user = request.user
+        
+        if not query:
+            # Return all friends alphabetically (for when @ is pressed with no query)
+            following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+            followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+            friends_ids = set(following_ids).intersection(followers_ids)
+            friends = User.objects.filter(id__in=friends_ids).order_by('first_name', 'last_name', 'username')
+            serializer = UserSerializer(friends, many=True, context={'request': request})
+            return Response({
+                'friends': serializer.data,
+                'users': [],
+                'all': serializer.data,
+            }, status=status.HTTP_200_OK)
+        
+        # Get friends first
+        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+        friends_ids = set(following_ids).intersection(followers_ids)
+        
+        # Search friends
+        friends_queryset = User.objects.filter(
+            id__in=friends_ids
+        ).filter(
+            Q(username__icontains=query) |
+            Q(first_name__icontains=query) |
+            Q(last_name__icontains=query)
+        ).distinct().order_by('first_name', 'last_name', 'username')
+        
+        # Search all users (excluding self)
+        all_users_queryset = User.objects.filter(
+            ~Q(id=user.id)
+        ).filter(
+            Q(username__icontains=query) |
+            Q(first_name__icontains=query) |
+            Q(last_name__icontains=query)
+        ).exclude(id__in=friends_ids).distinct().order_by('first_name', 'last_name', 'username')[:50]
+        
+        # Combine: friends first, then other users
+        serializer_context = {'request': request}
+        friends_serializer = UserSerializer(friends_queryset, many=True, context=serializer_context)
+        users_serializer = UserSerializer(all_users_queryset, many=True, context=serializer_context)
+        
+        return Response({
+            'friends': friends_serializer.data,
+            'users': users_serializer.data,
+            'all': friends_serializer.data + users_serializer.data,
+        }, status=status.HTTP_200_OK)
 
 class MessagesPagination(PageNumberPagination):
     page_size = 20

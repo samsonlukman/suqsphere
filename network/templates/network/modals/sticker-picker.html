@@ -1,0 +1,237 @@
+<!-- Sticker Picker Modal -->
+<div id="sticker-picker" class="sticker-picker-modal" style="display: none;">
+    <div class="sticker-picker-overlay" onclick="closeStickerPicker()"></div>
+    <div class="sticker-picker-content" onclick="event.stopPropagation()">
+        <div class="sticker-picker-header">
+            <h3>Choose a Sticker</h3>
+            <button type="button" class="sticker-picker-close" onclick="closeStickerPicker()">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="sticker-picker-body">
+            <div class="sticker-grid" id="sticker-grid">
+                <!-- Stickers will be populated by JavaScript -->
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+.sticker-picker-modal {
+    display: none;
+    position: fixed;
+    z-index: 10003;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    animation: fadeIn 0.2s ease;
+}
+
+.sticker-picker-modal.show {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sticker-picker-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 0, 0, 0.5);
+    z-index: 10004;
+    cursor: pointer;
+}
+
+.sticker-picker-content {
+    position: relative;
+    z-index: 10005;
+    background: white;
+    border-radius: 16px;
+    width: 90%;
+    max-width: 400px;
+    max-height: 500px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+    display: flex;
+    flex-direction: column;
+}
+
+.sticker-picker-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 24px;
+    border-bottom: 1px solid #E8ECEF;
+}
+
+.sticker-picker-header h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-dark);
+}
+
+.sticker-picker-close {
+    background: none;
+    border: none;
+    font-size: 24px;
+    color: var(--text-light);
+    cursor: pointer;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    transition: all 0.2s;
+}
+
+.sticker-picker-close:hover {
+    background-color: #F5F7FA;
+    color: var(--text-dark);
+}
+
+.sticker-picker-body {
+    padding: 20px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.sticker-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+}
+
+.sticker-item {
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 40px;
+    cursor: pointer;
+    border-radius: 8px;
+    transition: all 0.2s;
+    background-color: #F5F7FA;
+}
+
+.sticker-item:hover {
+    background-color: #E8ECEF;
+    transform: scale(1.1);
+}
+
+.sticker-item:active {
+    transform: scale(0.95);
+}
+</style>
+
+<script>
+let stickerPickerCallback = null;
+let stickerPickerTarget = null;
+
+const stickers = [
+    { code: ':smile:', emoji: '😊', name: 'Smile' },
+    { code: ':heart:', emoji: '❤️', name: 'Heart' },
+    { code: ':thumbsup:', emoji: '👍', name: 'Thumbs Up' },
+    { code: ':fire:', emoji: '🔥', name: 'Fire' },
+    { code: ':pray:', emoji: '🙏', name: 'Pray' },
+    { code: ':star:', emoji: '⭐', name: 'Star' },
+    { code: ':clap:', emoji: '👏', name: 'Clap' },
+    { code: ':ok:', emoji: '👌', name: 'OK' },
+    { code: ':100:', emoji: '💯', name: '100' },
+    { code: ':muscle:', emoji: '💪', name: 'Muscle' },
+    { code: ':laugh:', emoji: '😂', name: 'Laugh' },
+    { code: ':love:', emoji: '😍', name: 'Love' },
+    { code: ':wow:', emoji: '😮', name: 'Wow' },
+    { code: ':sad:', emoji: '😢', name: 'Sad' },
+    { code: ':angry:', emoji: '😠', name: 'Angry' },
+    { code: ':cool:', emoji: '😎', name: 'Cool' },
+    { code: ':kiss:', emoji: '😘', name: 'Kiss' },
+    { code: ':party:', emoji: '🎉', name: 'Party' },
+    { code: ':celebrate:', emoji: '🎊', name: 'Celebrate' },
+    { code: ':trophy:', emoji: '🏆', name: 'Trophy' },
+    { code: ':medal:', emoji: '🏅', name: 'Medal' },
+    { code: ':rocket:', emoji: '🚀', name: 'Rocket' },
+    { code: ':light:', emoji: '💡', name: 'Light' },
+    { code: ':gift:', emoji: '🎁', name: 'Gift' },
+    { code: ':cake:', emoji: '🎂', name: 'Cake' },
+    { code: ':balloon:', emoji: '🎈', name: 'Balloon' },
+    { code: ':sun:', emoji: '☀️', name: 'Sun' },
+    { code: ':moon:', emoji: '🌙', name: 'Moon' },
+    { code: ':rainbow:', emoji: '🌈', name: 'Rainbow' },
+    { code: ':check:', emoji: '✅', name: 'Check' },
+    { code: ':cross:', emoji: '❌', name: 'Cross' },
+    { code: ':warning:', emoji: '⚠️', name: 'Warning' }
+];
+
+function openStickerPicker(targetInputId, callback) {
+    stickerPickerTarget = targetInputId;
+    stickerPickerCallback = callback;
+    
+    const modal = document.getElementById('sticker-picker');
+    const grid = document.getElementById('sticker-grid');
+    
+    if (!modal || !grid) return;
+    
+    // Populate sticker grid
+    grid.innerHTML = stickers.map(sticker => `
+        <div class="sticker-item" onclick="selectSticker('${sticker.code}', '${sticker.emoji}')" title="${sticker.name}">
+            ${sticker.emoji}
+        </div>
+    `).join('');
+    
+    modal.style.display = 'flex';
+    modal.classList.add('show');
+    document.body.style.overflow = 'hidden';
+}
+
+function closeStickerPicker() {
+    const modal = document.getElementById('sticker-picker');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.classList.remove('show');
+        document.body.style.overflow = '';
+    }
+    stickerPickerTarget = null;
+    stickerPickerCallback = null;
+}
+
+function selectSticker(code, emoji) {
+    const targetInput = stickerPickerTarget ? document.getElementById(stickerPickerTarget) : null;
+    
+    if (targetInput) {
+        const cursorPos = targetInput.selectionStart || targetInput.value.length;
+        const textBefore = targetInput.value.substring(0, cursorPos);
+        const textAfter = targetInput.value.substring(cursorPos);
+        
+        // Insert emoji directly (not code) - so user sees sticker immediately
+        targetInput.value = textBefore + emoji + ' ' + textAfter;
+        
+        // Move cursor after inserted sticker
+        const newCursorPos = cursorPos + emoji.length + 1;
+        targetInput.setSelectionRange(newCursorPos, newCursorPos);
+        targetInput.focus();
+        
+        // Trigger input event to update any counters
+        targetInput.dispatchEvent(new Event('input'));
+    }
+    
+    // Call custom callback if provided
+    if (stickerPickerCallback && typeof stickerPickerCallback === 'function') {
+        stickerPickerCallback(code, emoji);
+    }
+    
+    closeStickerPicker();
+}
+
+// Close on Escape key
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+        closeStickerPicker();
+    }
+});
+</script>
+

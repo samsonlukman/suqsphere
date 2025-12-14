@@ -12,13 +12,14 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = False  # 🚀 Set to False in production
+DEBUG = True # 🚀 Set to False in production
 FLW_SECRET_KEY = "FLWSECK-dda49099762cf2950af109ed725503d2-199f104f47fvt-X"
 FLW_SECRET_KEYY = "FLWSECK_TEST-a24fb9fa352050c7c26c76b659b4d2f7-X"
 FRONTEND_URL = "https://suqsphere.com"
 
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.202.37.66', '10.91.28.66', '127.0.0.1', 'www.suqsphere.com', '13.60.34.232', '10.102.181.66',  '192.168.0.202'
+    'suqsphere.com', '10.202.37.66', '10.91.28.66', '127.0.0.1', 'www.suqsphere.com', '13.60.34.232', '10.102.181.66',  '192.168.0.202',
+    '10.116.30.66', '172.23.224.1', 'localhost', '*'
 ]
 
 # ============================================================
@@ -66,12 +67,25 @@ REST_FRAMEWORK = {
 CSRF_TRUSTED_ORIGINS = [
     'https://suqsphere.com',
     'https://www.suqsphere.com',
+    'http://10.116.30.66:8000',
+    'http://172.23.224.1:8000',
+    'http://127.0.0.1:8000',
+    'http://localhost:8000',
     # Note: These values must include the scheme (http:// or https://)
 ]
 
 CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_HEADERS = ['access-control-allow-origin', 'content-type']
+CORS_ALLOW_HEADERS = [
+    'access-control-allow-origin', 
+    'content-type', 
+    'x-csrftoken',
+    'x-requested-with',
+    'authorization',
+    'accept',
+    'accept-encoding',
+]
 CORS_ALLOW_METHODS = ['DELETE', 'GET', 'OPTIONS', 'PATCH', 'POST', 'PUT']
+CORS_ALLOW_CREDENTIALS = True
 
 # ============================================================
 # 🧱 TEMPLATES
@@ -103,7 +117,7 @@ ASGI_APPLICATION = 'project4.asgi.application'
 # ============================================================
 # 🗄️ DATABASE CONFIGURATION
 # ============================================================
-"""
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',  # ❗ Replace with PostgreSQL/MySQL in production if needed
@@ -122,7 +136,7 @@ DATABASES = {
         'PORT': '5432',
     }
 }
-
+"""
 # ============================================================
 # 👥 AUTH CONFIGURATION
 # ============================================================
@@ -180,8 +194,8 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 
 CELERY_BEAT_SCHEDULE = {
     'send-ai-daily-notifications': {
-        'task': 'network.notifications.tasks.send_ai_daily_notifications',
-        'schedule': crontab(hour=9, minute=0),  # Runs daily at 9 AM
+        'task': 'network.notifications.tasks.send_ai_motivation_notifications',  # Fixed: task name matches function name
+        'schedule': crontab(minute='*/1'),  # Runs every 1 minute for testing (change back to crontab(hour=9, minute=0) for daily at 9 AM)
     },
     "send_market_update_notifications": {
         "task": "network.notifications.tasks.send_market_update_notifications",

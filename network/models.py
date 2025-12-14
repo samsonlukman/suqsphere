@@ -680,3 +680,31 @@ class Feedback(models.Model):
     
     def __str__(self):
         return f"Feedback {self.id} - {self.created_at.strftime('%Y-%m-%d %H:%M')}"
+
+
+class PostTag(models.Model):
+    """Model to track users tagged in posts"""
+    post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name='tagged_users')
+    tagged_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='tags_in_posts')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        unique_together = ('post', 'tagged_user')
+
+    def __str__(self):
+        return f"{self.post.id} - {self.tagged_user.username}"
+
+
+class CommentTag(models.Model):
+    """Model to track users tagged/mentioned in comments"""
+    comment = models.ForeignKey(Comment, on_delete=models.CASCADE, related_name='tagged_users')
+    tagged_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='tags_in_comments')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        unique_together = ('comment', 'tagged_user')
+
+    def __str__(self):
+        return f"{self.comment.id} - {self.tagged_user.username}"
