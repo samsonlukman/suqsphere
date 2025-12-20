@@ -1,0 +1,298 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Marketplace - SuqSphere{% endblock %}</title>
+    
+    <!-- Bootstrap 5 -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <link href="{% static 'market/styles.css' %}" rel="stylesheet">
+    <link href="{% static 'network/figma-design.css' %}" rel="stylesheet">
+    <link href="{% static 'web/styles.css' %}" rel="stylesheet">
+    
+    <style>
+        :root {
+            --brand-brown: #654321;
+            --brand-yellow: #fee367;
+            --brand-dark-green: #354b32;
+        }
+    </style>
+    
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    {% if user.is_authenticated %}
+    <!-- Top Header Bar (Shared with Social Media) -->
+    <div class="top-header">
+        <div style="display: flex; align-items: center;">
+            <a href="{% url 'web_marketplace' %}" class="logo">SUQSPHERE</a>
+        </div>
+        <div class="header-icons">
+            <div class="notifications-dropdown-container">
+                <a href="#" class="header-icon notifications-icon" title="Notifications" onclick="toggleNotifications(event)">
+                    <i class="fas fa-bell"></i>
+                    <span class="notification-badge" id="notification-badge" style="display: none;">0</span>
+                </a>
+                <div class="notifications-dropdown" id="notifications-dropdown" style="display: none;">
+                    <div class="notifications-header">
+                        <h4>Notifications</h4>
+                        <button onclick="markAllAsRead()">Mark all as read</button>
+                    </div>
+                    <div class="notifications-list" id="notifications-list">
+                        <div class="notifications-loading">
+                            <div class="loader-spinner"></div>
+                            <p>Loading notifications...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <a href="{% url 'web_search' %}" class="header-icon" title="Search Products">
+                <i class="fas fa-search"></i>
+            </a>
+            {% if user.profile_pics %}
+                <a href="{% url 'web_profile' user.id %}">
+                    <img src="{{ user.profile_pics.url }}" class="user-avatar" alt="Profile">
+                </a>
+            {% else %}
+                <a href="{% url 'web_profile' user.id %}">
+                    <img src="/media/post_image/nodp.jpg" class="user-avatar" alt="Profile">
+                </a>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Navigation Tabs (Marketplace Specific) -->
+    <div class="nav-tabs-container">
+        <a href="{% url 'web_marketplace' %}" class="nav-tab active">Marketplace</a>
+        <a href="{% url 'web_home' %}" class="nav-tab">Social Media</a>
+    </div>
+
+    <!-- Shopping Cart Icon -->
+    <a href="{% url 'web_cart' %}" class="shopping-cart-icon" title="Shopping Cart" style="position: relative;">
+        <i class="fas fa-shopping-cart"></i>
+        <span class="cart-badge" id="cart-badge" style="display: none; position: absolute; top: -5px; right: -5px; background: red; color: white; border-radius: 50%; width: 18px; height: 18px; font-size: 10px; display: flex; align-items: center; justify-content: center;">0</span>
+    </a>
+    {% endif %}
+    
+    <!-- Main Content Wrapper (Marketplace Layout with Sidebars) -->
+    <div class="container-fluid">
+        <div class="row">
+            <!-- Left Sidebar -->
+            <aside class="col-md-3 col-lg-2 sidebar-left d-none d-md-block">
+                <div class="sidebar-content">
+                    <ul class="nav flex-column">
+                        <li class="nav-item">
+                            <a class="nav-link {% if request.resolver_match.url_name == 'web_marketplace' %}active{% endif %}" href="{% url 'web_marketplace' %}">
+                                <i class="fas fa-store"></i> Marketplace
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'cart' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_cart' %}">
+                                <i class="fas fa-shopping-cart"></i> Cart
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'my_suq' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_my_suq' %}">
+                                <i class="fas fa-shopping-bag"></i> My Suq
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'active_listings' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_active_listings' %}">
+                                <i class="fas fa-box"></i> Active Listings
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'my_sales' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_my_sales' %}">
+                                <i class="fas fa-chart-line"></i> My Sales
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'my_orders' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_my_orders' %}">
+                                <i class="fas fa-shopping-bag"></i> My Orders
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{% url 'web_add_product' %}">
+                                <i class="fas fa-plus-circle"></i> Add Product
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </aside>
+
+            <!-- Main Content -->
+            <main class="col-md-9 col-lg-7 main-content">
+                {% block content %}{% endblock %}
+            </main>
+
+            <!-- Right Sidebar - Latest Products -->
+            <aside class="col-lg-3 sidebar-right d-none d-lg-block">
+                <div class="sidebar-content">
+                    <div class="card mb-3" style="border-color: var(--brand-brown);">
+                        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+                            <h6 class="mb-0"><i class="fas fa-fire"></i> Latest Products</h6>
+                        </div>
+                        <div class="card-body" id="latest-products">
+                            <p class="text-muted">Loading...</p>
+                        </div>
+                    </div>
+                    {% block right_sidebar %}{% endblock %}
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    {% if user.is_authenticated %}
+    <!-- Bottom Navigation Bar (Marketplace Specific) -->
+    <div class="bottom-nav">
+        <a href="{% url 'web_marketplace' %}" class="bottom-nav-item active" title="Marketplace">
+            <i class="fas fa-store icon"></i>
+            <span class="label">Market</span>
+        </a>
+        <a href="{% url 'web_home' %}" class="bottom-nav-item" title="Home">
+            <i class="fas fa-home icon"></i>
+            <span class="label">Home</span>
+        </a>
+        <a href="{% url 'web_add_product' %}" class="bottom-nav-item" title="Sell Item">
+            <i class="fas fa-plus-circle icon"></i>
+            <span class="label">Sell</span>
+        </a>
+        <a href="{% url 'web_my_suq' %}" class="bottom-nav-item" title="My Suq">
+            <i class="fas fa-shopping-bag icon"></i>
+            <span class="label">My Suq</span>
+        </a>
+        <a href="{% url 'web_profile' user.id %}" class="bottom-nav-item" title="Profile">
+            {% if user.profile_pics %}
+                <img src="{{ user.profile_pics.url }}" class="icon" style="border-radius: 50%; width: 24px; height: 24px; object-fit: cover;" alt="Profile">
+            {% else %}
+                <img src="/media/post_image/nodp.jpg" class="icon" style="border-radius: 50%; width: 24px; height: 24px; object-fit: cover;" alt="Profile">
+            {% endif %}
+            <span class="label">Profile</span>
+        </a>
+    </div>
+    {% endif %}
+
+    <!-- Bootstrap 5 JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- jQuery -->
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <!-- CSRF Token -->
+    <script>
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+        const csrftoken = getCookie('csrftoken');
+        const API_BASE_URL = window.location.origin;
+        
+        $.ajaxSetup({
+            beforeSend: function(xhr, settings) {
+                if (!(/^http:.*/.test(settings.url) || /^https:.*/.test(settings.url))) {
+                    xhr.setRequestHeader("X-CSRFToken", csrftoken);
+                }
+            }
+        });
+        
+        // Load Latest Products for Right Sidebar
+        function loadLatestProducts() {
+            $.ajax({
+                url: `${API_BASE_URL}/api/products/`,
+                method: 'GET',
+                data: { page: 1 },
+                headers: {
+                    'X-CSRFToken': csrftoken
+                },
+                success: function(data) {
+                    const container = $('#latest-products');
+                    const products = data.results || data;
+                    
+                    if (products && products.length > 0) {
+                        let html = '';
+                        products.slice(0, 5).forEach(product => {
+                            let image = '/static/network/favicon.png';
+                            if (product.images && product.images.length > 0) {
+                                const firstImage = product.images[0];
+                                if (typeof firstImage === 'string') {
+                                    image = firstImage.startsWith('http') ? firstImage : `${API_BASE_URL}${firstImage}`;
+                                } else if (firstImage.image) {
+                                    const imgUrl = typeof firstImage.image === 'string' ? firstImage.image : firstImage.image.url || firstImage.image;
+                                    image = imgUrl.startsWith('http') ? imgUrl : `${API_BASE_URL}${imgUrl}`;
+                                }
+                            }
+                            const price = product.currency?.currencyName === 'NGN' ? '₦' : product.currency?.currencyName || '';
+                            
+                            html += `
+                                <div class="mb-3 pb-3 border-bottom">
+                                    <a href="/web/product/${product.id}/" style="text-decoration: none; color: inherit;">
+                                        <img src="${image}" alt="${product.title}" class="img-fluid rounded mb-2" style="width: 100%; height: 100px; object-fit: cover;">
+                                        <h6 style="font-size: 0.9em; color: var(--brand-dark-green); margin-bottom: 5px;">${product.title || 'Untitled'}</h6>
+                                        <p class="mb-0" style="color: var(--brand-brown); font-weight: bold; font-size: 0.9em;">${price}${parseFloat(product.price || 0).toLocaleString()}</p>
+                                    </a>
+                                </div>
+                            `;
+                        });
+                        container.html(html);
+                    } else {
+                        container.html('<p class="text-muted">No products available</p>');
+                    }
+                },
+                error: function(xhr) {
+                    console.error('Error loading latest products:', xhr);
+                    $('#latest-products').html('<p class="text-muted">Failed to load</p>');
+                }
+            });
+        }
+        
+        // Update Cart Badge
+        function updateCartBadge() {
+            $.ajax({
+                url: `${API_BASE_URL}/api/cart/`,
+                method: 'GET',
+                headers: {
+                    'X-CSRFToken': csrftoken
+                },
+                success: function(data) {
+                    const itemCount = data.items ? data.items.length : 0;
+                    const badge = $('#cart-badge');
+                    if (itemCount > 0) {
+                        badge.text(itemCount).show();
+                    } else {
+                        badge.hide();
+                    }
+                }
+            });
+        }
+    </script>
+    
+    <!-- Custom JS -->
+    <script src="{% static 'web/main.js' %}"></script>
+    <script src="{% static 'network/notifications.js' %}"></script>
+    
+    <script>
+        // Initialize on page load
+        $(document).ready(function() {
+            if ($('#latest-products').length) {
+                loadLatestProducts();
+            }
+            updateCartBadge();
+        });
+    </script>
+    
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

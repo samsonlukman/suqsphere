@@ -1,0 +1,83 @@
+{% extends 'web/base_social.html' %}
+{% load static %}
+
+{% block title %}Settings - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="settings-container">
+    <h2 class="mb-4" style="color: var(--brand-dark-green);">Settings</h2>
+    
+    <div class="card mb-4">
+        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+            <h5 class="mb-0">Account</h5>
+        </div>
+        <div class="card-body">
+            <a href="/web/edit-profile/" class="btn btn-primary mb-3">
+                <i class="fas fa-user-edit"></i> Edit Profile
+            </a>
+            <br>
+            <a href="/password_reset/" class="btn btn-secondary mb-3">
+                <i class="fas fa-key"></i> Change Password
+            </a>
+        </div>
+    </div>
+    
+    <div class="card mb-4">
+        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+            <h5 class="mb-0">Notifications</h5>
+        </div>
+        <div class="card-body">
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="emailNotifications" checked>
+                <label class="form-check-label" for="emailNotifications">
+                    Email Notifications
+                </label>
+            </div>
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="pushNotifications" checked>
+                <label class="form-check-label" for="pushNotifications">
+                    Push Notifications
+                </label>
+            </div>
+        </div>
+    </div>
+    
+    <div class="card mb-4">
+        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+            <h5 class="mb-0">Privacy</h5>
+        </div>
+        <div class="card-body">
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="profileVisibility" checked>
+                <label class="form-check-label" for="profileVisibility">
+                    Make Profile Public
+                </label>
+            </div>
+        </div>
+    </div>
+    
+    <div class="card">
+        <div class="card-header" style="background-color: #dc3545; color: #fff;">
+            <h5 class="mb-0">Danger Zone</h5>
+        </div>
+        <div class="card-body">
+            <button class="btn btn-danger" onclick="deleteAccount()">
+                <i class="fas fa-trash"></i> Delete Account
+            </button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function deleteAccount() {
+    if (confirm('Are you sure you want to delete your account? This action cannot be undone.')) {
+        if (confirm('This will permanently delete your account and all associated data. Are you absolutely sure?')) {
+            window.location.href = '/delete-account/';
+        }
+    }
+}
+</script>
+{% endblock %}
+

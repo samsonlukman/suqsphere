@@ -1,0 +1,149 @@
+{% extends 'web/base_social.html' %}
+{% load static %}
+
+{% block title %}Notifications - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="notifications-container">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 style="color: var(--brand-dark-green);">Notifications</h2>
+        <button class="btn btn-sm btn-primary" onclick="markAllAsRead()">
+            <i class="fas fa-check-double"></i> Mark All as Read
+        </button>
+    </div>
+    
+    <div id="notifications-container">
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function loadNotifications() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/notifications`,
+        method: 'GET',
+        success: function(data) {
+            renderNotifications(data);
+        },
+        error: function() {
+            $('#notifications-container').html('<p class="text-danger">Failed to load notifications</p>');
+        }
+    });
+}
+
+function renderNotifications(notifications) {
+    const container = $('#notifications-container');
+    
+    if (notifications.length > 0) {
+        let html = '';
+        notifications.forEach(notif => {
+            const icon = getNotificationIcon(notif.notification_type);
+            const bgColor = notif.is_read ? '#fff' : '#f0f7ff';
+            const borderColor = notif.is_read ? '#ddd' : 'var(--brand-brown)';
+            
+            html += `
+                <div class="card mb-3 notification-item" style="background-color: ${bgColor}; border-left: 4px solid ${borderColor};" onclick="handleNotificationClick(${notif.id}, '${notif.notification_type}', ${notif.metadata?.post_id || 'null'}, ${notif.metadata?.product_id || 'null'})">
+                    <div class="card-body">
+                        <div class="d-flex align-items-start">
+                            <div class="me-3" style="font-size: 1.5em; color: var(--brand-brown);">
+                                <i class="${icon}"></i>
+                            </div>
+                            <div class="flex-grow-1">
+                                <p class="mb-1">${notif.message}</p>
+                                <small class="text-muted">${formatDate(notif.created_at)}</small>
+                            </div>
+                            ${!notif.is_read ? '<span class="badge bg-danger">New</span>' : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+        container.html(html);
+    } else {
+        container.html(`
+            <div class="empty-state">
+                <i class="fas fa-bell-slash"></i>
+                <h4>No notifications</h4>
+                <p>You're all caught up!</p>
+            </div>
+        `);
+    }
+}
+
+function getNotificationIcon(type) {
+    const icons = {
+        'like': 'fas fa-heart',
+        'comment': 'fas fa-comment',
+        'follow': 'fas fa-user-plus',
+        'purchase': 'fas fa-shopping-bag',
+        'message': 'fas fa-envelope',
+        'default': 'fas fa-bell'
+    };
+    return icons[type] || icons.default;
+}
+
+function handleNotificationClick(notifId, type, postId, productId) {
+    // Mark as read
+    $.ajax({
+        url: `${API_BASE_URL}/api/notifications/${notifId}/mark-read/`,
+        method: 'POST',
+        success: function() {
+            // Navigate based on type
+            if (postId) {
+                window.location.href = `/post_content/${postId}/`;
+            } else if (productId) {
+                window.location.href = `/web/product/${productId}/`;
+            }
+            
+            // Reload notifications
+            loadNotifications();
+        }
+    });
+}
+
+function markAllAsRead() {
+    // Get all unread notifications and mark them as read
+    $.ajax({
+        url: `${API_BASE_URL}/api/notifications`,
+        method: 'GET',
+        success: function(data) {
+            const unread = data.filter(n => !n.is_read);
+            let completed = 0;
+            
+            if (unread.length === 0) {
+                alert('All notifications are already read');
+                return;
+            }
+            
+            unread.forEach(notif => {
+                $.ajax({
+                    url: `${API_BASE_URL}/api/notifications/${notif.id}/mark-read/`,
+                    method: 'POST',
+                    success: function() {
+                        completed++;
+                        if (completed === unread.length) {
+                            loadNotifications();
+                            loadNotificationCount(); // Update badge
+                        }
+                    }
+                });
+            });
+        }
+    });
+}
+
+$(document).ready(function() {
+    loadNotifications();
+    
+    // Refresh every 30 seconds
+    setInterval(loadNotifications, 30000);
+});
+</script>
+{% endblock %}
+

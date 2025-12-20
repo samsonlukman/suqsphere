@@ -1,0 +1,131 @@
+{% extends 'web/base_market.html' %}
+{% load static %}
+
+{% block title %}Add Product - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="add-product-container">
+    <h2 class="mb-4" style="color: var(--brand-dark-green);">What are you selling today?</h2>
+    
+    <div class="card">
+        <div class="card-body">
+            <form id="addProductForm">
+                <div class="mb-3">
+                    <label class="form-label">Product Title *</label>
+                    <input type="text" class="form-control" id="title" required>
+                </div>
+                
+                <div class="mb-3">
+                    <label class="form-label">Description *</label>
+                    <textarea class="form-control" id="description" rows="4" required></textarea>
+                </div>
+                
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Price *</label>
+                        <input type="number" class="form-control" id="price" step="0.01" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Category *</label>
+                        <select class="form-select" id="category" required>
+                            <option value="">Select Category</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Stock Quantity *</label>
+                        <input type="number" class="form-control" id="stock_quantity" min="1" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Weight (kg)</label>
+                        <input type="number" class="form-control" id="weight" step="0.01">
+                    </div>
+                </div>
+                
+                <div class="mb-3">
+                    <label class="form-label">State *</label>
+                    <input type="text" class="form-control" id="state" required>
+                </div>
+                
+                <div class="mb-3">
+                    <label class="form-label">Product Images *</label>
+                    <p class="text-muted small">High resolution with preferably white background</p>
+                    <input type="file" class="form-control" id="images" multiple accept="image/*" required>
+                    <small class="text-muted">You can select multiple images (up to 5)</small>
+                </div>
+                
+                <div class="d-grid gap-2">
+                    <button type="submit" class="btn btn-primary btn-lg">
+                        <i class="fas fa-plus"></i> List Product
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Load Categories
+function loadCategories() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/categories/`,
+        method: 'GET',
+        success: function(data) {
+            const select = $('#category');
+            data.forEach(category => {
+                select.append(`<option value="${category.id}">${category.categoryName}</option>`);
+            });
+        }
+    });
+}
+
+// Submit Form
+$('#addProductForm').on('submit', function(e) {
+    e.preventDefault();
+    
+    const formData = new FormData();
+    formData.append('title', $('#title').val());
+    formData.append('description', $('#description').val());
+    formData.append('price', $('#price').val());
+    formData.append('category', $('#category').val());
+    formData.append('stock_quantity', $('#stock_quantity').val());
+    formData.append('weight', $('#weight').val() || '');
+    formData.append('state', $('#state').val());
+    
+    const images = $('#images')[0].files;
+    if (images.length === 0) {
+        alert('Please select at least one image');
+        return;
+    }
+    
+    for (let i = 0; i < Math.min(images.length, 5); i++) {
+        formData.append('images', images[i]);
+    }
+    
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/add/`,
+        method: 'POST',
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function(data) {
+            alert('Product added successfully!');
+            window.location.href = '/web/active-listings/';
+        },
+        error: function(xhr) {
+            const error = xhr.responseJSON || { error: 'Failed to add product' };
+            alert(error.error || JSON.stringify(error));
+        }
+    });
+});
+
+$(document).ready(function() {
+    loadCategories();
+});
+</script>
+{% endblock %}
+

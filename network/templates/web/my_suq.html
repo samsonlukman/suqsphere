@@ -1,0 +1,126 @@
+{% extends 'web/base_market.html' %}
+{% load static %}
+
+{% block title %}My Suq - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="my-suq-container">
+    <h2 class="mb-4" style="color: var(--brand-dark-green);">My Suq</h2>
+    
+    <!-- Profile Summary -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="row align-items-center">
+                <div class="col-md-2 text-center">
+                    <img src="/static/network/favicon.png" alt="Profile" class="rounded-circle" width="80" height="80" id="profile-avatar" style="object-fit: cover; border: 3px solid var(--brand-yellow);">
+                </div>
+                <div class="col-md-6">
+                    <h4 id="profile-name">Loading...</h4>
+                    <p class="text-muted mb-0" id="profile-email">Loading...</p>
+                </div>
+                <div class="col-md-4 text-end">
+                    <a href="/web/settings/" class="btn btn-primary">
+                        <i class="fas fa-cog"></i> Settings
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Quick Actions -->
+    <div class="row mb-4">
+        <div class="col-md-4 mb-3">
+            <div class="card h-100" style="border-color: var(--brand-brown); cursor: pointer;" onclick="window.location.href='/web/active-listings/'">
+                <div class="card-body text-center">
+                    <i class="fas fa-box" style="font-size: 3em; color: var(--brand-brown);"></i>
+                    <h5 class="mt-3">Active Listings</h5>
+                    <p class="text-muted">Manage your products</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <div class="card h-100" style="border-color: var(--brand-dark-green); cursor: pointer;" onclick="window.location.href='/web/my-sales/'">
+                <div class="card-body text-center">
+                    <i class="fas fa-chart-line" style="font-size: 3em; color: var(--brand-dark-green);"></i>
+                    <h5 class="mt-3">My Sales</h5>
+                    <p class="text-muted">View sales history</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <div class="card h-100" style="border-color: var(--brand-yellow); cursor: pointer;" onclick="window.location.href='/web/my-orders/'">
+                <div class="card-body text-center">
+                    <i class="fas fa-shopping-bag" style="font-size: 3em; color: var(--brand-yellow);"></i>
+                    <h5 class="mt-3">My Orders</h5>
+                    <p class="text-muted">Track your purchases</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Recent Activity -->
+    <div class="card">
+        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+            <h5 class="mb-0">Recent Activity</h5>
+        </div>
+        <div class="card-body" id="recent-activity">
+            <p class="text-muted">Loading...</p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function loadProfile() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/user/`,
+        method: 'GET',
+        success: function(data) {
+            $('#profile-name').text(`${data.first_name} ${data.last_name}`);
+            $('#profile-email').text(data.email);
+            if (data.profile_pics) {
+                $('#profile-avatar').attr('src', ensureHttps(data.profile_pics));
+            }
+        }
+    });
+}
+
+function loadRecentActivity() {
+    // Load recent orders and sales
+    $.ajax({
+        url: `${API_BASE_URL}/api/orders/`,
+        method: 'GET',
+        success: function(data) {
+            const container = $('#recent-activity');
+            if (data.results && data.results.length > 0) {
+                let html = '';
+                data.results.slice(0, 5).forEach(order => {
+                    html += `
+                        <div class="d-flex justify-content-between align-items-center mb-3 pb-3 border-bottom">
+                            <div>
+                                <strong>Order #${order.id}</strong>
+                                <br><small class="text-muted">${formatDate(order.created_at)}</small>
+                            </div>
+                            <div class="text-end">
+                                <strong style="color: var(--brand-brown);">₦${parseFloat(order.total_amount).toLocaleString()}</strong>
+                                <br><span class="badge bg-${order.status === 'Delivered' ? 'success' : 'warning'}">${order.status}</span>
+                            </div>
+                        </div>
+                    `;
+                });
+                container.html(html);
+            } else {
+                container.html('<p class="text-muted">No recent activity</p>');
+            }
+        }
+    });
+}
+
+$(document).ready(function() {
+    loadProfile();
+    loadRecentActivity();
+});
+</script>
+{% endblock %}
+

@@ -904,6 +904,86 @@ class ConversationView(APIView):
         response_data['results'].reverse()
         
         return Response(response_data)
+
+class ConversationsListView(APIView):
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request):
+        try:
+            user = request.user
+            # Get all conversations where user is a participant
+            conversations = Conversation.objects.filter(participants=user).distinct()
+            
+            conversations_data = []
+            for conv in conversations:
+                try:
+                    # Get the other user (not the current user)
+                    other_users = conv.participants.exclude(id=user.id)
+                    if not other_users.exists():
+                        continue
+                    
+                    other_user = other_users.first()
+                    if not other_user:
+                        continue
+                    
+                    # Get last message
+                    last_message = conv.messages.order_by('-timestamp').first()
+                    
+                    # Only include conversations that have messages
+                    if not last_message:
+                        continue
+                    
+                    # Get unread count (messages not read by current user)
+                    unread_count = conv.messages.filter(
+                        is_read=False
+                    ).exclude(sender=user).count()
+                    
+                    # Serialize data
+                    other_user_data = UserSerializer(other_user).data
+                    last_message_data = None
+                    try:
+                        last_message_data = MessageSerializer(last_message).data
+                    except Exception as e:
+                        print(f"Error serializing last message for conversation {conv.id}: {e}")
+                        import traceback
+                        traceback.print_exc()
+                        # Continue with None, but still add the conversation
+                        last_message_data = {
+                            'id': last_message.id,
+                            'content': last_message.content[:50] if last_message.content else '',
+                            'timestamp': last_message.timestamp.isoformat() if last_message.timestamp else None,
+                        }
+                    
+                    conversations_data.append({
+                        'conversation_id': conv.id,
+                        'other_user': other_user_data,
+                        'last_message': last_message_data,
+                        'unread_count': unread_count,
+                    })
+                except Exception as e:
+                    print(f"Error processing conversation {conv.id}: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    continue
+            
+            # Sort by last message timestamp (most recent first)
+            conversations_data.sort(
+                key=lambda x: (
+                    x['last_message']['timestamp'] if x.get('last_message') and x['last_message'].get('timestamp')
+                    else '1970-01-01T00:00:00Z'
+                ),
+                reverse=True
+            )
+            
+            return Response(conversations_data, status=status.HTTP_200_OK)
+        except Exception as e:
+            print(f"Error in ConversationsListView: {e}")
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {'error': 'Failed to fetch conversations', 'detail': str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
 class UserProfileUpdateView(generics.RetrieveUpdateAPIView):
     """
@@ -916,7 +996,54 @@ class UserProfileUpdateView(generics.RetrieveUpdateAPIView):
     # Override get_object to ensure only the currently logged-in user's profile is returned/updated
     def get_object(self):
         return self.request.user
-    
+
+
+class ChangePasswordView(APIView):
+    """
+    API endpoint to change user password.
+    Requires old_password, new_password, and confirm_password.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        old_password = request.data.get('old_password')
+        new_password = request.data.get('new_password')
+        confirm_password = request.data.get('confirm_password')
+
+        if not old_password or not new_password or not confirm_password:
+            return Response(
+                {'error': 'All password fields are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {'error': 'New passwords do not match'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if len(new_password) < 8:
+            return Response(
+                {'error': 'Password must be at least 8 characters long'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Check old password
+        if not request.user.check_password(old_password):
+            return Response(
+                {'error': 'Current password is incorrect'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Set new password
+        request.user.set_password(new_password)
+        request.user.save()
+
+        return Response(
+            {'message': 'Password changed successfully'},
+            status=status.HTTP_200_OK
+        )
+
 
 class RegisterAPIView(generics.CreateAPIView):
     serializer_class = UserRegistrationSerializer

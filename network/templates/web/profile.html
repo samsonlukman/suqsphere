@@ -1,0 +1,165 @@
+{% extends 'web/base_social.html' %}
+{% load static %}
+
+{% block title %}Profile - SuqSphere{% endblock %}
+
+{% block content %}
+<div id="profile-container">
+    <div class="text-center py-5">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading...</span>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const userId = {{ user_id|default:user.id }};
+const isCurrentUser = userId === {{ user.id }};
+
+function loadProfile() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/profile/${userId}/`,
+        method: 'GET',
+        success: function(data) {
+            renderProfile(data);
+        },
+        error: function() {
+            $('#profile-container').html('<p class="text-danger">Failed to load profile</p>');
+        }
+    });
+}
+
+function renderProfile(user) {
+    const avatar = user.profile_pics ? ensureHttps(user.profile_pics) : '/static/network/favicon.png';
+    const followButton = isCurrentUser ? '' : `
+        <button class="btn btn-primary" id="follow-btn" onclick="toggleFollow(${user.id})">
+            <span id="follow-text">${user.is_following ? 'Unfollow' : 'Follow'}</span>
+        </button>
+    `;
+    const messageButton = isCurrentUser ? '' : `
+        <a href="/web/messages/?user=${user.id}" class="btn btn-success">
+            <i class="fas fa-comment"></i> Message
+        </a>
+    `;
+    const editButton = isCurrentUser ? `
+        <a href="/web/edit-profile/" class="btn btn-warning">
+            <i class="fas fa-edit"></i> Edit Profile
+        </a>
+    ` : '';
+    
+    const html = `
+        <div class="profile-header">
+            <img src="${avatar}" alt="${user.username}" class="profile-avatar">
+            <h2>${user.first_name} ${user.last_name}</h2>
+            <p>@${user.username}</p>
+            <div class="d-flex gap-2 justify-content-center">
+                ${followButton}
+                ${messageButton}
+                ${editButton}
+            </div>
+        </div>
+        
+        <ul class="nav nav-tabs mb-4">
+            <li class="nav-item">
+                <button class="nav-link active" onclick="showTab('posts')">Posts</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" onclick="showTab('products')">Products</button>
+            </li>
+        </ul>
+        
+        <div id="profile-tabs-content">
+            <div id="posts-tab" class="tab-content-item">
+                <div id="user-posts-container">
+                    <p class="text-muted">Loading posts...</p>
+                </div>
+            </div>
+            <div id="products-tab" class="tab-content-item" style="display: none;">
+                <div id="user-products-container">
+                    <p class="text-muted">Loading products...</p>
+                </div>
+            </div>
+        </div>
+    `;
+    
+    $('#profile-container').html(html);
+    loadUserPosts(userId);
+}
+
+function showTab(tab) {
+    $('.tab-content-item').hide();
+    $(`#${tab}-tab`).show();
+    $('.nav-link').removeClass('active');
+    $(`.nav-link:contains('${tab.charAt(0).toUpperCase() + tab.slice(1)}')`).addClass('active');
+    
+    if (tab === 'products') {
+        loadUserProducts(userId);
+    }
+}
+
+function loadUserPosts(userId) {
+    // Load posts by user - you'll need to implement this endpoint or filter
+    $('#user-posts-container').html('<p class="text-muted">Posts feature coming soon</p>');
+}
+
+function loadUserProducts(userId) {
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/`,
+        method: 'GET',
+        data: { seller_id: userId },
+        success: function(data) {
+            const container = $('#user-products-container');
+            if (data.results && data.results.length > 0) {
+                let html = '<div class="row">';
+                data.results.forEach(product => {
+                    const image = product.images && product.images.length > 0 
+                        ? ensureHttps(product.images[0].image) 
+                        : '/static/network/favicon.png';
+                    html += `
+                        <div class="col-md-4 mb-4">
+                            <div class="product-card">
+                                <img src="${image}" alt="${product.title}" class="product-image">
+                                <div class="product-info">
+                                    <h6 class="product-title">${product.title}</h6>
+                                    <div class="product-price">₦${parseFloat(product.price).toLocaleString()}</div>
+                                    <a href="/web/product/${product.id}/" class="btn btn-sm btn-primary">View</a>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                });
+                html += '</div>';
+                container.html(html);
+            } else {
+                container.html('<p class="text-muted">No products yet</p>');
+            }
+        }
+    });
+}
+
+function toggleFollow(userId) {
+    $.ajax({
+        url: `${API_BASE_URL}/api/follow/${userId}/`,
+        method: 'POST',
+        success: function(data) {
+            const btn = $('#follow-btn');
+            const text = $('#follow-text');
+            if (data.is_following) {
+                text.text('Unfollow');
+                btn.removeClass('btn-primary').addClass('btn-secondary');
+            } else {
+                text.text('Follow');
+                btn.removeClass('btn-secondary').addClass('btn-primary');
+            }
+        }
+    });
+}
+
+$(document).ready(function() {
+    loadProfile();
+});
+</script>
+{% endblock %}
+

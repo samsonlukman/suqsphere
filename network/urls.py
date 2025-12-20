@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path, include
-from . import views, custom_context_processors
+from . import views, custom_context_processors, web_views
 
 urlpatterns = [
     path("", views.index, name="index"),
@@ -74,6 +74,24 @@ urlpatterns = [
     path("market/", include("network.urls_market")),
     
     path('api/', include('network.api.urls')),
+    
+    # Web App URLs (replicates mobile app)
+    path('web/', web_views.web_home, name='web_home'),
+    path('web/marketplace/', web_views.web_marketplace, name='web_marketplace'),
+    path('web/product/<int:product_id>/', web_views.web_product_detail, name='web_product_detail'),
+    path('web/profile/<int:user_id>/', web_views.web_profile, name='web_profile'),
+    path('web/profile/', web_views.web_profile, name='web_profile_current'),
+    path('web/messages/', web_views.web_messages, name='web_messages'),
+    path('web/search/', web_views.web_search, name='web_search'),
+    path('web/notifications/', web_views.web_notifications, name='web_notifications'),
+    path('web/cart/', web_views.web_cart, name='web_cart'),
+    path('web/my-suq/', web_views.web_my_suq, name='web_my_suq'),
+    path('web/settings/', web_views.web_settings, name='web_settings'),
+    path('web/add-product/', web_views.web_add_product, name='web_add_product'),
+    path('web/edit-profile/', web_views.web_edit_profile, name='web_edit_profile'),
+    path('web/active-listings/', web_views.web_active_listings, name='web_active_listings'),
+    path('web/my-sales/', web_views.web_my_sales, name='web_my_sales'),
+    path('web/my-orders/', web_views.web_my_orders, name='web_my_orders'),
 
 
 

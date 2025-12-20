@@ -1,0 +1,181 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}SuqSphere{% endblock %}</title>
+    
+    <!-- Bootstrap 5 -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="{% static 'web/styles.css' %}">
+    
+    <style>
+        :root {
+            --brand-brown: {{ brand_brown|default:'#654321' }};
+            --brand-yellow: {{ brand_yellow|default:'#fee367' }};
+            --brand-dark-green: {{ brand_dark_green|default:'#354b32' }};
+        }
+    </style>
+    
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    <!-- Top Navigation Bar -->
+    <nav class="navbar navbar-expand-lg navbar-dark" style="background-color: var(--brand-dark-green);">
+        <div class="container-fluid">
+            <a class="navbar-brand d-flex align-items-center" href="{% url 'web_home' %}">
+                <img src="{% static 'network/favicon.png' %}" alt="Logo" width="30" height="30" class="me-2">
+                <span style="color: var(--brand-yellow); font-weight: bold; letter-spacing: 1px;">SUQSPHERE</span>
+            </a>
+            
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto">
+                    <li class="nav-item">
+                        <a class="nav-link" href="{% url 'web_search' %}">
+                            <i class="fas fa-search"></i> Search
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{% url 'web_notifications' %}" id="notifications-link">
+                            <i class="fas fa-bell"></i> 
+                            <span class="badge bg-danger" id="notification-badge" style="display: none;">0</span>
+                        </a>
+                    </li>
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle" href="#" id="userDropdown" role="button" data-bs-toggle="dropdown">
+                            <i class="fas fa-user-circle"></i> {{ user.username }}
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li><a class="dropdown-item" href="{% url 'web_profile' user.id %}">My Profile</a></li>
+                            <li><a class="dropdown-item" href="{% url 'web_settings' %}">Settings</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item" href="{% url 'network_logout' %}">Logout</a></li>
+                        </ul>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container-fluid">
+        <div class="row">
+            <!-- Left Sidebar -->
+            <aside class="col-md-3 col-lg-2 sidebar-left d-none d-md-block">
+                <div class="sidebar-content">
+                    <ul class="nav flex-column">
+                        <li class="nav-item">
+                            <a class="nav-link {% if request.resolver_match.url_name == 'web_home' %}active{% endif %}" href="{% url 'web_home' %}">
+                                <i class="fas fa-home"></i> Home
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'marketplace' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_marketplace' %}">
+                                <i class="fas fa-store"></i> Marketplace
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'messages' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_messages' %}">
+                                <i class="fas fa-comments"></i> Messages
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'profile' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_profile' user.id %}">
+                                <i class="fas fa-user"></i> Profile
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'my_suq' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_my_suq' %}">
+                                <i class="fas fa-shopping-bag"></i> My Suq
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {% if 'cart' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'web_cart' %}">
+                                <i class="fas fa-shopping-cart"></i> Cart
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </aside>
+
+            <!-- Main Content -->
+            <main class="col-md-9 col-lg-7 main-content">
+                {% block content %}{% endblock %}
+            </main>
+
+            <!-- Right Sidebar -->
+            <aside class="col-lg-3 sidebar-right d-none d-lg-block">
+                <div class="sidebar-content">
+                    {% block right_sidebar %}
+                    <div class="card mb-3" style="border-color: var(--brand-brown);">
+                        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+                            <h6 class="mb-0"><i class="fas fa-fire"></i> Trending</h6>
+                        </div>
+                        <div class="card-body" id="trending-posts">
+                            <p class="text-muted">Loading...</p>
+                        </div>
+                    </div>
+                    
+                    <div class="card" style="border-color: var(--brand-brown);">
+                        <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+                            <h6 class="mb-0"><i class="fas fa-users"></i> Suggested Friends</h6>
+                        </div>
+                        <div class="card-body" id="suggested-friends">
+                            <p class="text-muted">Loading...</p>
+                        </div>
+                    </div>
+                    {% endblock %}
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <!-- Bootstrap 5 JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- jQuery -->
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <!-- CSRF Token -->
+    <script>
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+        const csrftoken = getCookie('csrftoken');
+        
+        // API Base URL
+        const API_BASE_URL = window.location.origin;
+        
+        // AJAX Setup
+        $.ajaxSetup({
+            beforeSend: function(xhr, settings) {
+                if (!(/^http:.*/.test(settings.url) || /^https:.*/.test(settings.url))) {
+                    xhr.setRequestHeader("X-CSRFToken", csrftoken);
+                }
+            }
+        });
+    </script>
+    
+    <!-- Custom JS -->
+    <script src="{% static 'web/main.js' %}"></script>
+    
+    {% block extra_js %}{% endblock %}
+</body>
+</html>
+

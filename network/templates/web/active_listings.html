@@ -1,0 +1,131 @@
+{% extends 'web/base_market.html' %}
+{% load static %}
+
+{% block title %}Active Listings - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="listings-container">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 style="color: var(--brand-dark-green);">Active Listings</h2>
+        <a href="/web/add-product/" class="btn btn-primary">
+            <i class="fas fa-plus"></i> Add New Product
+        </a>
+    </div>
+    
+    <div id="listings-container">
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function loadListings() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/my-products/`,
+        method: 'GET',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        success: function(data) {
+            const products = data.results || data;
+            renderListings(products);
+        },
+        error: function(xhr) {
+            console.error('Error loading listings:', xhr);
+            $('#listings-container').html('<p class="text-danger">Failed to load listings. Please refresh the page.</p>');
+        }
+    });
+}
+
+function renderListings(products) {
+    const container = $('#listings-container');
+    
+    if (products.length > 0) {
+        let html = '<div class="row">';
+        products.forEach(product => {
+            const image = product.images && product.images.length > 0 
+                ? ensureHttps(product.images[0].image) 
+                : '/static/network/favicon.png';
+            const statusBadge = product.is_active 
+                ? '<span class="badge bg-success">Active</span>' 
+                : '<span class="badge bg-secondary">Inactive</span>';
+            
+            html += `
+                <div class="col-md-4 mb-4">
+                    <div class="card">
+                        <img src="${image}" alt="${product.title}" class="card-img-top" style="height: 200px; object-fit: cover;">
+                        <div class="card-body">
+                            <h6 class="card-title">${product.title}</h6>
+                            <p class="text-primary" style="color: var(--brand-brown); font-weight: bold;">
+                                ₦${parseFloat(product.price).toLocaleString()}
+                            </p>
+                            <p class="text-muted small">Stock: ${product.stock_quantity || 0}</p>
+                            ${statusBadge}
+                            <div class="mt-3">
+                                <a href="/web/product/${product.id}/" class="btn btn-sm btn-primary">View</a>
+                                <button class="btn btn-sm btn-${product.is_active ? 'warning' : 'success'}" onclick="toggleStatus(${product.id}, ${!product.is_active})">
+                                    ${product.is_active ? 'Deactivate' : 'Activate'}
+                                </button>
+                                <button class="btn btn-sm btn-danger" onclick="deleteProduct(${product.id})">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+        html += '</div>';
+        container.html(html);
+    } else {
+        container.html(`
+            <div class="empty-state">
+                <i class="fas fa-box-open"></i>
+                <h4>No active listings</h4>
+                <p>Start selling by adding your first product!</p>
+                <a href="/web/add-product/" class="btn btn-primary">Add Product</a>
+            </div>
+        `);
+    }
+}
+
+function toggleStatus(productId, isActive) {
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/update-status/${productId}/`,
+        method: 'PATCH',
+        data: { is_active: isActive },
+        success: function() {
+            loadListings();
+        },
+        error: function() {
+            alert('Failed to update product status');
+        }
+    });
+}
+
+function deleteProduct(productId) {
+    if (!confirm('Are you sure you want to delete this product?')) return;
+    
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/delete/${productId}/`,
+        method: 'DELETE',
+        success: function() {
+            loadListings();
+        },
+        error: function() {
+            alert('Failed to delete product');
+        }
+    });
+}
+
+$(document).ready(function() {
+    loadListings();
+});
+</script>
+{% endblock %}
+

@@ -2,11 +2,53 @@ from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.utils import timezone
 
+# --- Nigerian States Choices (moved before User model) ---
+NIGERIAN_STATES = [
+    ('ABIA', 'Abia'),
+    ('ADAMAWA', 'Adamawa'),
+    ('AKWA IBOM', 'Akwa Ibom'),
+    ('ANAMBRA', 'Anambra'),
+    ('BAUCHI', 'Bauchi'),
+    ('BAYELSA', 'Bayelsa'),
+    ('BENUE', 'Benue'),
+    ('BORNO', 'Borno'),
+    ('CROSS RIVER', 'Cross River'),
+    ('DELTA', 'Delta'),
+    ('EBONYI', 'Ebonyi'),
+    ('EDO', 'Edo'),
+    ('EKITI', 'Ekiti'),
+    ('ENUGU', 'Enugu'),
+    ('FCT', 'F.C.T. Abuja'),
+    ('GOMBE', 'Gombe'),
+    ('IMO', 'Imo'),
+    ('JIGAWA', 'Jigawa'),
+    ('KADUNA', 'Kaduna'),
+    ('KANO', 'Kano'),
+    ('KATSINA', 'Katsina'),
+    ('KEBBI', 'Kebbi'),
+    ('KOGI', 'Kogi'),
+    ('KWARA', 'Kwara'),
+    ('LAGOS', 'Lagos'),
+    ('NASARAWA', 'Nasarawa'),
+    ('NIGER', 'Niger'),
+    ('OGUN', 'Ogun'),
+    ('ONDO', 'Ondo'),
+    ('OSUN', 'Osun'),
+    ('OYO', 'Oyo'),
+    ('PLATEAU', 'Plateau'),
+    ('RIVERS', 'Rivers'),
+    ('SOKOTO', 'Sokoto'),
+    ('TARABA', 'Taraba'),
+    ('YOBE', 'Yobe'),
+    ('ZAMFARA', 'Zamfara'),
+]
 
 class User(AbstractUser):
     profile_pics = models.ImageField(upload_to='profile_pics/', null=True, blank=True)
     phone_number = models.CharField(max_length=20, null=True, blank=True)
     about = models.TextField(null=True, blank=True)
+    state = models.CharField(max_length=50, choices=NIGERIAN_STATES, null=True, blank=True, help_text="State where user is located")
+    country = models.CharField(max_length=100, default='Nigeria', help_text="Country where user is located")
 
 
 
@@ -385,46 +427,6 @@ class auctions_Comment(models.Model):
 class Water(models.Model):
     table = models.IntegerField()
 
-# --- Nigerian States Choices ---
-NIGERIAN_STATES = [
-    ('ABIA', 'Abia'),
-    ('ADAMAWA', 'Adamawa'),
-    ('AKWA IBOM', 'Akwa Ibom'),
-    ('ANAMBRA', 'Anambra'),
-    ('BAUCHI', 'Bauchi'),
-    ('BAYELSA', 'Bayelsa'),
-    ('BENUE', 'Benue'),
-    ('BORNO', 'Borno'),
-    ('CROSS RIVER', 'Cross River'),
-    ('DELTA', 'Delta'),
-    ('EBONYI', 'Ebonyi'),
-    ('EDO', 'Edo'),
-    ('EKITI', 'Ekiti'),
-    ('ENUGU', 'Enugu'),
-    ('FCT', 'F.C.T. Abuja'),
-    ('GOMBE', 'Gombe'),
-    ('IMO', 'Imo'),
-    ('JIGAWA', 'Jigawa'),
-    ('KADUNA', 'Kaduna'),
-    ('KANO', 'Kano'),
-    ('KATSINA', 'Katsina'),
-    ('KEBBI', 'Kebbi'),
-    ('KOGI', 'Kogi'),
-    ('KWARA', 'Kwara'),
-    ('LAGOS', 'Lagos'),
-    ('NASARAWA', 'Nasarawa'),
-    ('NIGER', 'Niger'),
-    ('OGUN', 'Ogun'),
-    ('ONDO', 'Ondo'),
-    ('OSUN', 'Osun'),
-    ('OYO', 'Oyo'),
-    ('PLATEAU', 'Plateau'),
-    ('RIVERS', 'Rivers'),
-    ('SOKOTO', 'Sokoto'),
-    ('TARABA', 'Taraba'),
-    ('YOBE', 'Yobe'),
-    ('ZAMFARA', 'Zamfara'),
-]
 
 
 class Product(models.Model):
@@ -451,6 +453,10 @@ class Product(models.Model):
     is_featured = models.BooleanField(default=False)
     is_sold_out = models.BooleanField(default=False)
     
+    # Product Rating (average of all reviews)
+    average_rating = models.DecimalField(max_digits=3, decimal_places=2, default=0.00)
+    total_reviews = models.PositiveIntegerField(default=0)
+    
     # Relationships
     seller = models.ForeignKey(User, on_delete=models.CASCADE, related_name="listed_products")
     category = models.ForeignKey('Category', on_delete=models.SET_NULL, null=True, related_name="products")
@@ -467,6 +473,18 @@ class Product(models.Model):
         # NOTE: Keeping the is_sold_out logic as requested by user in the history.
         self.is_sold_out = (self.stock_quantity == 0)
         super().save(*args, **kwargs)
+
+    def update_rating_stats(self):
+        """Update average rating and total reviews from all reviews"""
+        from django.db.models import Avg, Count
+        reviews = self.reviews.all()
+        stats = reviews.aggregate(
+            avg_rating=Avg('rating'),
+            total=Count('id')
+        )
+        self.average_rating = stats['avg_rating'] or 0.00
+        self.total_reviews = stats['total'] or 0
+        self.save(update_fields=['average_rating', 'total_reviews'])
 
 # Order Statuses
 STATUS_CHOICES = [
@@ -631,6 +649,46 @@ class Review(models.Model):
 
     def __str__(self):
         return f"Review by {self.author.username} for {self.product.title}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # Update product's average rating and total reviews
+        self.product.update_rating_stats()
+
+    def delete(self, *args, **kwargs):
+        product = self.product
+        super().delete(*args, **kwargs)
+        # Update product's average rating after deletion
+        product.update_rating_stats()
+
+    def delete(self, *args, **kwargs):
+        product = self.product
+        super().delete(*args, **kwargs)
+        # Update product's average rating after deletion
+        product.update_rating_stats()
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # Update product's average rating and total reviews
+        self.update_product_rating()
+
+    def delete(self, *args, **kwargs):
+        product = self.product
+        super().delete(*args, **kwargs)
+        # Update product's average rating after deletion
+        product.update_rating_stats()
+
+    def update_product_rating(self):
+        """Update the product's average rating and total reviews count"""
+        from django.db.models import Avg, Count
+        reviews = Review.objects.filter(product=self.product)
+        stats = reviews.aggregate(
+            avg_rating=Avg('rating'),
+            total=Count('id')
+        )
+        self.product.average_rating = stats['avg_rating'] or 0.00
+        self.product.total_reviews = stats['total'] or 0
+        self.product.save(update_fields=['average_rating', 'total_reviews'])
 
 
 class DeviceToken(models.Model):

@@ -1,0 +1,275 @@
+{% extends 'web/base_social.html' %}
+{% load static %}
+
+{% block title %}Search - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="search-container">
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="input-group">
+                <input type="text" class="form-control form-control-lg" id="searchQuery" placeholder="Search users, posts, products...">
+                <button class="btn btn-primary" onclick="performSearch()">
+                    <i class="fas fa-search"></i> Search
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Tabs -->
+    <ul class="nav nav-tabs mb-4" id="searchTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="all-tab" data-bs-toggle="tab" data-bs-target="#all-results" onclick="switchTab('all')">
+                All
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="users-tab" data-bs-toggle="tab" data-bs-target="#users-results" onclick="switchTab('users')">
+                Users
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="posts-tab" data-bs-toggle="tab" data-bs-target="#posts-results" onclick="switchTab('posts')">
+                Posts
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="products-tab" data-bs-toggle="tab" data-bs-target="#products-results" onclick="switchTab('products')">
+                Products
+            </button>
+        </li>
+    </ul>
+    
+    <!-- Tab Content -->
+    <div class="tab-content" id="searchTabContent">
+        <div class="tab-pane fade show active" id="all-results">
+            <div id="all-results-container">
+                <p class="text-muted text-center">Enter a search query to get started</p>
+            </div>
+        </div>
+        <div class="tab-pane fade" id="users-results">
+            <div id="users-results-container">
+                <p class="text-muted text-center">Enter a search query to get started</p>
+            </div>
+        </div>
+        <div class="tab-pane fade" id="posts-results">
+            <div id="posts-results-container">
+                <p class="text-muted text-center">Enter a search query to get started</p>
+            </div>
+        </div>
+        <div class="tab-pane fade" id="products-results">
+            <div id="products-results-container">
+                <p class="text-muted text-center">Enter a search query to get started</p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentTab = 'all';
+let currentQuery = '';
+
+function performSearch() {
+    currentQuery = $('#searchQuery').val().trim();
+    if (!currentQuery) {
+        alert('Please enter a search query');
+        return;
+    }
+    
+    switch(currentTab) {
+        case 'all':
+            searchAll();
+            break;
+        case 'users':
+            searchUsers();
+            break;
+        case 'posts':
+            searchPosts();
+            break;
+        case 'products':
+            searchProducts();
+            break;
+    }
+}
+
+function switchTab(tab) {
+    currentTab = tab;
+    if (currentQuery) {
+        performSearch();
+    }
+}
+
+// Search All
+function searchAll() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/search/`,
+        method: 'GET',
+        data: { q: currentQuery },
+        success: function(data) {
+            renderAllResults(data);
+        }
+    });
+}
+
+function renderAllResults(data) {
+    const container = $('#all-results-container');
+    let html = '<div class="row">';
+    
+    // Users
+    if (data.users && data.users.length > 0) {
+        html += '<div class="col-12 mb-4"><h5>Users</h5></div>';
+        data.users.slice(0, 3).forEach(user => {
+            html += renderUserCard(user);
+        });
+    }
+    
+    // Posts
+    if (data.posts && data.posts.length > 0) {
+        html += '<div class="col-12 mb-4"><h5>Posts</h5></div>';
+        data.posts.slice(0, 3).forEach(post => {
+            html += renderPostCard(post);
+        });
+    }
+    
+    // Products
+    if (data.products && data.products.length > 0) {
+        html += '<div class="col-12 mb-4"><h5>Products</h5></div>';
+        data.products.slice(0, 3).forEach(product => {
+            html += renderProductCard(product);
+        });
+    }
+    
+    html += '</div>';
+    container.html(html || '<p class="text-muted">No results found</p>');
+}
+
+// Search Users
+function searchUsers() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/search/`,
+        method: 'GET',
+        data: { q: currentQuery, type: 'users' },
+        success: function(data) {
+            const container = $('#users-results-container');
+            if (data.users && data.users.length > 0) {
+                let html = '<div class="row">';
+                data.users.forEach(user => {
+                    html += renderUserCard(user);
+                });
+                html += '</div>';
+                container.html(html);
+            } else {
+                container.html('<p class="text-muted">No users found</p>');
+            }
+        }
+    });
+}
+
+function renderUserCard(user) {
+    const avatar = user.profile_pics ? ensureHttps(user.profile_pics) : '/static/network/favicon.png';
+    return `
+        <div class="col-md-4 mb-3">
+            <div class="card">
+                <div class="card-body text-center">
+                    <img src="${avatar}" alt="${user.username}" class="rounded-circle mb-3" width="80" height="80" style="object-fit: cover; border: 3px solid var(--brand-yellow);">
+                    <h6>${user.first_name} ${user.last_name}</h6>
+                    <p class="text-muted">@${user.username}</p>
+                    <a href="/web/profile/${user.id}/" class="btn btn-sm btn-primary">View Profile</a>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+// Search Posts
+function searchPosts() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/search/`,
+        method: 'GET',
+        data: { q: currentQuery, type: 'posts' },
+        success: function(data) {
+            const container = $('#posts-results-container');
+            if (data.posts && data.posts.length > 0) {
+                let html = '';
+                data.posts.forEach(post => {
+                    html += renderPostCard(post);
+                });
+                container.html(html);
+            } else {
+                container.html('<p class="text-muted">No posts found</p>');
+            }
+        }
+    });
+}
+
+function renderPostCard(post) {
+    const avatar = post.user?.profile_pics ? ensureHttps(post.user.profile_pics) : '/static/network/favicon.png';
+    const image = post.postImage ? ensureHttps(post.postImage) : null;
+    return `
+        <div class="col-md-6 mb-3">
+            <div class="post-card">
+                <div class="post-header">
+                    <img src="${avatar}" alt="${post.user?.username}" class="post-avatar">
+                    <div class="post-user-info">
+                        <h6 class="post-username">${post.user?.username || 'Unknown'}</h6>
+                        <p class="post-timestamp">${formatDate(post.timestamp)}</p>
+                    </div>
+                </div>
+                ${post.postContent ? `<div class="post-content">${post.postContent}</div>` : ''}
+                ${image ? `<img src="${image}" alt="Post" class="post-image">` : ''}
+            </div>
+        </div>
+    `;
+}
+
+// Search Products
+function searchProducts() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/`,
+        method: 'GET',
+        data: { search: currentQuery },
+        success: function(data) {
+            const container = $('#products-results-container');
+            if (data.results && data.results.length > 0) {
+                let html = '<div class="row">';
+                data.results.forEach(product => {
+                    html += renderProductCard(product);
+                });
+                html += '</div>';
+                container.html(html);
+            } else {
+                container.html('<p class="text-muted">No products found</p>');
+            }
+        }
+    });
+}
+
+function renderProductCard(product) {
+    const image = product.images && product.images.length > 0 
+        ? ensureHttps(product.images[0].image) 
+        : '/static/network/favicon.png';
+    return `
+        <div class="col-md-4 mb-3">
+            <div class="product-card">
+                <img src="${image}" alt="${product.title}" class="product-image">
+                <div class="product-info">
+                    <h6 class="product-title">${product.title}</h6>
+                    <div class="product-price">₦${parseFloat(product.price).toLocaleString()}</div>
+                    <a href="/web/product/${product.id}/" class="btn btn-sm btn-primary">View</a>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+// Enter key to search
+$('#searchQuery').on('keypress', function(e) {
+    if (e.which === 13) {
+        performSearch();
+    }
+});
+</script>
+{% endblock %}
+

@@ -1,0 +1,242 @@
+{% extends 'web/base_market.html' %}
+{% load static %}
+
+{% block title %}Marketplace - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="marketplace-container">
+    <!-- Search and Filters -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="row">
+                <div class="col-md-8">
+                    <input type="text" class="form-control search-bar" id="productSearch" placeholder="Search products...">
+                </div>
+                <div class="col-md-4">
+                    <select class="form-select" id="categoryFilter">
+                        <option value="">All Categories</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Products Grid -->
+    <div class="row" id="products-container">
+        <div class="col-12 text-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentPage = 1;
+let isLoading = false;
+let searchQuery = '';
+let categoryFilter = '';
+
+// Utility function to ensure HTTPS
+function ensureHttps(url) {
+    if (!url) return null;
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+        return url;
+    }
+    return `${API_BASE_URL}${url}`;
+}
+
+// Load Categories
+function loadCategories() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/categories/`,
+        method: 'GET',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        success: function(data) {
+            const select = $('#categoryFilter');
+            // Handle both paginated and non-paginated responses
+            const categories = data.results || data;
+            if (categories && categories.length > 0) {
+                categories.forEach(category => {
+                    select.append(`<option value="${category.id}">${category.categoryName}</option>`);
+                });
+            }
+        },
+        error: function(xhr) {
+            console.error('Error loading categories:', xhr);
+        }
+    });
+}
+
+// Load Products
+function loadProducts(page = 1, search = '', category = '') {
+    if (isLoading) return;
+    isLoading = true;
+    
+    const params = {};
+    if (page > 1) params.page = page;
+    if (search) params.search = search;
+    if (category) params.category_id = category;
+    
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/`,
+        method: 'GET',
+        data: params,
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        success: function(data) {
+            const container = $('#products-container');
+            if (page === 1) {
+                container.html('');
+            }
+            
+            // Handle both paginated and non-paginated responses
+            const products = data.results || data;
+            
+            if (products && products.length > 0) {
+                products.forEach(product => {
+                    container.append(renderProduct(product));
+                });
+                
+                // Check if there are more pages
+                if (data.next && page === 1) {
+                    container.append(`
+                        <div class="col-12 text-center mt-4">
+                            <button class="btn btn-primary" onclick="loadMoreProducts()">Load More</button>
+                        </div>
+                    `);
+                }
+            } else if (page === 1) {
+                container.html(`
+                    <div class="col-12">
+                        <div class="empty-state">
+                            <i class="fas fa-store"></i>
+                            <h4>No products found</h4>
+                            <p>Try adjusting your search or filters</p>
+                        </div>
+                    </div>
+                `);
+            }
+            isLoading = false;
+        },
+        error: function(xhr) {
+            console.error('Error loading products:', xhr);
+            $('#products-container').html('<div class="col-12"><p class="text-danger">Failed to load products. Please refresh the page.</p></div>');
+            isLoading = false;
+        }
+    });
+}
+
+// Render Product
+function renderProduct(product) {
+    let image = '/static/network/favicon.png';
+    if (product.images && product.images.length > 0) {
+        const firstImage = product.images[0];
+        if (typeof firstImage === 'string') {
+            image = ensureHttps(firstImage);
+        } else if (firstImage.image) {
+            image = ensureHttps(typeof firstImage.image === 'string' ? firstImage.image : firstImage.image.url || firstImage.image);
+        } else if (firstImage.url) {
+            image = ensureHttps(firstImage.url);
+        }
+    }
+    
+    const price = product.currency?.currencyName === 'NGN' ? '₦' : product.currency?.currencyName || '';
+    
+    return $(`
+        <div class="col-md-4 col-lg-3 mb-4">
+            <div class="product-card">
+                <img src="${image}" alt="${product.title}" class="product-image" onerror="this.src='/static/network/favicon.png'">
+                <div class="product-info">
+                    <h6 class="product-title">${product.title || 'Untitled'}</h6>
+                    <div class="product-price">${price}${parseFloat(product.price || 0).toLocaleString()}</div>
+                    <div class="product-location">
+                        <i class="fas fa-map-marker-alt"></i> ${product.state || 'N/A'}
+                    </div>
+                    <div class="product-actions">
+                        <a href="/web/product/${product.id}/" class="btn btn-sm btn-primary">View</a>
+                        <button class="btn btn-sm btn-success" onclick="addToCart(${product.id})">
+                            <i class="fas fa-cart-plus"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `);
+}
+
+// Add to Cart
+function addToCart(productId) {
+    $.ajax({
+        url: `${API_BASE_URL}/api/cart/`,
+        method: 'POST',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        data: { product_id: productId, quantity: 1 },
+        success: function() {
+            alert('Product added to cart!');
+            // Update cart badge
+            updateCartBadge();
+        },
+        error: function(xhr) {
+            console.error('Error adding to cart:', xhr);
+            alert('Failed to add product to cart');
+        }
+    });
+}
+
+// Update Cart Badge
+function updateCartBadge() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/cart/`,
+        method: 'GET',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        success: function(data) {
+            const itemCount = data.items ? data.items.length : 0;
+            const badge = $('#cart-badge');
+            if (itemCount > 0) {
+                badge.text(itemCount).show();
+            } else {
+                badge.hide();
+            }
+        }
+    });
+}
+
+// Load More
+function loadMoreProducts() {
+    currentPage++;
+    loadProducts(currentPage, searchQuery, categoryFilter);
+}
+
+// Search
+$('#productSearch').on('keyup', function() {
+    searchQuery = $(this).val();
+    currentPage = 1;
+    loadProducts(1, searchQuery, categoryFilter);
+});
+
+// Category Filter
+$('#categoryFilter').on('change', function() {
+    categoryFilter = $(this).val();
+    currentPage = 1;
+    loadProducts(1, searchQuery, categoryFilter);
+});
+
+// Initialize
+$(document).ready(function() {
+    loadCategories();
+    loadProducts(1);
+    updateCartBadge();
+});
+</script>
+{% endblock %}
+

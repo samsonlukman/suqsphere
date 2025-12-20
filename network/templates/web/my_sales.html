@@ -1,0 +1,85 @@
+{% extends 'web/base_market.html' %}
+{% load static %}
+
+{% block title %}My Sales - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="sales-container">
+    <h2 class="mb-4" style="color: var(--brand-dark-green);">My Sales</h2>
+    
+    <div id="sales-container">
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function loadSales() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/sales/`,
+        method: 'GET',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        success: function(data) {
+            const sales = data.results || data;
+            renderSales(sales);
+        },
+        error: function(xhr) {
+            console.error('Error loading sales:', xhr);
+            $('#sales-container').html('<p class="text-danger">Failed to load sales. Please refresh the page.</p>');
+        }
+    });
+}
+
+function renderSales(sales) {
+    const container = $('#sales-container');
+    
+    if (sales.length > 0) {
+        let html = '';
+        sales.forEach(sale => {
+            const statusColor = sale.status === 'Delivered' ? 'success' : 'warning';
+            html += `
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <div class="row align-items-center">
+                            <div class="col-md-6">
+                                <h6>Order #${sale.id}</h6>
+                                <p class="text-muted mb-0">${formatDate(sale.created_at)}</p>
+                            </div>
+                            <div class="col-md-3 text-center">
+                                <span class="badge bg-${statusColor}">${sale.status}</span>
+                            </div>
+                            <div class="col-md-3 text-end">
+                                <strong style="color: var(--brand-brown); font-size: 1.2em;">
+                                    ₦${parseFloat(sale.total_amount).toLocaleString()}
+                                </strong>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+        container.html(html);
+    } else {
+        container.html(`
+            <div class="empty-state">
+                <i class="fas fa-chart-line"></i>
+                <h4>No sales yet</h4>
+                <p>Your sales will appear here once customers purchase your products</p>
+            </div>
+        `);
+    }
+}
+
+$(document).ready(function() {
+    loadSales();
+});
+</script>
+{% endblock %}
+

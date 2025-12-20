@@ -1,0 +1,130 @@
+{% extends 'web/base_social.html' %}
+{% load static %}
+
+{% block title %}Edit Profile - SuqSphere{% endblock %}
+
+{% block content %}
+<div class="edit-profile-container">
+    <h2 class="mb-4" style="color: var(--brand-dark-green);">Edit Profile</h2>
+    
+    <div class="card">
+        <div class="card-body">
+            <form id="editProfileForm">
+                <div class="text-center mb-4">
+                    <img src="/static/network/favicon.png" alt="Profile" class="rounded-circle" width="120" height="120" id="profile-preview" style="object-fit: cover; border: 4px solid var(--brand-yellow);">
+                    <br>
+                    <label for="profile_pics" class="btn btn-sm btn-primary mt-2">
+                        <i class="fas fa-camera"></i> Change Photo
+                    </label>
+                    <input type="file" class="d-none" id="profile_pics" accept="image/*">
+                </div>
+                
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">First Name *</label>
+                        <input type="text" class="form-control" id="first_name" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Last Name *</label>
+                        <input type="text" class="form-control" id="last_name" required>
+                    </div>
+                </div>
+                
+                <div class="mb-3">
+                    <label class="form-label">Email *</label>
+                    <input type="email" class="form-control" id="email" required>
+                </div>
+                
+                <div class="mb-3">
+                    <label class="form-label">Phone Number</label>
+                    <input type="tel" class="form-control" id="phone_number">
+                </div>
+                
+                <div class="mb-3">
+                    <label class="form-label">Bio</label>
+                    <textarea class="form-control" id="bio" rows="3"></textarea>
+                </div>
+                
+                <div class="d-grid gap-2">
+                    <button type="submit" class="btn btn-primary btn-lg">
+                        <i class="fas fa-save"></i> Save Changes
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Load Current Profile
+function loadProfile() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/user/`,
+        method: 'GET',
+        success: function(data) {
+            $('#first_name').val(data.first_name || '');
+            $('#last_name').val(data.last_name || '');
+            $('#email').val(data.email || '');
+            $('#phone_number').val(data.phone_number || '');
+            $('#bio').val(data.bio || '');
+            
+            if (data.profile_pics) {
+                $('#profile-preview').attr('src', ensureHttps(data.profile_pics));
+            }
+        }
+    });
+}
+
+// Preview Profile Picture
+$('#profile_pics').on('change', function(e) {
+    const file = e.target.files[0];
+    if (file) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            $('#profile-preview').attr('src', e.target.result);
+        };
+        reader.readAsDataURL(file);
+    }
+});
+
+// Submit Form
+$('#editProfileForm').on('submit', function(e) {
+    e.preventDefault();
+    
+    const formData = new FormData();
+    formData.append('first_name', $('#first_name').val());
+    formData.append('last_name', $('#last_name').val());
+    formData.append('email', $('#email').val());
+    formData.append('phone_number', $('#phone_number').val() || '');
+    formData.append('bio', $('#bio').val() || '');
+    
+    const profilePic = $('#profile_pics')[0].files[0];
+    if (profilePic) {
+        formData.append('profile_pics', profilePic);
+    }
+    
+    $.ajax({
+        url: `${API_BASE_URL}/api/profile/edit/`,
+        method: 'PATCH',
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function(data) {
+            alert('Profile updated successfully!');
+            window.location.href = `/web/profile/{{ user.id }}/`;
+        },
+        error: function(xhr) {
+            const error = xhr.responseJSON || { error: 'Failed to update profile' };
+            alert(error.error || JSON.stringify(error));
+        }
+    });
+});
+
+$(document).ready(function() {
+    loadProfile();
+});
+</script>
+{% endblock %}
+

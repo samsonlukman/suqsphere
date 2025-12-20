@@ -62,6 +62,15 @@ class ProductListView(generics.ListAPIView):
         if category_id:
             # We convert the value to an integer for a strict ID comparison, though Django handles string-to-int conversion usually.
             queryset = queryset.filter(category__id=category_id) 
+        
+        # Seller Filter
+        seller_id = query_params.get('seller_id', None)
+        if seller_id:
+            try:
+                queryset = queryset.filter(seller__id=int(seller_id))
+            except ValueError:
+                print(f"DEBUG: Invalid seller_id filter value received: seller_id={seller_id}")
+                pass
             
         # State Filter (Must match the state short code, e.g., 'LAGOS')
         state = query_params.get('state', None)
@@ -114,11 +123,20 @@ class ProductDetailView(generics.RetrieveAPIView):
 class AddProductView(APIView):
     """
     API view for adding a new product with multiple image uploads.
+    Only users in Nigeria can add products.
     """
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, *args, **kwargs):
+        # Check if user is in Nigeria
+        user_country = getattr(request.user, 'country', 'Nigeria') or 'Nigeria'
+        if user_country.lower() != 'nigeria':
+            return Response(
+                {'error': 'Marketplace features are currently only available to users in Nigeria. We are working on expanding to other countries soon.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
         # The serializer needs the request context to access uploaded files
         serializer = ProductSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
@@ -197,6 +215,14 @@ class CartView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
+        # Check if user is in Nigeria
+        user_country = getattr(request.user, 'country', 'Nigeria') or 'Nigeria'
+        if user_country.lower() != 'nigeria':
+            return Response(
+                {'error': 'Adding items to cart is currently only available to users in Nigeria. We are working on expanding to other countries soon.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
         product_id = request.data.get('product_id')
         quantity = request.data.get('quantity', 1)
 

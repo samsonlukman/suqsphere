@@ -6,10 +6,11 @@ from django.core.exceptions import ValidationError
 
 class UserSerializer(serializers.ModelSerializer):
     profile_pics = serializers.ImageField(required=False)
+    state_display = serializers.CharField(source='get_state_display', read_only=True)
 
     class Meta:
         model = User
-        fields = ['id', 'first_name', 'last_name', 'username', 'profile_pics', 'about', 'phone_number',]
+        fields = ['id', 'first_name', 'last_name', 'username', 'profile_pics', 'about', 'phone_number', 'date_joined', 'state', 'state_display', 'country']
 
 class RecursiveField(serializers.Serializer):
     def to_representation(self, value):
@@ -46,6 +47,7 @@ class ConversationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Conversation
         fields = ['id', 'messages']
+
 
 class GroupSerializer(serializers.ModelSerializer):
     members = UserSerializer(many=True)
@@ -174,15 +176,17 @@ class EditProfileSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = User
-        fields = ['username', 'first_name', 'last_name', 'email', 'phone_number', 'profile_pics', 'about']
+        fields = ['username', 'first_name', 'last_name', 'email', 'phone_number', 'profile_pics', 'about', 'state', 'country']
         
         extra_kwargs = {
             'username': {'required': False},
             'first_name': {'required': False},
             'last_name': {'required': False},
-            'email': {'required': False, 'allow_blank': True}, # <-- ADD allow_blank=True
+            'email': {'required': False, 'allow_blank': True},
             'phone_number': {'required': False},
             'about': {'required': False},
+            'state': {'required': False},
+            'country': {'required': False},
         }
         
     # FIX 1: Add the allow_blank=True to the email field explicitly to allow empty strings.
@@ -266,6 +270,10 @@ class ProductSerializer(serializers.ModelSerializer):
     
     # Fields for displaying related objects (read-only)
     seller = serializers.CharField(source='seller.username', read_only=True)
+    seller_id = serializers.IntegerField(source='seller.id', read_only=True)
+    seller_profile_pics = serializers.ImageField(source='seller.profile_pics', read_only=True)
+    seller_first_name = serializers.CharField(source='seller.first_name', read_only=True)
+    seller_last_name = serializers.CharField(source='seller.last_name', read_only=True)
     
     # THE FIX: Add explicit output serializers for currency and category.
     # These fields will be used for GET requests, embedding the full object.
@@ -284,14 +292,20 @@ class ProductSerializer(serializers.ModelSerializer):
     is_active = serializers.BooleanField(default=True)
     state_display = serializers.CharField(source='get_state_display', read_only=True)
     
+    # Product rating fields
+    average_rating = serializers.DecimalField(max_digits=3, decimal_places=2, read_only=True)
+    total_reviews = serializers.IntegerField(read_only=True)
+    
     class Meta:
         model = Product
         fields = [
             'id', 'title', 'description', 'price', 'stock_quantity', 'is_active', 
-            'is_featured', 'is_sold_out', 'seller', 'images', 'state_display',
+            'is_featured', 'is_sold_out', 'seller', 'seller_id', 'seller_profile_pics', 
+            'seller_first_name', 'seller_last_name', 'images', 'state_display',
             'currency', 'state', 'category', # Now correctly represented for output
             'currency_id', 'category_id', # Writable fields for input
-            'created_at', 'updated_at', 'weight'
+            'created_at', 'updated_at', 'weight',
+            'average_rating', 'total_reviews', # Product rating fields
         ]
         extra_kwargs = {'state': {'required': True}}
 

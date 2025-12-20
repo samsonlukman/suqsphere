@@ -18,8 +18,9 @@ FLW_SECRET_KEYY = "FLWSECK_TEST-a24fb9fa352050c7c26c76b659b4d2f7-X"
 FRONTEND_URL = "https://suqsphere.com"
 
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.202.37.66', '10.91.28.66', '127.0.0.1', 'www.suqsphere.com', '13.60.34.232', '10.102.181.66',  '192.168.0.202',
-    '10.116.30.66', '172.23.224.1', 'localhost', '*'
+    'suqsphere.com', '10.202.37.66', '10.91.28.66', '127.0.0.1', 
+    'www.suqsphere.com', '13.60.34.232', '10.102.181.66',
+      '192.168.0.202','10.112.10.66', 'localhost', '*'
 ]
 
 # ============================================================
@@ -69,6 +70,7 @@ CSRF_TRUSTED_ORIGINS = [
     'https://www.suqsphere.com',
     'http://10.116.30.66:8000',
     'http://172.23.224.1:8000',
+    'http://172.28.11.66:8000',
     'http://127.0.0.1:8000',
     'http://localhost:8000',
     # Note: These values must include the scheme (http:// or https://)

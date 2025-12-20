@@ -1,0 +1,254 @@
+{% extends 'web/base_social.html' %}
+{% load static %}
+
+{% block title %}Home - SuqSphere{% endblock %}
+
+{% block content %}
+<!-- Feed Type Selector (matching index.html) -->
+<div class="feed-type-selector">
+    <button class="feed-type-tab active" data-feed-type="all" id="all-feed-tab">
+        All Posts
+    </button>
+    <button class="feed-type-tab" data-feed-type="friends" id="friends-feed-tab">
+        Friends
+    </button>
+</div>
+
+<!-- Create Post Input (matching index.html) -->
+<div class="create-post-container">
+    <div class="create-post-input">
+        {% if user.profile_pics %}
+            <img src="{{ user.profile_pics.url }}" class="create-post-avatar" alt="Profile">
+        {% else %}
+            <img src="/media/post_image/nodp.jpg" class="create-post-avatar" alt="Profile">
+        {% endif %}
+        <input type="text" class="create-post-field" placeholder="Share knowledge, goodness and fun..." onclick="openCreatePostModal()" readonly>
+    </div>
+</div>
+
+<!-- Posts Container (matching index.html) -->
+<div id="posts-container" class="posts-container">
+    <div class="text-center py-5">
+        <div class="loader-spinner"></div>
+        <p>Loading posts...</p>
+    </div>
+</div>
+
+<!-- Loading Indicator -->
+<div id="posts-loader" class="posts-loader" style="display: none;">
+    <div class="loader-spinner"></div>
+    <p>Loading more posts...</p>
+</div>
+
+<!-- Create Post Modal -->
+<div class="modal fade" id="createPostModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Create New Post</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <form id="createPostForm">
+                    <div class="mb-3">
+                        <textarea class="form-control" id="postContent" rows="4" placeholder="What's on your mind?"></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <input type="file" class="form-control" id="postImage" accept="image/*">
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" onclick="createPost()">Post</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentPage = 1;
+let currentFeedType = 'all';
+let isLoading = false;
+let hasNextPage = false;
+
+// Open Create Post Modal
+function openCreatePostModal() {
+    $('#createPostModal').modal('show');
+}
+
+// Load Posts
+function loadPosts(page = 1, feedType = 'all') {
+    if (isLoading) return;
+    isLoading = true;
+    
+    const container = $('#posts-container');
+    if (page === 1) {
+        container.html('<div class="text-center py-5"><div class="loader-spinner"></div><p>Loading posts...</p></div>');
+    } else {
+        $('#posts-loader').show();
+    }
+    
+    const url = feedType === 'friends' ? `${API_BASE_URL}/api/index/` : `${API_BASE_URL}/api/random-posts/`;
+    const params = feedType === 'friends' ? { feed: 'friends', page: page } : { page: page };
+    
+    $.ajax({
+        url: url,
+        method: 'GET',
+        data: params,
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        success: function(data) {
+            if (page === 1) {
+                container.html('');
+            }
+            
+            const posts = data.results || data;
+            hasNextPage = !!data.next;
+            
+            if (posts && posts.length > 0) {
+                posts.forEach(post => {
+                    container.append(renderPost(post));
+                });
+            } else if (page === 1) {
+                container.html(`
+                    <div class="empty-feed">
+                        <p>No posts available. ${feedType === 'friends' ? 'Start following people to see their posts!' : 'Be the first to post!'}</p>
+                    </div>
+                `);
+            }
+            
+            $('#posts-loader').hide();
+            isLoading = false;
+        },
+        error: function(xhr) {
+            console.error('Error loading posts:', xhr);
+            container.html('<p class="text-danger">Failed to load posts</p>');
+            $('#posts-loader').hide();
+            isLoading = false;
+        }
+    });
+}
+
+// Render Post (matching index.html style)
+function renderPost(post) {
+    const avatar = post.user?.profile_pics 
+        ? (post.user.profile_pics.startsWith('http') ? post.user.profile_pics : `${API_BASE_URL}${post.user.profile_pics}`)
+        : '/media/post_image/nodp.jpg';
+    const image = post.postImage 
+        ? (post.postImage.startsWith('http') ? post.postImage : `${API_BASE_URL}${post.postImage}`)
+        : null;
+    
+    return $(`
+        <div class="post-card" data-post-id="${post.id}">
+            <div class="post-header">
+                <a href="/web/profile/${post.user?.id || ''}/" class="post-user-link">
+                    <img src="${avatar}" class="post-avatar" alt="Profile">
+                    <div class="post-user-info">
+                        <div class="post-user-name">
+                            ${post.user?.first_name || ''} ${post.user?.last_name || ''}
+                        </div>
+                        <div class="post-user-handle">
+                            @${post.user?.username || 'unknown'} · ${formatDate(post.timestamp)}
+                        </div>
+                    </div>
+                </a>
+            </div>
+            ${post.postContent ? `<div class="post-content">${post.postContent}</div>` : ''}
+            ${image ? `
+                <div class="post-image-container">
+                    <img src="${image}" class="post-image" alt="Post image">
+                </div>
+            ` : ''}
+            <div class="post-actions">
+                <div class="reaction-wrapper">
+                    <button class="post-action reaction-button-hover" data-post-id="${post.id}">
+                        <i class="fas fa-thumbs-up"></i>
+                        <span class="reaction-count" onclick="openReactionsModal(${post.id})">${post.total_reactions || 0}</span>
+                    </button>
+                </div>
+                <button class="post-action open-comments" data-post-id="${post.id}">
+                    <i class="fas fa-comment"></i>
+                    <span>${post.total_comments || 0}</span>
+                </button>
+                <button class="post-action share-action" data-post-id="${post.id}">
+                    <i class="fas fa-share"></i>
+                    <span>Share</span>
+                </button>
+            </div>
+        </div>
+    `);
+}
+
+// Create Post
+function createPost() {
+    const content = $('#postContent').val();
+    const imageFile = $('#postImage')[0].files[0];
+    
+    if (!content && !imageFile) {
+        alert('Please enter some content or select an image');
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('postContent', content);
+    if (imageFile) {
+        formData.append('postImage', imageFile);
+    }
+    
+    $.ajax({
+        url: `${API_BASE_URL}/api/posts/create/`,
+        method: 'POST',
+        headers: {
+            'X-CSRFToken': csrftoken
+        },
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function(data) {
+            $('#createPostModal').modal('hide');
+            $('#postContent').val('');
+            $('#postImage').val('');
+            // Reload posts
+            loadPosts(1, currentFeedType);
+        },
+        error: function(xhr) {
+            console.error('Error creating post:', xhr);
+            alert('Failed to create post');
+        }
+    });
+}
+
+// Feed Type Switching
+$('.feed-type-tab').on('click', function() {
+    $('.feed-type-tab').removeClass('active');
+    $(this).addClass('active');
+    currentFeedType = $(this).data('feed-type');
+    currentPage = 1;
+    loadPosts(1, currentFeedType);
+});
+
+// Infinite Scroll
+let scrollTimeout;
+$(window).on('scroll', function() {
+    clearTimeout(scrollTimeout);
+    scrollTimeout = setTimeout(function() {
+        if ($(window).scrollTop() + $(window).height() >= $(document).height() - 100) {
+            if (hasNextPage && !isLoading) {
+                currentPage++;
+                loadPosts(currentPage, currentFeedType);
+            }
+        }
+    }, 200);
+});
+
+// Initialize
+$(document).ready(function() {
+    loadPosts(1, 'all');
+});
+</script>
+{% endblock %}
+

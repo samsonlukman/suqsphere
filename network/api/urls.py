@@ -49,11 +49,13 @@ urlpatterns = [
     
     path('profile/<int:user_id>/', ProfileView.as_view(), name='api_profile'),
     path('profile/edit/', UserProfileUpdateView.as_view(), name='profile-edit'),
+    path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('follow/<int:user_id>/', FollowUnfollowView.as_view(), name='api_follow-unfollow'),
     path('posts/create/', CreatePostAPIView.as_view(), name='api_create-post'),
 
     path('friends/', FriendsListView.as_view(), name='api_friends-list'),
     path('friends/search/', SearchFriendsView.as_view(), name='api_friends-search'),
+    path('conversations/', ConversationsListView.as_view(), name='api_conversations-list'),
     path('conversations/<int:other_user_id>/', ConversationView.as_view(), name='api_conversation-detail'),
 
     #Marketplace URLs

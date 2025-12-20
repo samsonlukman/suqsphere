@@ -1,0 +1,216 @@
+{% extends 'web/base_market.html' %}
+{% load static %}
+
+{% block title %}Product Details - SuqSphere{% endblock %}
+
+{% block content %}
+<div id="product-detail-container">
+    <div class="text-center py-5">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading...</span>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Load Product Details
+function loadProductDetail() {
+    $.ajax({
+        url: `${API_BASE_URL}/api/products/{{ product_id }}/`,
+        method: 'GET',
+        success: function(product) {
+            renderProductDetail(product);
+        },
+        error: function() {
+            $('#product-detail-container').html('<p class="text-danger">Failed to load product</p>');
+        }
+    });
+}
+
+function renderProductDetail(product) {
+    const mainImage = product.images && product.images.length > 0 
+        ? ensureHttps(product.images[0].image) 
+        : '/static/network/favicon.png';
+    const price = product.currency?.currencyName === 'NGN' ? '₦' : product.currency?.currencyName || '';
+    
+    let imagesHtml = '';
+    if (product.images && product.images.length > 0) {
+        imagesHtml = '<div class="row mb-3">';
+        product.images.slice(0, 3).forEach(img => {
+            imagesHtml += `
+                <div class="col-4">
+                    <img src="${ensureHttps(img.image)}" alt="Product" class="img-thumbnail" style="cursor: pointer;" onclick="changeMainImage('${ensureHttps(img.image)}')">
+                </div>
+            `;
+        });
+        imagesHtml += '</div>';
+    }
+    
+    const html = `
+        <div class="card">
+            <div class="row g-0">
+                <div class="col-md-6">
+                    <img src="${mainImage}" alt="${product.title}" class="img-fluid" id="main-product-image" style="width: 100%; height: 500px; object-fit: cover;">
+                    ${imagesHtml}
+                </div>
+                <div class="col-md-6">
+                    <div class="card-body">
+                        <h2 class="card-title" style="color: var(--brand-dark-green);">${product.title}</h2>
+                        <h3 class="text-primary mb-3" style="color: var(--brand-brown); font-weight: bold;">
+                            ${price}${parseFloat(product.price).toLocaleString()}
+                        </h3>
+                        <p class="card-text">${product.description || 'No description'}</p>
+                        <div class="mb-3">
+                            <strong>Location:</strong> ${product.state || 'N/A'}<br>
+                            <strong>Stock:</strong> ${product.stock_quantity || 0} available<br>
+                            <strong>Weight:</strong> ${product.weight || 'N/A'}
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Quantity:</label>
+                            <input type="number" class="form-control" id="quantity" value="1" min="1" max="${product.stock_quantity || 1}" style="width: 100px;">
+                        </div>
+                        <div class="d-grid gap-2">
+                            <button class="btn btn-primary btn-lg" onclick="addToCart(${product.id})">
+                                <i class="fas fa-cart-plus"></i> Add to Cart
+                            </button>
+                            <button class="btn btn-success btn-lg" onclick="buyNow(${product.id})">
+                                <i class="fas fa-shopping-bag"></i> Buy Now
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Reviews Section -->
+        <div class="card mt-4">
+            <div class="card-header" style="background-color: var(--brand-dark-green); color: var(--brand-yellow);">
+                <h5 class="mb-0">Reviews</h5>
+            </div>
+            <div class="card-body">
+                <div id="reviews-container">
+                    <p class="text-muted">Loading reviews...</p>
+                </div>
+                <hr>
+                <h6>Add Review</h6>
+                <div class="mb-3">
+                    <label>Rating:</label>
+                    <div id="rating-stars">
+                        ${[1,2,3,4,5].map(i => `<i class="fas fa-star" style="cursor: pointer; color: #ccc; font-size: 1.5em;" onclick="setRating(${i})" id="star-${i}"></i>`).join('')}
+                    </div>
+                </div>
+                <textarea class="form-control mb-3" id="review-text" rows="3" placeholder="Write your review..."></textarea>
+                <button class="btn btn-primary" onclick="submitReview(${product.id})">Submit Review</button>
+            </div>
+        </div>
+    `;
+    
+    $('#product-detail-container').html(html);
+    loadReviews(product.id);
+}
+
+function changeMainImage(url) {
+    $('#main-product-image').attr('src', url);
+}
+
+let selectedRating = 0;
+
+function setRating(rating) {
+    selectedRating = rating;
+    for (let i = 1; i <= 5; i++) {
+        const star = $(`#star-${i}`);
+        if (i <= rating) {
+            star.css('color', 'var(--brand-yellow)');
+        } else {
+            star.css('color', '#ccc');
+        }
+    }
+}
+
+function loadReviews(productId) {
+    $.ajax({
+        url: `${API_BASE_URL}/api/reviews/`,
+        method: 'GET',
+        data: { product_id: productId },
+        success: function(data) {
+            const container = $('#reviews-container');
+            if (data.results && data.results.length > 0) {
+                let html = '';
+                data.results.forEach(review => {
+                    const stars = '★'.repeat(review.rating) + '☆'.repeat(5 - review.rating);
+                    html += `
+                        <div class="mb-3 pb-3 border-bottom">
+                            <strong>${review.author?.username || 'Anonymous'}</strong>
+                            <div style="color: var(--brand-yellow);">${stars}</div>
+                            <p>${review.content}</p>
+                            <small class="text-muted">${formatDate(review.created_at)}</small>
+                        </div>
+                    `;
+                });
+                container.html(html);
+            } else {
+                container.html('<p class="text-muted">No reviews yet. Be the first to review!</p>');
+            }
+        }
+    });
+}
+
+function submitReview(productId) {
+    if (!selectedRating) {
+        alert('Please select a rating');
+        return;
+    }
+    
+    $.ajax({
+        url: `${API_BASE_URL}/api/reviews/`,
+        method: 'POST',
+        data: {
+            product: productId,
+            rating: selectedRating,
+            content: $('#review-text').val()
+        },
+        success: function() {
+            alert('Review submitted successfully!');
+            $('#review-text').val('');
+            selectedRating = 0;
+            setRating(0);
+            loadReviews(productId);
+        },
+        error: function() {
+            alert('Failed to submit review');
+        }
+    });
+}
+
+function addToCart(productId) {
+    const quantity = parseInt($('#quantity').val()) || 1;
+    $.ajax({
+        url: `${API_BASE_URL}/api/cart/`,
+        method: 'POST',
+        data: { product_id: productId, quantity: quantity },
+        success: function() {
+            alert('Product added to cart!');
+        },
+        error: function() {
+            alert('Failed to add product to cart');
+        }
+    });
+}
+
+function buyNow(productId) {
+    const quantity = parseInt($('#quantity').val()) || 1;
+    addToCart(productId);
+    // Redirect to cart
+    setTimeout(() => {
+        window.location.href = '/web/cart/';
+    }, 500);
+}
+
+$(document).ready(function() {
+    loadProductDetail();
+});
+</script>
+{% endblock %}
+
