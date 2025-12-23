@@ -4,6 +4,7 @@ Django settings for project4 project.
 
 import os
 from celery.schedules import crontab
+from datetime import timedelta
 
 # --- BASE DIR ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,8 +13,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = False # 🚀 Set to False in production
-FLW_SECRET_KEY = "FLWSECK-dda49099762cf2950af109ed725503d2-199f104f47fvt-X"
+DEBUG = True # 🚀 Set to False in production
+FLW_SECRET_KEY = "FLWSECK-PLACEHOLDER-SECRET-KEY"
+FLW_PUBLIC_KEY = "FLWPUBK-PLACEHOLDER-PUBLIC-KEY"
 FLW_SECRET_KEYY = "FLWSECK_TEST-a24fb9fa352050c7c26c76b659b4d2f7-X"
 FRONTEND_URL = "https://suqsphere.com"
 
@@ -29,7 +31,7 @@ ALLOWED_HOSTS = [
 INSTALLED_APPS = [
     'daphne',
     'channels',
-    'network',
+    'network.apps.NetworkConfig',  # Use AppConfig to enable auto-start Celery Beat in development
     'django_celery_results',
     'django.contrib.admin',
     'django.contrib.auth',
@@ -120,7 +122,7 @@ ASGI_APPLICATION = 'project4.asgi.application'
 # 🗄️ DATABASE CONFIGURATION
 # ============================================================
 
-"""
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',  # ❗ Replace with PostgreSQL/MySQL in production if needed
@@ -139,7 +141,7 @@ DATABASES = {
         'PORT': '5432',
     }
 }
-
+"""
 # ============================================================
 # 👥 AUTH CONFIGURATION
 # ============================================================
@@ -165,12 +167,16 @@ USE_TZ = True
 # 📧 EMAIL CONFIGURATION
 # ============================================================
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_PORT = 587
-EMAIL_HOST_USER = 'lucassamson24@gmail.com'
-EMAIL_HOST_PASSWORD = 'ezgokvqbrzfnfbjw'
-EMAIL_USE_TLS = True
-DEFAULT_FROM_EMAIL = 'no-reply@suqsphere.com'
+EMAIL_HOST = "smtp.hostinger.com"
+EMAIL_PORT = 587  # TLS port
+EMAIL_HOST_USER = "support@suqsphere.com"  # SMTP authentication username
+EMAIL_HOST_PASSWORD = "Filani2025@"  # SMTP authentication password
+EMAIL_USE_TLS = True  # Use TLS encryption
+EMAIL_USE_SSL = False  # Don't use SSL (TLS is used instead)
+# Note: DEFAULT_FROM_EMAIL can be different from EMAIL_HOST_USER
+# Some SMTP servers allow sending from aliases when authenticated with main account
+DEFAULT_FROM_EMAIL = 'support@suqsphere.com'  # Changed to match EMAIL_HOST_USER for better compatibility
+SERVER_EMAIL = DEFAULT_FROM_EMAIL  # Email address used for error messages sent to admins
 
 # ============================================================
 # 🖼️ STATIC & MEDIA
@@ -198,7 +204,7 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_BEAT_SCHEDULE = {
     'send-ai-daily-notifications': {
         'task': 'network.notifications.tasks.send_ai_motivation_notifications',  # Fixed: task name matches function name
-        'schedule': crontab(minute='*/1'),  # Runs every 1 minute for testing (change back to crontab(hour=9, minute=0) for daily at 9 AM)
+        'schedule': timedelta(seconds=20),  # Runs every 20 seconds for testing (change back to crontab(hour=9, minute=0) for daily at 9 AM)
     },
     "send_market_update_notifications": {
         "task": "network.notifications.tasks.send_market_update_notifications",

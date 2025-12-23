@@ -3,6 +3,7 @@ from . import views
 from network.api.views import *
 from network.api.market_views import *
 from network.api import market_views
+from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views
 from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()
@@ -86,5 +87,88 @@ urlpatterns = [
     path('purchases/', PurchaseHistoryView.as_view(), name='purchase-history'),
     path('sales/', market_views.my_sales, name='sales-history'),
     path('record-purchase/', CreateCompletedPurchaseView.as_view(), name='record-purchase'),
+    
+    # Services Marketplace (Gigs) URLs
+    path('service-categories/', services_views.ServiceCategoryListView.as_view(), name='service-categories'),
+    path('gigs/', services_views.GigListView.as_view(), name='gig-list'),
+    path('gigs/create/', services_views.GigCreateView.as_view(), name='gig-create'),
+    path('gigs/my-gigs/', services_views.MyGigsView.as_view(), name='my-gigs'),
+    path('gigs/<int:pk>/', services_views.GigDetailView.as_view(), name='gig-detail'),
+    path('gigs/<int:pk>/complete/', services_views.GigMarkCompletedView.as_view(), name='gig-complete'),
+    path('gigs/recommended/', services_views.RecommendedGigsView.as_view(), name='recommended-gigs'),
+    path('gigs/<int:gig_id>/conversation/<int:freelancer_id>/', services_views.GigConversationView.as_view(), name='gig-conversation'),
+    path('gig-profile/', services_views.GigProfileView.as_view(), name='gig-profile'),
+    path('gig-profile/<int:user_id>/', services_views.GigProfileView.as_view(), name='gig-profile-user'),
+    path('gig-applications/', services_views.GigApplicationListView.as_view(), name='gig-application-list'),
+    path('gig-applications/create/', services_views.GigApplicationCreateView.as_view(), name='gig-application-create'),
+    path('gig-applications/<int:application_id>/accept/', services_views.GigApplicationAcceptView.as_view(), name='gig-application-accept'),
+    path('gig-applications/<int:application_id>/reject/', services_views.GigApplicationRejectView.as_view(), name='gig-application-reject'),
+    
+    # Service Profile URLs
+    path('service-profile/', services_views.ServiceProfileView.as_view(), name='service-profile'),
+    path('service-profile/<int:user_id>/', services_views.ServiceProfileView.as_view(), name='service-profile-user'),
+    path('service-skills/', services_views.ServiceSkillListView.as_view(), name='service-skills'),
+    path('service-skills/<int:pk>/', services_views.ServiceSkillDetailView.as_view(), name='service-skill-detail'),
+    path('service-portfolio/', services_views.ServicePortfolioListView.as_view(), name='service-portfolio'),
+    path('service-portfolio/<int:pk>/', services_views.ServicePortfolioDetailView.as_view(), name='service-portfolio-detail'),
+    path('service-portfolio/<int:portfolio_id>/images/', services_views.ServicePortfolioImageCreateView.as_view(), name='service-portfolio-image-create'),
+    path('service-portfolio-images/<int:pk>/', services_views.ServicePortfolioImageDeleteView.as_view(), name='service-portfolio-image-delete'),
+    path('service-reviews/', services_views.ServiceReviewListView.as_view(), name='service-reviews'),
+    path('service-reviews/<int:user_id>/', services_views.ServiceReviewListView.as_view(), name='service-reviews-user'),
+    
+    # Job Board URLs
+    path('job-categories/', jobs_views.JobCategoryListView.as_view(), name='job-categories'),
+    path('jobs/', jobs_views.JobListingListView.as_view(), name='job-list'),
+    path('jobs/create/', jobs_views.JobListingCreateView.as_view(), name='job-create'),
+    path('jobs/my-jobs/', jobs_views.MyJobListingsView.as_view(), name='my-job-listings'),
+    path('jobs/<int:pk>/', jobs_views.JobListingDetailView.as_view(), name='job-detail'),
+    path('jobs/<int:pk>/close/', jobs_views.JobListingCloseView.as_view(), name='job-close'),
+    path('job-applications/', jobs_views.JobApplicationListView.as_view(), name='job-application-list'),
+    path('job-applications/create/', jobs_views.JobApplicationCreateView.as_view(), name='job-application-create'),
+    path('job-applications/<int:application_id>/update-status/', jobs_views.JobApplicationUpdateStatusView.as_view(), name='job-application-update-status'),
+    
+    # Platform Safety URLs
+    path('policy-warning/', safety_views.GetPolicyWarningView.as_view(), name='policy-warning'),
+    path('policy-acceptances/', safety_views.PolicyAcceptanceListView.as_view(), name='policy-acceptances'),
+    path('fraud-reports/', safety_views.FraudReportListView.as_view(), name='fraud-reports'),
+    path('fraud-reports/create/', safety_views.FraudReportCreateView.as_view(), name='fraud-report-create'),
+    
+    # Escrow Payment URLs
+    path('escrow/initialize/<int:gig_id>/', escrow_views.InitializeEscrowPaymentView.as_view(), name='escrow-initialize'),
+    path('escrow/verify/', escrow_views.VerifyEscrowPaymentView.as_view(), name='escrow-verify'),
+    path('escrow/<int:escrow_id>/', escrow_views.EscrowDetailView.as_view(), name='escrow-detail'),
+    path('escrow/<int:escrow_id>/release/', escrow_views.ReleaseEscrowView.as_view(), name='escrow-release'),
+    path('escrow/<int:escrow_id>/refund/', escrow_views.RefundEscrowView.as_view(), name='escrow-refund'),
+    
+    # Crowdfunding URLs
+    path('campaign-categories/', crowdfunding_views.CampaignCategoryListView.as_view(), name='campaign-categories'),
+    path('campaigns/', crowdfunding_views.CampaignListView.as_view(), name='campaign-list'),
+    path('campaigns/create/', crowdfunding_views.CampaignCreateView.as_view(), name='campaign-create'),
+    path('campaigns/my-campaigns/', crowdfunding_views.MyCampaignsView.as_view(), name='my-campaigns'),
+    path('campaigns/<int:pk>/', crowdfunding_views.CampaignDetailView.as_view(), name='campaign-detail'),
+    path('campaigns/<int:pk>/update/', crowdfunding_views.CampaignUpdateView.as_view(), name='campaign-update'),
+    path('campaigns/<int:pk>/submit/', crowdfunding_views.CampaignSubmitForReviewView.as_view(), name='campaign-submit'),
+    path('campaigns/<int:campaign_id>/evidence/', crowdfunding_views.CampaignEvidenceCreateView.as_view(), name='campaign-evidence-create'),
+    path('campaign-evidence/<int:pk>/', crowdfunding_views.CampaignEvidenceDeleteView.as_view(), name='campaign-evidence-delete'),
+    path('donations/', crowdfunding_views.DonationListView.as_view(), name='donation-list'),
+    path('donations/create/', crowdfunding_views.DonationCreateView.as_view(), name='donation-create'),
+    path('donations/<int:donation_id>/verify/', crowdfunding_views.DonationVerifyView.as_view(), name='donation-verify'),
+    path('campaign-updates/', crowdfunding_views.CampaignUpdateListView.as_view(), name='campaign-update-list'),
+    path('campaign-updates/create/', crowdfunding_views.CampaignUpdateCreateView.as_view(), name='campaign-update-create'),
+    path('campaign-comments/', crowdfunding_views.CampaignCommentListView.as_view(), name='campaign-comment-list'),
+    path('campaign-comments/create/', crowdfunding_views.CampaignCommentCreateView.as_view(), name='campaign-comment-create'),
+    path('withdrawal-requests/', crowdfunding_views.WithdrawalRequestListView.as_view(), name='withdrawal-request-list'),
+    path('withdrawal-requests/create/', crowdfunding_views.WithdrawalRequestCreateView.as_view(), name='withdrawal-request-create'),
+    path('campaign-reports/create/', crowdfunding_views.CampaignReportCreateView.as_view(), name='campaign-report-create'),
+    
+    # Admin URLs
+    path('admin/campaigns/', crowdfunding_views.CampaignAdminListView.as_view(), name='admin-campaign-list'),
+    path('admin/campaigns/<int:pk>/approve/', crowdfunding_views.CampaignAdminApproveView.as_view(), name='admin-campaign-approve'),
+    path('admin/campaigns/<int:pk>/reject/', crowdfunding_views.CampaignAdminRejectView.as_view(), name='admin-campaign-reject'),
+    path('admin/campaigns/<int:pk>/suspend/', crowdfunding_views.CampaignAdminSuspendView.as_view(), name='admin-campaign-suspend'),
+    path('admin/withdrawals/', crowdfunding_views.WithdrawalRequestAdminListView.as_view(), name='admin-withdrawal-list'),
+    path('admin/withdrawals/<int:pk>/approve/', crowdfunding_views.WithdrawalRequestAdminApproveView.as_view(), name='admin-withdrawal-approve'),
+    path('admin/withdrawals/<int:pk>/reject/', crowdfunding_views.WithdrawalRequestAdminRejectView.as_view(), name='admin-withdrawal-reject'),
+    
     path('', include(router.urls)),
 ]

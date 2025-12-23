@@ -49,6 +49,22 @@ class User(AbstractUser):
     about = models.TextField(null=True, blank=True)
     state = models.CharField(max_length=50, choices=NIGERIAN_STATES, null=True, blank=True, help_text="State where user is located")
     country = models.CharField(max_length=100, default='Nigeria', help_text="Country where user is located")
+    
+    # Verification fields
+    verified = models.BooleanField(default=False, help_text="Whether the user has been verified")
+    verified_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp when user was verified")
+    verification_level = models.CharField(
+        max_length=20,
+        choices=[
+            ('basic', 'Basic Verification'),
+            ('identity', 'Identity Verified'),
+            ('business', 'Business Verified'),
+            ('premium', 'Premium Verified'),
+        ],
+        null=True,
+        blank=True,
+        help_text="Level of verification (basic, identity, business, premium)"
+    )
 
 
 
@@ -711,6 +727,20 @@ class Notification(models.Model):
         ('system', 'System'),
         ('ai_daily', 'AI Daily'),
         ('daily_market_update', 'Daily Market Update'),
+        ('gig_application', 'Gig Application'),
+        ('gig_accepted', 'Gig Accepted'),
+        ('gig_completed', 'Gig Completed'),
+        ('job_application', 'Job Application'),
+        ('escrow_held', 'Escrow Held'),
+        ('escrow_released', 'Escrow Released'),
+        ('campaign_approved', 'Campaign Approved'),
+        ('campaign_rejected', 'Campaign Rejected'),
+        ('campaign_suspended', 'Campaign Suspended'),
+        ('campaign_donation', 'Campaign Donation'),
+        ('campaign_update', 'Campaign Update'),
+        ('campaign_comment', 'Campaign Comment'),
+        ('withdrawal_approved', 'Withdrawal Approved'),
+        ('withdrawal_rejected', 'Withdrawal Rejected'),
     ]
 
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
@@ -766,3 +796,1059 @@ class CommentTag(models.Model):
 
     def __str__(self):
         return f"{self.comment.id} - {self.tagged_user.username}"
+
+
+# ============================================================================
+# SERVICES MARKETPLACE (Upwork-like) MODELS
+# ============================================================================
+
+class ServiceCategory(models.Model):
+    """Categories for services/gigs (e.g., Web Development, Design, Writing)"""
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    icon = models.CharField(max_length=50, blank=True, help_text="Icon class name or emoji")
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        verbose_name_plural = "Service Categories"
+        ordering = ['name']
+    
+    def __str__(self):
+        return self.name
+
+
+class Gig(models.Model):
+    """Service request/gig posted by clients"""
+    STATUS_CHOICES = [
+        ('open', 'Open'),
+        ('in_progress', 'In Progress'),
+        ('completed', 'Completed'),
+        ('cancelled', 'Cancelled'),
+    ]
+    
+    # Basic Information
+    title = models.CharField(max_length=200)
+    description = models.TextField()
+    category = models.ForeignKey(ServiceCategory, on_delete=models.SET_NULL, null=True, related_name='gigs')
+    required_skills = models.CharField(max_length=500, help_text="Comma-separated list of required skills")
+    
+    # Client Information
+    client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='posted_gigs')
+    
+    # Budget and Timeline
+    budget = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True, related_name='gigs')
+    deadline = models.DateTimeField()
+    
+    # Status and Metadata
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    
+    # Completion tracking (for admin)
+    is_completed = models.BooleanField(
+        default=False,
+        help_text="Marked as completed by admin when paying out. Used to track completed jobs count."
+    )
+    completed_at = models.DateTimeField(null=True, blank=True, help_text="When admin marked this as completed")
+    
+    # Selected Freelancer (when client accepts an application)
+    selected_freelancer = models.ForeignKey(
+        User, 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True, 
+        related_name='accepted_gigs'
+    )
+    selected_application = models.ForeignKey(
+        'GigApplication', 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True, 
+        related_name='accepted_for_gig'
+    )
+    
+    # Escrow Information
+    escrow_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    escrow_transaction_ref = models.CharField(max_length=255, blank=True, null=True)
+    escrow_status = models.CharField(
+        max_length=20,
+        choices=[
+            ('pending', 'Pending'),
+            ('held', 'Held'),
+            ('released', 'Released'),
+            ('refunded', 'Refunded'),
+        ],
+        default='pending',
+    )
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['client', '-created_at']),
+            models.Index(fields=['category', 'status']),
+        ]
+    
+    def __str__(self):
+        return f"{self.title} by {self.client.username} - {self.get_status_display()}"
+
+
+class GigApplication(models.Model):
+    """Application submitted by freelancers for gigs"""
+    gig = models.ForeignKey(Gig, on_delete=models.CASCADE, related_name='applications')
+    freelancer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='gig_applications')
+    
+    # Proposal Details
+    proposal_message = models.TextField()
+    proposed_price = models.DecimalField(max_digits=12, decimal_places=2)
+    estimated_delivery_time = models.CharField(
+        max_length=50, 
+        help_text="e.g., '2 weeks', '1 month', '3 days'"
+    )
+    
+    # Status
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('accepted', 'Accepted'),
+        ('rejected', 'Rejected'),
+        ('withdrawn', 'Withdrawn'),
+    ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    
+    # CV/Resume upload (optional)
+    cv = models.FileField(
+        upload_to='gig_cvs/',
+        null=True,
+        blank=True,
+        help_text="CV/Resume file (PDF, DOC, DOCX)"
+    )
+    
+    # Completion tracking (for admin)
+    is_completed = models.BooleanField(
+        default=False,
+        help_text="Marked as completed by admin when paying out. Used to track completed jobs count."
+    )
+    completed_at = models.DateTimeField(null=True, blank=True, help_text="When admin marked this as completed")
+    
+    # Policy Acceptance
+    policy_accepted = models.BooleanField(default=False)
+    policy_accepted_at = models.DateTimeField(null=True, blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ('gig', 'freelancer')  # One application per freelancer per gig
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.freelancer.username} applied for {self.gig.title}"
+
+
+# ============================================================================
+# JOB BOARD (Indeed-like) MODELS
+# ============================================================================
+
+class JobCategory(models.Model):
+    """Categories for job listings"""
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        verbose_name_plural = "Job Categories"
+        ordering = ['name']
+    
+    def __str__(self):
+        return self.name
+
+
+class JobListing(models.Model):
+    """Job posting by employers"""
+    JOB_TYPE_CHOICES = [
+        ('full_time', 'Full Time'),
+        ('part_time', 'Part Time'),
+        ('contract', 'Contract'),
+        ('internship', 'Internship'),
+        ('remote', 'Remote'),
+    ]
+    
+    # Basic Information
+    job_title = models.CharField(max_length=200)
+    company_name = models.CharField(max_length=200)
+    job_type = models.CharField(max_length=20, choices=JOB_TYPE_CHOICES)
+    location = models.CharField(max_length=200, help_text="City, State or 'Remote'")
+    category = models.ForeignKey(JobCategory, on_delete=models.SET_NULL, null=True, related_name='jobs')
+    
+    # Job Details
+    description = models.TextField()
+    requirements = models.TextField(help_text="Required skills, experience, etc.")
+    
+    # Compensation
+    salary_min = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    salary_max = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    salary_currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True, related_name='job_listings')
+    salary_type = models.CharField(
+        max_length=20,
+        choices=[
+            ('hourly', 'Per Hour'),
+            ('daily', 'Per Day'),
+            ('weekly', 'Per Week'),
+            ('monthly', 'Per Month'),
+            ('yearly', 'Per Year'),
+        ],
+        default='monthly',
+    )
+    
+    # Employer Information (poster)
+    employer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='job_listings')
+    
+    # Worker (user assigned the job)
+    worker = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='assigned_jobs',
+        help_text="User assigned to work on this job"
+    )
+    
+    # Status
+    is_active = models.BooleanField(default=True)
+    is_closed = models.BooleanField(default=False)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    
+    # Completion tracking (for admin)
+    is_completed = models.BooleanField(
+        default=False,
+        help_text="Marked as completed by admin when paying out. Used to track completed jobs count."
+    )
+    completed_at = models.DateTimeField(null=True, blank=True, help_text="When admin marked this as completed")
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['is_active', 'is_closed', '-created_at']),
+            models.Index(fields=['employer', '-created_at']),
+            models.Index(fields=['category', 'job_type']),
+        ]
+    
+    def __str__(self):
+        return f"{self.job_title} at {self.company_name}"
+
+
+class JobApplication(models.Model):
+    """Application submitted by users for jobs"""
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('reviewing', 'Reviewing'),
+        ('shortlisted', 'Shortlisted'),
+        ('rejected', 'Rejected'),
+        ('withdrawn', 'Withdrawn'),
+    ]
+    
+    job = models.ForeignKey(JobListing, on_delete=models.CASCADE, related_name='applications')
+    applicant = models.ForeignKey(User, on_delete=models.CASCADE, related_name='job_applications')
+    
+    # Application Details
+    cover_letter = models.TextField()
+    resume = models.FileField(upload_to='job_resumes/', null=True, blank=True)
+    use_profile_as_resume = models.BooleanField(
+        default=False, 
+        help_text="Use user profile information as resume"
+    )
+    
+    # Status
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    
+    # Completion tracking (for admin)
+    is_completed = models.BooleanField(
+        default=False,
+        help_text="Marked as completed by admin when paying out. Used to track completed jobs count."
+    )
+    completed_at = models.DateTimeField(null=True, blank=True, help_text="When admin marked this as completed")
+    
+    # Policy Acceptance
+    policy_accepted = models.BooleanField(default=False)
+    policy_accepted_at = models.DateTimeField(null=True, blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ('job', 'applicant')  # One application per user per job
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.applicant.username} applied for {self.job.job_title}"
+
+
+# ============================================================================
+# SERVICE USER PROFILE (Upwork-style)
+# ============================================================================
+
+class ServiceProfile(models.Model):
+    """Extended profile for users in the services marketplace"""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='service_profile')
+    bio = models.TextField(blank=True, help_text="Professional bio for services")
+    hourly_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    hourly_rate_currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True, blank=True, related_name='service_profiles')
+    availability = models.CharField(
+        max_length=20,
+        choices=[
+            ('available', 'Available'),
+            ('busy', 'Busy'),
+            ('unavailable', 'Unavailable'),
+        ],
+        default='available'
+    )
+    completed_jobs_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of completed jobs (updated when admin marks jobs as completed)"
+    )
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"Service Profile for {self.user.username}"
+    
+    def update_completed_jobs_count(self):
+        """Update completed jobs count from GigApplication and JobApplication"""
+        from django.apps import apps
+        GigApplication = apps.get_model('network', 'GigApplication')
+        JobApplication = apps.get_model('network', 'JobApplication')
+        
+        gig_completed = GigApplication.objects.filter(
+            freelancer=self.user,
+            is_completed=True
+        ).count()
+        job_completed = JobApplication.objects.filter(
+            applicant=self.user,
+            is_completed=True
+        ).count()
+        self.completed_jobs_count = gig_completed + job_completed
+        self.save(update_fields=['completed_jobs_count'])
+
+
+class ServiceSkill(models.Model):
+    """Skills that a user has for services"""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='service_skills')
+    skill_name = models.CharField(max_length=100)
+    proficiency_level = models.CharField(
+        max_length=20,
+        choices=[
+            ('beginner', 'Beginner'),
+            ('intermediate', 'Intermediate'),
+            ('advanced', 'Advanced'),
+            ('expert', 'Expert'),
+        ],
+        default='intermediate'
+    )
+    years_of_experience = models.PositiveIntegerField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        unique_together = ('user', 'skill_name')
+        ordering = ['-proficiency_level', 'skill_name']
+    
+    def __str__(self):
+        return f"{self.user.username} - {self.skill_name} ({self.get_proficiency_level_display()})"
+
+
+class ServicePortfolio(models.Model):
+    """Portfolio items showing work done by user"""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='service_portfolio')
+    title = models.CharField(max_length=200)
+    description = models.TextField(help_text="Description of the work done")
+    project_url = models.URLField(blank=True, null=True)
+    related_gig = models.ForeignKey(
+        'Gig',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='portfolio_items',
+        help_text="Link to the gig this portfolio item is from"
+    )
+    related_job = models.ForeignKey(
+        'JobListing',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='portfolio_items',
+        help_text="Link to the job this portfolio item is from"
+    )
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.user.username} - {self.title}"
+
+
+class ServicePortfolioImage(models.Model):
+    """Images for portfolio items"""
+    portfolio = models.ForeignKey(ServicePortfolio, on_delete=models.CASCADE, related_name='images')
+    image = models.ImageField(upload_to='service_portfolio/')
+    caption = models.CharField(max_length=200, blank=True)
+    order = models.PositiveIntegerField(default=0)
+    
+    class Meta:
+        ordering = ['order', 'id']
+    
+    def __str__(self):
+        return f"Image for {self.portfolio.title}"
+
+
+class ServiceReview(models.Model):
+    """Reviews for users in the services marketplace"""
+    reviewer = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='service_reviews_given',
+        help_text="User who wrote the review"
+    )
+    reviewed_user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='service_reviews',
+        help_text="User being reviewed"
+    )
+    rating = models.IntegerField(
+        choices=[(i, str(i)) for i in range(1, 6)],
+        help_text="Rating from 1 to 5"
+    )
+    comment = models.TextField(help_text="Review comment")
+    related_gig = models.ForeignKey(
+        'Gig',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviews',
+        help_text="Gig this review is for"
+    )
+    related_job = models.ForeignKey(
+        'JobListing',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviews',
+        help_text="Job this review is for"
+    )
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ('reviewer', 'reviewed_user', 'related_gig', 'related_job')
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"Review by {self.reviewer.username} for {self.reviewed_user.username}"
+
+
+# ============================================================================
+# POLICY ACCEPTANCE AND SAFETY TRACKING
+# ============================================================================
+
+class PlatformPolicyAcceptance(models.Model):
+    """Track user acceptance of platform policies (anti-fraud warnings)"""
+    POLICY_TYPE_CHOICES = [
+        ('gig_application', 'Gig Application'),
+        ('gig_acceptance', 'Gig Acceptance'),
+        ('job_application', 'Job Application'),
+        ('general', 'General Platform Policy'),
+    ]
+    
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='policy_acceptances')
+    policy_type = models.CharField(max_length=30, choices=POLICY_TYPE_CHOICES)
+    
+    # Reference to related entity (gig, job, etc.)
+    related_gig = models.ForeignKey(Gig, on_delete=models.CASCADE, null=True, blank=True, related_name='policy_acceptances')
+    related_job = models.ForeignKey(JobListing, on_delete=models.CASCADE, null=True, blank=True, related_name='policy_acceptances')
+    
+    # Acceptance Details
+    accepted_at = models.DateTimeField(auto_now_add=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True)
+    
+    # Warning Message Displayed
+    warning_message_shown = models.TextField(blank=True)
+    
+    class Meta:
+        ordering = ['-accepted_at']
+        indexes = [
+            models.Index(fields=['user', 'policy_type']),
+        ]
+    
+    def __str__(self):
+        return f"{self.user.username} accepted {self.get_policy_type_display()} at {self.accepted_at}"
+
+
+class FraudReport(models.Model):
+    """Report attempts to move communication/payments outside platform"""
+    REPORT_TYPE_CHOICES = [
+        ('off_platform_payment', 'Off-Platform Payment Request'),
+        ('off_platform_communication', 'Off-Platform Communication Request'),
+        ('suspicious_behavior', 'Suspicious Behavior'),
+        ('scam', 'Scam/Fraud'),
+        ('other', 'Other'),
+    ]
+    
+    STATUS_CHOICES = [
+        ('pending', 'Pending Review'),
+        ('investigating', 'Under Investigation'),
+        ('resolved', 'Resolved'),
+        ('dismissed', 'Dismissed'),
+    ]
+    
+    # Reporter Information
+    reporter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='fraud_reports_filed')
+    
+    # Reported User/Entity
+    reported_user = models.ForeignKey(
+        User, 
+        on_delete=models.CASCADE, 
+        related_name='fraud_reports_against',
+        null=True,
+        blank=True
+    )
+    
+    # Related Entities
+    related_gig = models.ForeignKey(Gig, on_delete=models.CASCADE, null=True, blank=True, related_name='fraud_reports')
+    related_job = models.ForeignKey(JobListing, on_delete=models.CASCADE, null=True, blank=True, related_name='fraud_reports')
+    
+    # Report Details
+    report_type = models.CharField(max_length=30, choices=REPORT_TYPE_CHOICES)
+    description = models.TextField()
+    evidence = models.TextField(blank=True, help_text="Screenshots, messages, etc. (stored as text/JSON)")
+    
+    # Status
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    admin_notes = models.TextField(blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['reporter', '-created_at']),
+        ]
+    
+    def __str__(self):
+        return f"Fraud Report by {self.reporter.username} - {self.get_report_type_display()}"
+
+
+# ============================================================================
+# ESCROW PAYMENT TRACKING
+# ============================================================================
+
+class EscrowTransaction(models.Model):
+    """Track escrow payments for gigs"""
+    STATUS_CHOICES = [
+        ('pending', 'Pending Payment'),
+        ('held', 'Funds Held'),
+        ('released_to_freelancer', 'Released to Freelancer'),
+        ('refunded_to_client', 'Refunded to Client'),
+        ('failed', 'Payment Failed'),
+    ]
+    
+    gig = models.OneToOneField(Gig, on_delete=models.CASCADE, related_name='escrow_transaction')
+    client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='escrow_transactions_as_client')
+    freelancer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='escrow_transactions_as_freelancer')
+    
+    # Amount
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True)
+    
+    # Flutterwave Transaction Details
+    flutterwave_tx_ref = models.CharField(max_length=255, unique=True)
+    flutterwave_transaction_id = models.CharField(max_length=255, blank=True, null=True)
+    
+    # Status
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='pending')
+    
+    # Release/Refund Information
+    released_at = models.DateTimeField(null=True, blank=True)
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    release_reason = models.TextField(blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"Escrow for {self.gig.title} - {self.get_status_display()}"
+
+
+# ============================================================================
+# CROWDFUNDING SYSTEM (GoFundMe-like)
+# ============================================================================
+
+class CampaignCategory(models.Model):
+    """Categories for crowdfunding campaigns"""
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    icon = models.CharField(max_length=50, blank=True, help_text="Icon class name or emoji")
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        verbose_name_plural = "Campaign Categories"
+        ordering = ['name']
+    
+    def __str__(self):
+        return self.name
+
+
+class Campaign(models.Model):
+    """Crowdfunding campaign"""
+    STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('pending_review', 'Pending Review'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('suspended', 'Suspended'),
+        ('completed', 'Completed'),
+    ]
+    
+    # Basic Information
+    title = models.CharField(max_length=200)
+    description = models.TextField(help_text="Campaign story/description")
+    category = models.ForeignKey('CampaignCategory', on_delete=models.SET_NULL, null=True, related_name='campaigns')
+    
+    # Creator
+    creator = models.ForeignKey(User, on_delete=models.CASCADE, related_name='created_campaigns')
+    
+    # Financial Goals
+    target_amount = models.DecimalField(max_digits=15, decimal_places=2, help_text="Target fundraising amount")
+    currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True, related_name='campaigns')
+    
+    # Timeline
+    end_date = models.DateTimeField(help_text="Campaign end date")
+    
+    # Status & Verification
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
+    is_verified = models.BooleanField(default=False, help_text="Verified badge from admin")
+    
+    # Admin Approval Metadata
+    approved_by = models.ForeignKey(
+        User, 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        blank=True, 
+        related_name='approved_campaigns',
+        limit_choices_to={'is_staff': True}
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    admin_approval_notes = models.TextField(blank=True, help_text="Admin notes during approval")
+    
+    # Rejection/Suspension Metadata
+    rejected_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='rejected_campaigns',
+        limit_choices_to={'is_staff': True}
+    )
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    
+    suspended_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='suspended_campaigns',
+        limit_choices_to={'is_staff': True}
+    )
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    suspension_reason = models.TextField(blank=True)
+    
+    # Fraud Signals
+    fraud_score = models.IntegerField(default=0, help_text="Calculated fraud risk score")
+    is_flagged = models.BooleanField(default=False)
+    flag_reason = models.TextField(blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['creator', '-created_at']),
+            models.Index(fields=['category', 'status']),
+            models.Index(fields=['is_verified', 'status']),
+        ]
+    
+    def __str__(self):
+        return f"{self.title} by {self.creator.username} - {self.get_status_display()}"
+    
+    @property
+    def total_raised(self):
+        """Calculate total raised from confirmed donations"""
+        from django.db.models import Sum
+        return self.donations.filter(status='confirmed').aggregate(
+            total=Sum('amount')
+        )['total'] or 0
+    
+    @property
+    def progress_percentage(self):
+        """Calculate fundraising progress percentage"""
+        if self.target_amount == 0:
+            return 0
+        return min(100, (float(self.total_raised) / float(self.target_amount)) * 100)
+    
+    @property
+    def donor_count(self):
+        """Count unique donors"""
+        return self.donations.filter(status='confirmed', is_anonymous=False).values('donor').distinct().count()
+    
+    def can_receive_donations(self):
+        """Check if campaign can receive donations"""
+        return self.status == 'approved' and not self.is_flagged
+
+
+class CampaignEvidence(models.Model):
+    """Evidence documents for campaign verification"""
+    EVIDENCE_TYPE_CHOICES = [
+        ('image', 'Image'),
+        ('pdf', 'PDF Document'),
+        ('link', 'External Link'),
+    ]
+    
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='evidence')
+    evidence_type = models.CharField(max_length=20, choices=EVIDENCE_TYPE_CHOICES)
+    
+    # For images and PDFs
+    file = models.FileField(upload_to='campaign_evidence/', null=True, blank=True)
+    
+    # For external links
+    link_url = models.URLField(blank=True, help_text="External evidence link")
+    link_description = models.CharField(max_length=200, blank=True)
+    
+    # Metadata
+    description = models.TextField(blank=True, help_text="Description of this evidence")
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-uploaded_at']
+    
+    def __str__(self):
+        return f"Evidence for {self.campaign.title} - {self.get_evidence_type_display()}"
+
+
+class CampaignEscrow(models.Model):
+    """Escrow balance tracking for campaigns"""
+    campaign = models.OneToOneField(Campaign, on_delete=models.CASCADE, related_name='escrow_balance')
+    
+    # Balance tracking
+    total_donations = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    total_withdrawn = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    available_balance = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    
+    # Status
+    is_frozen = models.BooleanField(default=False, help_text="Admin can freeze funds")
+    frozen_at = models.DateTimeField(null=True, blank=True)
+    frozen_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='frozen_campaign_escrows',
+        limit_choices_to={'is_staff': True}
+    )
+    freeze_reason = models.TextField(blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"Escrow for {self.campaign.title} - Balance: {self.available_balance}"
+    
+    def update_balance(self):
+        """Recalculate balance from donations and withdrawals"""
+        from django.db.models import Sum
+        confirmed_total = self.campaign.donations.filter(status='confirmed').aggregate(
+            total=Sum('amount')
+        )['total'] or 0
+        
+        withdrawn_total = self.campaign.withdrawals.filter(status='approved').aggregate(
+            total=Sum('amount')
+        )['total'] or 0
+        
+        self.total_donations = confirmed_total
+        self.total_withdrawn = withdrawn_total
+        self.available_balance = confirmed_total - withdrawn_total
+        self.save()
+
+
+class Donation(models.Model):
+    """Donation to a campaign"""
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('confirmed', 'Confirmed'),
+        ('failed', 'Failed'),
+        ('refunded', 'Refunded'),
+    ]
+    
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='donations')
+    donor = models.ForeignKey(User, on_delete=models.CASCADE, related_name='donations')
+    
+    # Amount
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    
+    # Anonymity
+    is_anonymous = models.BooleanField(default=False)
+    
+    # Payment Details
+    flutterwave_tx_ref = models.CharField(max_length=255, unique=True)
+    flutterwave_transaction_id = models.CharField(max_length=255, blank=True, null=True)
+    
+    # Status
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    
+    # User Consent
+    consent_accepted = models.BooleanField(default=False)
+    consent_accepted_at = models.DateTimeField(null=True, blank=True)
+    
+    # Message/Note (optional)
+    message = models.TextField(blank=True, help_text="Optional message from donor")
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['campaign', '-created_at']),
+            models.Index(fields=['donor', '-created_at']),
+            models.Index(fields=['status', '-created_at']),
+        ]
+        # Prevent duplicate payments
+        unique_together = ('campaign', 'donor', 'flutterwave_tx_ref')
+    
+    def __str__(self):
+        donor_name = "Anonymous" if self.is_anonymous else self.donor.username
+        return f"{donor_name} donated {self.amount} to {self.campaign.title}"
+
+
+class WithdrawalRequest(models.Model):
+    """Withdrawal request from campaign owner"""
+    STATUS_CHOICES = [
+        ('pending', 'Pending Review'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('processing', 'Processing'),
+        ('completed', 'Completed'),
+        ('cancelled', 'Cancelled'),
+    ]
+    
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='withdrawals')
+    requested_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='withdrawal_requests')
+    
+    # Amount
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True)
+    
+    # Request Details
+    reason = models.TextField(help_text="Reason for withdrawal request")
+    bank_account_details = models.JSONField(help_text="Bank account details for withdrawal", default=dict, blank=True)
+    
+    # Admin Review
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviewed_withdrawals',
+        limit_choices_to={'is_staff': True}
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    admin_notes = models.TextField(blank=True)
+    rejection_reason = models.TextField(blank=True)
+    
+    # Processing
+    processed_at = models.DateTimeField(null=True, blank=True)
+    transaction_reference = models.CharField(max_length=255, blank=True, help_text="Payment processor transaction ID")
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['campaign', 'status']),
+        ]
+    
+    def __str__(self):
+        return f"Withdrawal request for {self.campaign.title} - {self.amount} ({self.get_status_display()})"
+
+
+class CampaignUpdate(models.Model):
+    """Updates posted by campaign owner"""
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='updates')
+    posted_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='campaign_updates')
+    
+    title = models.CharField(max_length=200, blank=True)
+    content = models.TextField()
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"Update for {self.campaign.title} - {self.created_at}"
+
+
+class CampaignUpdateImage(models.Model):
+    """Images attached to campaign updates"""
+    update = models.ForeignKey(CampaignUpdate, on_delete=models.CASCADE, related_name='images')
+    image = models.ImageField(upload_to='campaign_updates/')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    
+    def __str__(self):
+        return f"Update image - {self.uploaded_at}"
+
+
+class CampaignComment(models.Model):
+    """Comments from donors/supporters"""
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='comments')
+    commenter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='campaign_comments')
+    
+    content = models.TextField()
+    is_anonymous = models.BooleanField(default=False)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['campaign', '-created_at']),
+        ]
+    
+    def __str__(self):
+        commenter_name = "Anonymous" if self.is_anonymous else self.commenter.username
+        return f"Comment by {commenter_name} on {self.campaign.title}"
+
+
+class CampaignReport(models.Model):
+    """User reports against campaigns"""
+    REPORT_TYPE_CHOICES = [
+        ('fraud', 'Fraud'),
+        ('inappropriate', 'Inappropriate Content'),
+        ('scam', 'Scam'),
+        ('misleading', 'Misleading Information'),
+        ('other', 'Other'),
+    ]
+    
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='reports')
+    reporter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='campaign_reports')
+    
+    report_type = models.CharField(max_length=20, choices=REPORT_TYPE_CHOICES)
+    description = models.TextField(help_text="Details about the report")
+    
+    # Status
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ('pending', 'Pending Review'),
+            ('under_review', 'Under Review'),
+            ('resolved', 'Resolved'),
+            ('dismissed', 'Dismissed'),
+        ],
+        default='pending'
+    )
+    admin_notes = models.TextField(blank=True)
+    resolved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='resolved_campaign_reports',
+        limit_choices_to={'is_staff': True}
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['campaign', '-created_at']),
+        ]
+    
+    def __str__(self):
+        return f"Report by {self.reporter.username} on {self.campaign.title} - {self.get_report_type_display()}"
+
+
+class CampaignAdminAction(models.Model):
+    """Audit trail for admin actions on campaigns"""
+    ACTION_TYPE_CHOICES = [
+        ('approved', 'Approved Campaign'),
+        ('rejected', 'Rejected Campaign'),
+        ('suspended', 'Suspended Campaign'),
+        ('unsuspended', 'Unsuspended Campaign'),
+        ('verified', 'Verified Campaign'),
+        ('frozen_funds', 'Frozen Funds'),
+        ('unfrozen_funds', 'Unfrozen Funds'),
+        ('approved_withdrawal', 'Approved Withdrawal'),
+        ('rejected_withdrawal', 'Rejected Withdrawal'),
+        ('flagged', 'Flagged Campaign'),
+        ('unflagged', 'Unflagged Campaign'),
+    ]
+    
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name='admin_actions')
+    admin = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='campaign_admin_actions')
+    action_type = models.CharField(max_length=30, choices=ACTION_TYPE_CHOICES)
+    
+    notes = models.TextField(blank=True)
+    metadata = models.JSONField(default=dict, blank=True, help_text="Additional action metadata")
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['campaign', '-created_at']),
+            models.Index(fields=['admin', '-created_at']),
+        ]
+    
+    def __str__(self):
+        return f"{self.get_action_type_display()} on {self.campaign.title} by {self.admin.username if self.admin else 'System'}"

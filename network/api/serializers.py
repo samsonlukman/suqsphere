@@ -2,15 +2,21 @@ from rest_framework import serializers
 from network.models import *
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 
 class UserSerializer(serializers.ModelSerializer):
     profile_pics = serializers.ImageField(required=False)
     state_display = serializers.CharField(source='get_state_display', read_only=True)
+    verification_level_display = serializers.CharField(source='get_verification_level_display', read_only=True)
 
     class Meta:
         model = User
-        fields = ['id', 'first_name', 'last_name', 'username', 'profile_pics', 'about', 'phone_number', 'date_joined', 'state', 'state_display', 'country']
+        fields = [
+            'id', 'first_name', 'last_name', 'username', 'profile_pics', 'about', 
+            'phone_number', 'date_joined', 'state', 'state_display', 'country',
+            'verified', 'verified_at', 'verification_level', 'verification_level_display'
+        ]
 
 class RecursiveField(serializers.Serializer):
     def to_representation(self, value):
@@ -408,3 +414,703 @@ class FeedbackSerializer(serializers.ModelSerializer):
         model = Feedback
         fields = ['id', 'prompt', 'response', 'user_feedback', 'created_at']
         read_only_fields = ['id', 'created_at']
+
+
+# ============================================================================
+# SERVICES MARKETPLACE SERIALIZERS
+# ============================================================================
+
+class ServiceCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceCategory
+        fields = ['id', 'name', 'description', 'icon', 'created_at']
+
+
+class GigSerializer(serializers.ModelSerializer):
+    client = UserSerializer(read_only=True)
+    selected_freelancer = UserSerializer(read_only=True)
+    category = ServiceCategorySerializer(read_only=True)
+    currency = CurrencySerializer(read_only=True)
+    applications_count = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    
+    class Meta:
+        model = Gig
+        fields = [
+            'id', 'title', 'description', 'category', 'required_skills',
+            'client', 'budget', 'currency', 'deadline', 'status', 'status_display',
+            'selected_freelancer', 'escrow_amount', 'escrow_status',
+            'applications_count', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['client', 'created_at', 'updated_at']
+    
+    def get_applications_count(self, obj):
+        return obj.applications.count()
+
+
+class GigCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Gig
+        fields = [
+            'title', 'description', 'category', 'required_skills',
+            'budget', 'currency', 'deadline'
+        ]
+    
+    def create(self, validated_data):
+        validated_data['client'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class GigApplicationSerializer(serializers.ModelSerializer):
+    freelancer = UserSerializer(read_only=True)
+    gig = GigSerializer(read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    cv_url = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = GigApplication
+        fields = [
+            'id', 'gig', 'freelancer', 'proposal_message', 'proposed_price',
+            'estimated_delivery_time', 'status', 'status_display',
+            'cv', 'cv_url', 'is_completed', 'completed_at',
+            'policy_accepted', 'policy_accepted_at', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['freelancer', 'status', 'is_completed', 'completed_at', 'created_at', 'updated_at']
+    
+    def get_cv_url(self, obj):
+        if obj.cv:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.cv.url)
+        return None
+    
+    def create(self, validated_data):
+        validated_data['freelancer'] = self.context['request'].user
+        if validated_data.get('policy_accepted'):
+            validated_data['policy_accepted_at'] = timezone.now()
+        return super().create(validated_data)
+
+
+class GigApplicationCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GigApplication
+        fields = [
+            'gig', 'proposal_message', 'proposed_price',
+            'estimated_delivery_time', 'policy_accepted', 'cv'
+        ]
+    
+    def validate_cv(self, value):
+        """Validate CV file type and size"""
+        if value:
+            # Check file extension
+            allowed_extensions = ['.pdf', '.doc', '.docx']
+            file_extension = value.name.lower().split('.')[-1] if '.' in value.name else ''
+            if file_extension not in [ext.replace('.', '') for ext in allowed_extensions]:
+                raise serializers.ValidationError(
+                    'CV must be a PDF, DOC, or DOCX file.'
+                )
+            
+            # Check file size (max 10MB)
+            max_size = 10 * 1024 * 1024  # 10MB
+            if value.size > max_size:
+                raise serializers.ValidationError(
+                    'CV file size must be less than 10MB.'
+                )
+        return value
+    
+    def validate(self, data):
+        if not data.get('policy_accepted'):
+            raise serializers.ValidationError({
+                'policy_accepted': 'You must accept the platform policy to apply for gigs.'
+            })
+        return data
+    
+    def create(self, validated_data):
+        validated_data['freelancer'] = self.context['request'].user
+        validated_data['policy_accepted_at'] = timezone.now()
+        return super().create(validated_data)
+
+
+# ============================================================================
+# JOB BOARD SERIALIZERS
+# ============================================================================
+
+class JobCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobCategory
+        fields = ['id', 'name', 'description', 'created_at']
+
+
+class JobListingSerializer(serializers.ModelSerializer):
+    employer = UserSerializer(read_only=True)
+    category = JobCategorySerializer(read_only=True)
+    salary_currency = CurrencySerializer(read_only=True)
+    job_type_display = serializers.CharField(source='get_job_type_display', read_only=True)
+    salary_type_display = serializers.CharField(source='get_salary_type_display', read_only=True)
+    applications_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = JobListing
+        fields = [
+            'id', 'job_title', 'company_name', 'job_type', 'job_type_display',
+            'location', 'category', 'description', 'requirements',
+            'salary_min', 'salary_max', 'salary_currency', 'salary_type', 'salary_type_display',
+            'employer', 'is_active', 'is_closed', 'closed_at',
+            'applications_count', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['employer', 'created_at', 'updated_at', 'closed_at']
+    
+    def get_applications_count(self, obj):
+        return obj.applications.count()
+
+
+class JobListingCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobListing
+        fields = [
+            'job_title', 'company_name', 'job_type', 'location', 'category',
+            'description', 'requirements', 'salary_min', 'salary_max',
+            'salary_currency', 'salary_type'
+        ]
+    
+    def create(self, validated_data):
+        validated_data['employer'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class JobApplicationSerializer(serializers.ModelSerializer):
+    applicant = UserSerializer(read_only=True)
+    job = JobListingSerializer(read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    resume_url = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = JobApplication
+        fields = [
+            'id', 'job', 'applicant', 'cover_letter', 'resume', 'resume_url',
+            'use_profile_as_resume', 'status', 'status_display',
+            'policy_accepted', 'policy_accepted_at', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['applicant', 'status', 'created_at', 'updated_at']
+    
+    def get_resume_url(self, obj):
+        if obj.resume:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.resume.url)
+        return None
+
+
+class JobApplicationCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobApplication
+        fields = [
+            'job', 'cover_letter', 'resume', 'use_profile_as_resume', 'policy_accepted'
+        ]
+    
+    def validate(self, data):
+        if not data.get('policy_accepted'):
+            raise serializers.ValidationError({
+                'policy_accepted': 'You must accept the platform policy to apply for jobs.'
+            })
+        if not data.get('resume') and not data.get('use_profile_as_resume'):
+            raise serializers.ValidationError({
+                'resume': 'You must either upload a resume or use your profile as resume.'
+            })
+        return data
+    
+    def create(self, validated_data):
+        validated_data['applicant'] = self.context['request'].user
+        validated_data['policy_accepted_at'] = timezone.now()
+        return super().create(validated_data)
+
+
+# ============================================================================
+# SERVICE PROFILE SERIALIZERS
+# ============================================================================
+
+class ServiceSkillSerializer(serializers.ModelSerializer):
+    proficiency_level_display = serializers.CharField(source='get_proficiency_level_display', read_only=True)
+    
+    class Meta:
+        model = ServiceSkill
+        fields = [
+            'id', 'skill_name', 'proficiency_level', 'proficiency_level_display',
+            'years_of_experience', 'created_at'
+        ]
+        read_only_fields = ['created_at']
+
+
+class ServicePortfolioImageSerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = ServicePortfolioImage
+        fields = ['id', 'image', 'image_url', 'caption', 'order']
+    
+    def get_image_url(self, obj):
+        if obj.image:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.image.url)
+        return None
+
+
+class ServicePortfolioSerializer(serializers.ModelSerializer):
+    images = ServicePortfolioImageSerializer(many=True, read_only=True)
+    related_gig_title = serializers.CharField(source='related_gig.title', read_only=True)
+    related_job_title = serializers.CharField(source='related_job.job_title', read_only=True)
+    
+    class Meta:
+        model = ServicePortfolio
+        fields = [
+            'id', 'title', 'description', 'project_url',
+            'related_gig', 'related_gig_title', 'related_job', 'related_job_title',
+            'images', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+
+class ServiceReviewSerializer(serializers.ModelSerializer):
+    reviewer = UserSerializer(read_only=True)
+    reviewed_user = UserSerializer(read_only=True)
+    related_gig_title = serializers.CharField(source='related_gig.title', read_only=True)
+    related_job_title = serializers.CharField(source='related_job.job_title', read_only=True)
+    
+    class Meta:
+        model = ServiceReview
+        fields = [
+            'id', 'reviewer', 'reviewed_user', 'rating', 'comment',
+            'related_gig', 'related_gig_title', 'related_job', 'related_job_title',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['reviewer', 'created_at', 'updated_at']
+
+
+class ServiceReviewCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceReview
+        fields = [
+            'reviewed_user', 'rating', 'comment', 'related_gig', 'related_job'
+        ]
+    
+    def validate(self, data):
+        # Ensure user is reviewing someone else
+        request = self.context.get('request')
+        if request and data.get('reviewed_user') == request.user:
+            raise serializers.ValidationError({
+                'reviewed_user': 'You cannot review yourself.'
+            })
+        return data
+    
+    def create(self, validated_data):
+        validated_data['reviewer'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class ServiceProfileSerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+    hourly_rate_currency = CurrencySerializer(read_only=True)
+    availability_display = serializers.CharField(source='get_availability_display', read_only=True)
+    skills = ServiceSkillSerializer(many=True, read_only=True)
+    portfolio = ServicePortfolioSerializer(many=True, read_only=True)
+    reviews = serializers.SerializerMethodField()
+    average_rating = serializers.SerializerMethodField()
+    total_reviews = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = ServiceProfile
+        fields = [
+            'id', 'user', 'bio', 'hourly_rate', 'hourly_rate_currency',
+            'availability', 'availability_display', 'completed_jobs_count',
+            'skills', 'portfolio', 'reviews', 'average_rating', 'total_reviews',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['completed_jobs_count', 'created_at', 'updated_at']
+    
+    def get_reviews(self, obj):
+        """Get reviews for the user associated with this profile"""
+        reviews = obj.user.service_reviews.all().order_by('-created_at')
+        return ServiceReviewSerializer(reviews, many=True, context=self.context).data
+    
+    def get_average_rating(self, obj):
+        """Calculate average rating from user's reviews"""
+        reviews = obj.user.service_reviews.all()
+        if reviews.exists():
+            return round(sum(r.rating for r in reviews) / reviews.count(), 2)
+        return 0.0
+    
+    def get_total_reviews(self, obj):
+        """Get total number of reviews for the user"""
+        return obj.user.service_reviews.count()
+
+
+class ServiceProfileCreateUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceProfile
+        fields = [
+            'bio', 'hourly_rate', 'hourly_rate_currency', 'availability'
+        ]
+    
+    def create(self, validated_data):
+        validated_data['user'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+# ============================================================================
+# POLICY AND SAFETY SERIALIZERS
+# ============================================================================
+
+class PlatformPolicyAcceptanceSerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+    policy_type_display = serializers.CharField(source='get_policy_type_display', read_only=True)
+    
+    class Meta:
+        model = PlatformPolicyAcceptance
+        fields = [
+            'id', 'user', 'policy_type', 'policy_type_display',
+            'related_gig', 'related_job', 'accepted_at',
+            'ip_address', 'user_agent', 'warning_message_shown'
+        ]
+        read_only_fields = ['user', 'accepted_at']
+
+
+class FraudReportSerializer(serializers.ModelSerializer):
+    reporter = UserSerializer(read_only=True)
+    reported_user = UserSerializer(read_only=True)
+    report_type_display = serializers.CharField(source='get_report_type_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    
+    class Meta:
+        model = FraudReport
+        fields = [
+            'id', 'reporter', 'reported_user', 'related_gig', 'related_job',
+            'report_type', 'report_type_display', 'description', 'evidence',
+            'status', 'status_display', 'admin_notes',
+            'created_at', 'updated_at', 'resolved_at'
+        ]
+        read_only_fields = ['reporter', 'status', 'created_at', 'updated_at', 'resolved_at', 'admin_notes']
+    
+    def create(self, validated_data):
+        validated_data['reporter'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class FraudReportCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FraudReport
+        fields = [
+            'reported_user', 'related_gig', 'related_job',
+            'report_type', 'description', 'evidence'
+        ]
+    
+    def validate(self, data):
+        if not data.get('reported_user') and not data.get('related_gig') and not data.get('related_job'):
+            raise serializers.ValidationError(
+                'You must specify either a reported user, related gig, or related job.'
+            )
+        return data
+
+
+# ============================================================================
+# CROWDFUNDING SERIALIZERS
+# ============================================================================
+
+class CampaignCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CampaignCategory
+        fields = ['id', 'name', 'description', 'icon', 'created_at']
+        read_only_fields = ['created_at']
+
+
+class CampaignEvidenceSerializer(serializers.ModelSerializer):
+    evidence_type_display = serializers.CharField(source='get_evidence_type_display', read_only=True)
+    
+    class Meta:
+        model = CampaignEvidence
+        fields = [
+            'id', 'evidence_type', 'evidence_type_display', 'file', 
+            'link_url', 'link_description', 'description', 'uploaded_at'
+        ]
+        read_only_fields = ['uploaded_at']
+
+
+class CampaignUpdateImageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CampaignUpdateImage
+        fields = ['id', 'image', 'uploaded_at']
+        read_only_fields = ['uploaded_at']
+
+
+class CampaignUpdateSerializer(serializers.ModelSerializer):
+    posted_by = UserSerializer(read_only=True)
+    images = CampaignUpdateImageSerializer(many=True, read_only=True)
+    
+    class Meta:
+        model = CampaignUpdate
+        fields = ['id', 'campaign', 'posted_by', 'title', 'content', 'images', 'created_at', 'updated_at']
+        read_only_fields = ['posted_by', 'created_at', 'updated_at']
+
+
+class CampaignCommentSerializer(serializers.ModelSerializer):
+    commenter = UserSerializer(read_only=True)
+    commenter_display_name = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = CampaignComment
+        fields = ['id', 'campaign', 'commenter', 'commenter_display_name', 'content', 'is_anonymous', 'created_at', 'updated_at']
+        read_only_fields = ['commenter', 'created_at', 'updated_at']
+    
+    def get_commenter_display_name(self, obj):
+        return "Anonymous" if obj.is_anonymous else obj.commenter.username
+
+
+class CampaignSerializer(serializers.ModelSerializer):
+    """Serializer for reading campaign data"""
+    creator = UserSerializer(read_only=True)
+    category = CampaignCategorySerializer(read_only=True)
+    currency = serializers.StringRelatedField(read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    evidence = CampaignEvidenceSerializer(many=True, read_only=True)
+    total_raised = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
+    progress_percentage = serializers.FloatField(read_only=True)
+    donor_count = serializers.IntegerField(read_only=True)
+    can_receive_donations = serializers.BooleanField(read_only=True)
+    
+    class Meta:
+        model = Campaign
+        fields = [
+            'id', 'title', 'description', 'category', 'creator',
+            'target_amount', 'currency', 'end_date',
+            'status', 'status_display', 'is_verified',
+            'approved_by', 'approved_at', 'admin_approval_notes',
+            'evidence', 'total_raised', 'progress_percentage', 
+            'donor_count', 'can_receive_donations',
+            'fraud_score', 'is_flagged',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'status', 'is_verified', 'approved_by', 'approved_at',
+            'admin_approval_notes', 'total_raised', 'progress_percentage',
+            'donor_count', 'can_receive_donations', 'fraud_score',
+            'is_flagged', 'created_at', 'updated_at'
+        ]
+
+
+class CampaignCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating campaigns"""
+    class Meta:
+        model = Campaign
+        fields = [
+            'title', 'description', 'category', 'target_amount',
+            'currency', 'end_date'
+        ]
+    
+    def create(self, validated_data):
+        validated_data['creator'] = self.context['request'].user
+        validated_data['status'] = 'draft'  # Start as draft
+        return super().create(validated_data)
+
+
+class DonationSerializer(serializers.ModelSerializer):
+    """Serializer for reading donation data"""
+    donor = UserSerializer(read_only=True)
+    donor_display_name = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    
+    class Meta:
+        model = Donation
+        fields = [
+            'id', 'campaign', 'donor', 'donor_display_name', 'amount',
+            'is_anonymous', 'status', 'status_display', 'message',
+            'consent_accepted', 'consent_accepted_at',
+            'created_at', 'confirmed_at'
+        ]
+        read_only_fields = [
+            'donor', 'status', 'consent_accepted_at', 'created_at', 'confirmed_at'
+        ]
+    
+    def get_donor_display_name(self, obj):
+        return "Anonymous" if obj.is_anonymous else obj.donor.username
+
+
+class DonationCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating donations"""
+    class Meta:
+        model = Donation
+        fields = [
+            'campaign', 'amount', 'is_anonymous', 'message', 'consent_accepted'
+        ]
+    
+    def validate(self, data):
+        campaign = data.get('campaign')
+        if campaign and not campaign.can_receive_donations():
+            raise serializers.ValidationError(
+                'This campaign cannot receive donations at this time.'
+            )
+        if not data.get('consent_accepted'):
+            raise serializers.ValidationError(
+                'You must accept the donation consent before proceeding.'
+            )
+        return data
+    
+    def create(self, validated_data):
+        validated_data['donor'] = self.context['request'].user
+        validated_data['consent_accepted_at'] = timezone.now()
+        # Generate unique transaction reference
+        import uuid
+        validated_data['flutterwave_tx_ref'] = f"CF_{uuid.uuid4().hex[:16]}"
+        validated_data['status'] = 'pending'
+        return super().create(validated_data)
+
+
+class WithdrawalRequestSerializer(serializers.ModelSerializer):
+    """Serializer for reading withdrawal requests"""
+    requested_by = UserSerializer(read_only=True)
+    campaign = CampaignSerializer(read_only=True)
+    currency = serializers.StringRelatedField(read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    reviewed_by = UserSerializer(read_only=True)
+    
+    class Meta:
+        model = WithdrawalRequest
+        fields = [
+            'id', 'campaign', 'requested_by', 'amount', 'currency',
+            'reason', 'bank_account_details', 'status', 'status_display',
+            'reviewed_by', 'reviewed_at', 'admin_notes', 'rejection_reason',
+            'processed_at', 'transaction_reference',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'requested_by', 'status', 'reviewed_by', 'reviewed_at',
+            'admin_notes', 'rejection_reason', 'processed_at',
+            'transaction_reference', 'created_at', 'updated_at'
+        ]
+
+
+class WithdrawalRequestCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating withdrawal requests"""
+    class Meta:
+        model = WithdrawalRequest
+        fields = ['campaign', 'amount', 'currency', 'reason', 'bank_account_details']
+    
+    def validate(self, data):
+        campaign = data.get('campaign')
+        user = self.context['request'].user
+        
+        if campaign and campaign.creator != user:
+            raise serializers.ValidationError(
+                'You can only request withdrawals for your own campaigns.'
+            )
+        
+        if campaign and campaign.status in ['suspended', 'rejected', 'draft']:
+            raise serializers.ValidationError(
+                'You cannot request withdrawals for campaigns in this status.'
+            )
+        
+        # Check available balance
+        if campaign:
+            escrow = campaign.escrow_balance
+            if escrow:
+                escrow.update_balance()
+                if data.get('amount') > escrow.available_balance:
+                    raise serializers.ValidationError(
+                        f'Amount exceeds available balance of {escrow.available_balance}'
+                    )
+                if escrow.is_frozen:
+                    raise serializers.ValidationError(
+                        'Funds are frozen and cannot be withdrawn.'
+                    )
+        
+        return data
+    
+    def create(self, validated_data):
+        validated_data['requested_by'] = self.context['request'].user
+        validated_data['status'] = 'pending'
+        return super().create(validated_data)
+
+
+class CampaignReportSerializer(serializers.ModelSerializer):
+    """Serializer for reading campaign reports"""
+    reporter = UserSerializer(read_only=True)
+    campaign = CampaignSerializer(read_only=True)
+    report_type_display = serializers.CharField(source='get_report_type_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    
+    class Meta:
+        model = CampaignReport
+        fields = [
+            'id', 'campaign', 'reporter', 'report_type', 'report_type_display',
+            'description', 'status', 'status_display', 'admin_notes',
+            'resolved_by', 'resolved_at', 'created_at'
+        ]
+        read_only_fields = [
+            'reporter', 'status', 'admin_notes', 'resolved_by',
+            'resolved_at', 'created_at'
+        ]
+
+
+class CampaignReportCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating campaign reports"""
+    class Meta:
+        model = CampaignReport
+        fields = ['campaign', 'report_type', 'description']
+    
+    def create(self, validated_data):
+        validated_data['reporter'] = self.context['request'].user
+        validated_data['status'] = 'pending'
+        return super().create(validated_data)
+
+
+class CampaignAdminActionSerializer(serializers.ModelSerializer):
+    """Serializer for admin actions audit trail"""
+    admin = UserSerializer(read_only=True)
+    campaign = CampaignSerializer(read_only=True)
+    action_type_display = serializers.CharField(source='get_action_type_display', read_only=True)
+    
+    class Meta:
+        model = CampaignAdminAction
+        fields = [
+            'id', 'campaign', 'admin', 'action_type', 'action_type_display',
+            'notes', 'metadata', 'created_at'
+        ]
+        read_only_fields = ['admin', 'created_at']
+
+
+class CampaignEscrowSerializer(serializers.ModelSerializer):
+    """Serializer for campaign escrow balance"""
+    campaign = CampaignSerializer(read_only=True)
+    
+    class Meta:
+        model = CampaignEscrow
+        fields = [
+            'id', 'campaign', 'total_donations', 'total_withdrawn',
+            'available_balance', 'is_frozen', 'frozen_at', 'frozen_by',
+            'freeze_reason', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'total_donations', 'total_withdrawn', 'available_balance',
+            'frozen_at', 'frozen_by', 'created_at', 'updated_at'
+        ]
+
+
+# ============================================================================
+# ESCROW SERIALIZERS
+# ============================================================================
+
+class EscrowTransactionSerializer(serializers.ModelSerializer):
+    gig = GigSerializer(read_only=True)
+    client = UserSerializer(read_only=True)
+    freelancer = UserSerializer(read_only=True)
+    currency = CurrencySerializer(read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    
+    class Meta:
+        model = EscrowTransaction
+        fields = [
+            'id', 'gig', 'client', 'freelancer', 'amount', 'currency',
+            'flutterwave_tx_ref', 'flutterwave_transaction_id',
+            'status', 'status_display', 'released_at', 'refunded_at',
+            'release_reason', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at', 'released_at', 'refunded_at']
