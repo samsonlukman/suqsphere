@@ -15,6 +15,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework import status
 from django.core.mail import send_mail
+from network.email_service import EmailService
 from django.utils.encoding import force_bytes, force_str
 from rest_framework.pagination import LimitOffsetPagination
 from django.contrib.auth.views import (
@@ -123,9 +124,13 @@ class IndexView(APIView):
 
         # Friends (users who are both following and followed by the current user)
         friends = set(following).intersection(followers)
+        
+        # Users the current user follows but who don't follow back
+        following_only_ids = set(following) - friends
 
-        # Posts by friends
-        posts = Post.objects.filter(user__in=friends).annotate(
+        # Posts by friends and users the current user follows (but don't follow back)
+        all_users_to_show = list(friends) + list(following_only_ids)
+        posts = Post.objects.filter(user__in=all_users_to_show).annotate(
             total_likes=Count('post_like'),
             total_sads=Count('postSad'),
             total_loves=Count('postLove'),
@@ -650,6 +655,56 @@ class PostDetailView(RetrieveAPIView):
         return Post.objects.prefetch_related(
             'post_like', 'postSad', 'postLove', 'postHaha', 'postShock'
         )
+
+
+class PostUpdateDeleteView(APIView):
+    """Update or delete a post"""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, post_id):
+        """Update post content"""
+        try:
+            post = Post.objects.get(pk=post_id)
+            
+            # Check if user owns the post
+            if post.user != request.user:
+                return Response({'error': 'You do not have permission to edit this post'}, 
+                              status=status.HTTP_403_FORBIDDEN)
+            
+            post_content = request.data.get('post_content', '').strip()
+            
+            if not post_content:
+                return Response({'error': 'Post content cannot be empty'}, 
+                              status=status.HTTP_400_BAD_REQUEST)
+            
+            post.postContent = post_content
+            post.save()
+            
+            serializer = PostSerializer(post, context={'request': request})
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Post.DoesNotExist:
+            return Response({'error': 'Post not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request, post_id):
+        """Delete a post"""
+        try:
+            post = Post.objects.get(pk=post_id)
+            
+            # Check if user owns the post
+            if post.user != request.user:
+                return Response({'error': 'You do not have permission to delete this post'}, 
+                              status=status.HTTP_403_FORBIDDEN)
+            
+            post.delete()
+            return Response({'message': 'Post deleted successfully'}, status=status.HTTP_200_OK)
+            
+        except Post.DoesNotExist:
+            return Response({'error': 'Post not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
 REACTION_MODELS = {
     'like': Like,
@@ -873,21 +928,39 @@ class ConversationView(APIView):
         except User.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        # FIX: A simple and reliable query to find a two-person conversation.
-        # This filters for conversations where the current user is a participant
-        # AND the other user is a participant.
+        # Check if users are friends (mutual following)
+        is_friend = Follow.objects.filter(
+            follower=request.user,
+            following=other_user
+        ).exists() and Follow.objects.filter(
+            follower=other_user,
+            following=request.user
+        ).exists()
+
+        # Find existing conversation
         conversation = Conversation.objects.filter(
             participants=request.user
         ).filter(
             participants=other_user
         ).first()
         
-        print(f"DEBUG: Found conversation: {conversation}")
-
+        # If conversation doesn't exist, create one
         if not conversation:
-            print("DEBUG: No conversation found, creating a new one.")
-            conversation = Conversation.objects.create()
+            conversation = Conversation.objects.create(
+                status='accepted' if is_friend else 'pending',
+                requested_by=request.user
+            )
             conversation.participants.add(request.user, other_user)
+        
+        # Check if conversation is accepted (friends or accepted request)
+        if conversation.status != 'accepted':
+            # If current user is not the requester, they can't view messages yet
+            if conversation.requested_by != request.user:
+                return Response({
+                    'error': 'This conversation is pending approval',
+                    'conversation_id': conversation.id,
+                    'status': conversation.status
+                }, status=status.HTTP_403_FORBIDDEN)
         
         messages_queryset = Message.objects.filter(conversation=conversation).order_by('-timestamp')
         
@@ -900,6 +973,8 @@ class ConversationView(APIView):
 
         response_data = paginated_response.data
         response_data['conversation_id'] = conversation.id
+        response_data['status'] = conversation.status
+        response_data['is_friend'] = is_friend
         
         response_data['results'].reverse()
         
@@ -911,10 +986,20 @@ class ConversationsListView(APIView):
     def get(self, request):
         try:
             user = request.user
+            # Get query parameter to filter by status
+            status_filter = request.query_params.get('status', None)  # 'accepted', 'pending', or None for all
+            
             # Get all conversations where user is a participant
             conversations = Conversation.objects.filter(participants=user).distinct()
             
+            # Filter by status if provided
+            if status_filter:
+                conversations = conversations.filter(status=status_filter)
+            
+            # Separate accepted conversations and pending requests
             conversations_data = []
+            message_requests = []
+            
             for conv in conversations:
                 try:
                     # Get the other user (not the current user)
@@ -954,12 +1039,21 @@ class ConversationsListView(APIView):
                             'timestamp': last_message.timestamp.isoformat() if last_message.timestamp else None,
                         }
                     
-                    conversations_data.append({
+                    conv_data = {
                         'conversation_id': conv.id,
                         'other_user': other_user_data,
                         'last_message': last_message_data,
                         'unread_count': unread_count,
-                    })
+                        'status': conv.status,
+                    }
+                    
+                    # Separate accepted conversations from pending requests
+                    if conv.status == 'accepted':
+                        conversations_data.append(conv_data)
+                    elif conv.status == 'pending':
+                        # Only include if current user is the recipient (not the requester)
+                        if conv.requested_by and conv.requested_by != user:
+                            message_requests.append(conv_data)
                 except Exception as e:
                     print(f"Error processing conversation {conv.id}: {e}")
                     import traceback
@@ -975,7 +1069,25 @@ class ConversationsListView(APIView):
                 reverse=True
             )
             
-            return Response(conversations_data, status=status.HTTP_200_OK)
+            message_requests.sort(
+                key=lambda x: (
+                    x['last_message']['timestamp'] if x.get('last_message') and x['last_message'].get('timestamp')
+                    else '1970-01-01T00:00:00Z'
+                ),
+                reverse=True
+            )
+            
+            # Return different structures based on status filter
+            if status_filter == 'pending':
+                return Response(message_requests, status=status.HTTP_200_OK)
+            elif status_filter == 'accepted':
+                return Response(conversations_data, status=status.HTTP_200_OK)
+            else:
+                # Return both if no filter
+                return Response({
+                    'conversations': conversations_data,
+                    'message_requests': message_requests
+                }, status=status.HTTP_200_OK)
         except Exception as e:
             print(f"Error in ConversationsListView: {e}")
             import traceback
@@ -984,6 +1096,92 @@ class ConversationsListView(APIView):
                 {'error': 'Failed to fetch conversations', 'detail': str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+class MessageRequestAcceptView(APIView):
+    """Accept a message request"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, conversation_id):
+        try:
+            conversation = Conversation.objects.get(pk=conversation_id)
+            
+            # Check if current user is a participant (but not the requester)
+            if request.user not in conversation.participants.all():
+                return Response({'error': 'You are not a participant in this conversation'}, 
+                              status=status.HTTP_403_FORBIDDEN)
+            
+            if conversation.requested_by == request.user:
+                return Response({'error': 'You cannot accept your own request'}, 
+                              status=status.HTTP_400_BAD_REQUEST)
+            
+            if conversation.status != 'pending':
+                return Response({'error': 'This conversation is not pending'}, 
+                              status=status.HTTP_400_BAD_REQUEST)
+            
+            # Accept the conversation
+            conversation.status = 'accepted'
+            conversation.save()
+            
+            # Get the requester
+            requester = conversation.requested_by
+            
+            # Send notification to requester
+            if requester:
+                NotificationService.create(
+                    recipient=requester,
+                    sender=request.user,
+                    notification_type='message_request_accepted',
+                    message=f"{request.user.username} accepted your message request",
+                    metadata={'conversation_id': conversation.id}
+                )
+            
+            return Response({
+                'status': 'accepted',
+                'conversation_id': conversation.id
+            }, status=status.HTTP_200_OK)
+            
+        except Conversation.DoesNotExist:
+            return Response({'error': 'Conversation not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class MessageRequestRejectView(APIView):
+    """Reject/Decline a message request (delete conversation)"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, conversation_id):
+        try:
+            conversation = Conversation.objects.get(pk=conversation_id)
+            
+            # Check if current user is a participant (but not the requester)
+            if request.user not in conversation.participants.all():
+                return Response({'error': 'You are not a participant in this conversation'}, 
+                              status=status.HTTP_403_FORBIDDEN)
+            
+            if conversation.requested_by == request.user:
+                return Response({'error': 'You cannot reject your own request'}, 
+                              status=status.HTTP_400_BAD_REQUEST)
+            
+            if conversation.status != 'pending':
+                return Response({'error': 'This conversation is not pending'}, 
+                              status=status.HTTP_400_BAD_REQUEST)
+            
+            # Delete the conversation and all messages
+            conversation_id = conversation.id
+            conversation.delete()
+            
+            return Response({
+                'status': 'rejected',
+                'message': 'Message request declined and conversation deleted'
+            }, status=status.HTTP_200_OK)
+            
+        except Conversation.DoesNotExist:
+            return Response({'error': 'Conversation not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
     
 class UserProfileUpdateView(generics.RetrieveUpdateAPIView):
     """
@@ -1058,13 +1256,8 @@ class RegisterAPIView(generics.CreateAPIView):
         token = default_token_generator.make_token(user)
         verify_url = f"{settings.FRONTEND_URL}/api/verify-email/{uid}/{token}/"
 
-        # Send verification email
-        send_mail(
-            subject="Verify your Suqsphere Account",
-            message=f"Hi {user.username},\n\nPlease verify your email by clicking the link below:\n{verify_url}\n\nIf you didn’t create this account, please ignore this email.",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-        )
+        # Send verification email using HTML template
+        EmailService.send_verification_email(user, verify_url)
 
         return user
 
@@ -1084,7 +1277,7 @@ class RegisterAPIView(generics.CreateAPIView):
 
 class VerifyEmailAPIView(APIView):
     permission_classes = [permissions.AllowAny]
-
+    
     def get(self, request, uidb64, token):
         try:
             uid = force_str(urlsafe_base64_decode(uidb64))
@@ -1092,11 +1285,33 @@ class VerifyEmailAPIView(APIView):
         except (TypeError, ValueError, OverflowError, User.DoesNotExist):
             user = None
 
+        # Check if request accepts HTML (browser request)
+        accepts_html = 'text/html' in request.META.get('HTTP_ACCEPT', '')
+        
         if user and default_token_generator.check_token(user, token):
             user.is_active = True
             user.save()
+            
+            # If browser request, render HTML template
+            if accepts_html:
+                from django.shortcuts import render
+                return render(request, 'emails/verification_success.html', {
+                    'success': True,
+                    'error_message': None,
+                })
+            
+            # Otherwise return JSON for API clients
             return Response({"message": "Email verified successfully!"})
         else:
+            # If browser request, render HTML error template
+            if accepts_html:
+                from django.shortcuts import render
+                return render(request, 'emails/verification_success.html', {
+                    'success': False,
+                    'error_message': 'Invalid or expired verification link.',
+                }, status=400)
+            
+            # Otherwise return JSON for API clients
             return Response({"error": "Invalid or expired verification link."}, status=400)
 
         
@@ -1226,13 +1441,8 @@ class CustomPasswordResetView(PasswordResetView):
             domain = get_current_site(request).domain
             reset_link = f"https://{domain}/reset/{uid}/{token}/"
 
-            # Send the reset email
-            send_mail(
-                subject="Password Reset Request",
-                message=f"Hi {user.username},\n\nYou can reset your password here: {reset_link}",
-                from_email="no-reply@suqsphere.com",
-                recipient_list=[email],
-            )
+            # Send the reset email using HTML template
+            EmailService.send_password_reset_email(user, reset_link)
 
         return JsonResponse({"detail": "Password reset email sent."}, status=200)
 

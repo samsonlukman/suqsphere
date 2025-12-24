@@ -16,6 +16,7 @@ urlpatterns = [
     path('index', IndexView.as_view(), name='api_index'),
     path('random-posts', RandomPostsView.as_view(), name='api_random-posts'),
     path('post/<int:pk>/', PostDetailView.as_view(), name='api_post-detail'),
+    path('posts/<int:post_id>/', PostUpdateDeleteView.as_view(), name='api_post-update-delete'),
     path('posts/<int:post_id>/reactions/', PostReactionsListView.as_view(), name='api_post-reactions-list'),
     path('posts/<int:post_id>/add-remove-reaction/<str:reaction_type>/', PostReactionCreateView.as_view(), name='api_add-or-remove-reaction'),
     
@@ -58,6 +59,8 @@ urlpatterns = [
     path('friends/search/', SearchFriendsView.as_view(), name='api_friends-search'),
     path('conversations/', ConversationsListView.as_view(), name='api_conversations-list'),
     path('conversations/<int:other_user_id>/', ConversationView.as_view(), name='api_conversation-detail'),
+    path('conversations/<int:conversation_id>/accept-request/', MessageRequestAcceptView.as_view(), name='api_message-request-accept'),
+    path('conversations/<int:conversation_id>/reject-request/', MessageRequestRejectView.as_view(), name='api_message-request-reject'),
 
     #Marketplace URLs
 

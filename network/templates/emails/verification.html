@@ -1,0 +1,32 @@
+{% extends "emails/base.html" %}
+
+{% block title %}Verify Your Account - Suqsphere{% endblock %}
+
+{% block content %}
+<h2 style="color: #654321; margin-bottom: 20px;">Verify Your Email Address</h2>
+
+<p>Hi <strong>{{ username }}</strong>,</p>
+
+<p>Thank you for signing up with Suqsphere! To complete your registration and activate your account, please verify your email address by clicking the button below:</p>
+
+<div style="text-align: center; margin: 30px 0;">
+    <a href="{{ verification_url }}" class="button">Verify Email Address</a>
+</div>
+
+<p>Or copy and paste this link into your browser:</p>
+<p style="word-break: break-all; color: #654321; background-color: #f5f5f5; padding: 10px; border-radius: 4px;">
+    {{ verification_url }}
+</p>
+
+<div class="alert">
+    <strong>⚠️ Important:</strong> This verification link will expire in 24 hours. If you didn't create an account with Suqsphere, please ignore this email.
+</div>
+
+<p>If the button doesn't work, please contact our support team at <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+
+<p>Best regards,<br>
+The Suqsphere Team</p>
+{% endblock %}
+
+
+

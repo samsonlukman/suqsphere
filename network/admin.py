@@ -5,7 +5,38 @@ from .models import *
 admin.site.register(LibraryImage)
 admin.site.register(SharePost)
 admin.site.register(GroupShare)
-admin.site.register(User)
+@admin.register(User)
+class UserAdmin(admin.ModelAdmin):
+    list_display = ('username', 'email', 'first_name', 'last_name', 'verified', 'verification_level', 'date_joined', 'is_active')
+    list_filter = ('verified', 'verification_level', 'is_active', 'is_staff', 'date_joined')
+    search_fields = ('username', 'email', 'first_name', 'last_name')
+    readonly_fields = ('verified_at',)
+    fieldsets = (
+        ('Basic Information', {
+            'fields': ('username', 'email', 'first_name', 'last_name', 'password')
+        }),
+        ('Profile', {
+            'fields': ('profile_pics', 'about', 'phone_number', 'state', 'country')
+        }),
+        ('Verification', {
+            'fields': ('verified', 'verified_at', 'verification_level')
+        }),
+        ('Permissions', {
+            'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')
+        }),
+        ('Important dates', {
+            'fields': ('last_login', 'date_joined')
+        }),
+    )
+    
+    def save_model(self, request, obj, form, change):
+        # Set verified_at timestamp when verification status changes
+        if change and 'verified' in form.changed_data and obj.verified and not obj.verified_at:
+            from django.utils import timezone
+            obj.verified_at = timezone.now()
+        elif change and 'verified' in form.changed_data and not obj.verified:
+            obj.verified_at = None
+        super().save_model(request, obj, form, change)
 admin.site.register(PostImage)
 admin.site.register(Announcement)
 admin.site.register(AnnouncementPostImage)
@@ -143,6 +174,93 @@ admin.site.register(Review)
 admin.site.register(DeviceToken)
 admin.site.register(Notification)
 admin.site.register(CompletedPurchase)
+
+# Services Marketplace Models
+@admin.register(ServiceCategory)
+class ServiceCategoryAdmin(admin.ModelAdmin):
+    list_display = ('name', 'description', 'created_at')
+    search_fields = ('name',)
+    list_filter = ('created_at',)
+
+@admin.register(Gig)
+class GigAdmin(admin.ModelAdmin):
+    list_display = ('title', 'client', 'category', 'budget', 'currency', 'status', 'created_at', 'deadline')
+    list_filter = ('status', 'category', 'created_at', 'currency')
+    search_fields = ('title', 'description', 'client__username', 'required_skills')
+    readonly_fields = ('created_at', 'updated_at')
+    date_hierarchy = 'created_at'
+
+@admin.register(GigApplication)
+class GigApplicationAdmin(admin.ModelAdmin):
+    list_display = ('gig', 'freelancer', 'proposed_price', 'status', 'created_at')
+    list_filter = ('status', 'created_at', 'policy_accepted')
+    search_fields = ('gig__title', 'freelancer__username', 'proposal_message')
+    readonly_fields = ('created_at', 'updated_at', 'policy_accepted_at')
+
+admin.site.register(PlatformPolicyAcceptance)
+admin.site.register(FraudReport)
+admin.site.register(EscrowTransaction)
+
+# Job Board Models
+@admin.register(JobCategory)
+class JobCategoryAdmin(admin.ModelAdmin):
+    list_display = ('name', 'description', 'created_at')
+    search_fields = ('name',)
+    list_filter = ('created_at',)
+
+@admin.register(JobListing)
+class JobListingAdmin(admin.ModelAdmin):
+    list_display = ('job_title', 'company_name', 'employer', 'job_type', 'location', 'is_active', 'is_closed', 'created_at')
+    list_filter = ('job_type', 'is_active', 'is_closed', 'category', 'created_at')
+    search_fields = ('job_title', 'company_name', 'employer__username', 'location', 'description')
+    readonly_fields = ('created_at', 'updated_at', 'closed_at')
+    date_hierarchy = 'created_at'
+
+@admin.register(JobApplication)
+class JobApplicationAdmin(admin.ModelAdmin):
+    list_display = ('job', 'applicant', 'status', 'created_at')
+    list_filter = ('status', 'created_at', 'use_profile_as_resume')
+    search_fields = ('job__job_title', 'applicant__username', 'cover_letter')
+    readonly_fields = ('created_at', 'updated_at')
+
+# Crowdfunding Models
+@admin.register(CampaignCategory)
+class CampaignCategoryAdmin(admin.ModelAdmin):
+    list_display = ('name', 'description', 'created_at')
+    search_fields = ('name',)
+    list_filter = ('created_at',)
+
+@admin.register(Campaign)
+class CampaignAdmin(admin.ModelAdmin):
+    list_display = ('title', 'creator', 'category', 'target_amount', 'status', 'is_verified', 'created_at', 'end_date')
+    list_filter = ('status', 'category', 'is_verified', 'is_flagged', 'created_at')
+    search_fields = ('title', 'description', 'creator__username')
+    readonly_fields = ('created_at', 'updated_at', 'approved_at', 'rejected_at', 'suspended_at')
+    date_hierarchy = 'created_at'
+    fieldsets = (
+        ('Campaign Information', {
+            'fields': ('title', 'description', 'category', 'creator', 'target_amount', 'currency', 'end_date')
+        }),
+        ('Status', {
+            'fields': ('status', 'is_verified', 'is_flagged', 'fraud_score')
+        }),
+        ('Admin Actions', {
+            'fields': ('approved_by', 'approved_at', 'admin_approval_notes', 'rejected_by', 'rejected_at', 'rejection_reason', 'suspended_by', 'suspended_at', 'suspension_reason')
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at')
+        }),
+    )
+
+admin.site.register(CampaignEvidence)
+admin.site.register(Donation)
+admin.site.register(CampaignEscrow)
+admin.site.register(WithdrawalRequest)
+admin.site.register(CampaignUpdate)
+admin.site.register(CampaignUpdateImage)
+admin.site.register(CampaignComment)
+admin.site.register(CampaignReport)
+admin.site.register(CampaignAdminAction)
 
 #AIFEEDBACK
 @admin.register(Feedback)

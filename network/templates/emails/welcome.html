@@ -1,0 +1,29 @@
+{% extends "emails/base.html" %}
+
+{% block title %}Welcome to Suqsphere{% endblock %}
+
+{% block content %}
+<h2 style="color: #654321; margin-bottom: 20px;">Welcome to Suqsphere!</h2>
+
+<p>Hi <strong>{{ username }}</strong>,</p>
+
+<p>We're thrilled to have you join the Suqsphere community! You're now part of a vibrant social marketplace where you can connect, share, buy, and sell.</p>
+
+<div class="info-box">
+    <strong>🎉 Get Started:</strong>
+    <ul style="margin: 10px 0; padding-left: 20px;">
+        <li>Complete your profile to build trust with other users</li>
+        <li>Explore the marketplace to discover amazing products</li>
+        <li>Share posts and connect with friends</li>
+        <li>Start selling your products or services</li>
+    </ul>
+</div>
+
+<p>If you have any questions or need help getting started, don't hesitate to reach out to our support team at <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+
+<p>Welcome aboard!<br>
+The Suqsphere Team</p>
+{% endblock %}
+
+
+

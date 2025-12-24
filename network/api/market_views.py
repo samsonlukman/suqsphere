@@ -8,6 +8,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from decimal import Decimal
 from network.models import *
 from django.core.mail import send_mail
+from network.email_service import EmailService
 import traceback
 from .serializers import *
 from rest_framework import viewsets, permissions
@@ -467,30 +468,22 @@ def manual_checkout(request):
         deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
         print(f"🧹 Cleared {deleted_count} cart items for user {user.username}")
 
-        # --- Send email to superusers ---
-        superusers = User.objects.filter(is_superuser=True, is_active=True)
-        superuser_emails = [su.email for su in superusers if su.email]
-
-        if superuser_emails:
-            subject = f"New Manual Checkout: {reference}"
-            message = (
-                f"A new manual delivery request has been made.\n\n"
-                f"Reference: {reference}\n"
-                f"Buyer: {user.get_full_name() or user.username}\n"
-                f"Email: {user.email}\n"
-                f"Phone: {user.phone_number}\n"
-                f"Total Items: {total_items}\n"
-                f"Total Amount: {total_amount}\n\n"
-                f"Please process this order accordingly."
-            )
-            send_mail(
-                subject,
-                message,
-                settings.DEFAULT_FROM_EMAIL,
-                superuser_emails,
-                fail_silently=False,
-            )
-            print(f"📧 Email sent to superusers: {superuser_emails}")
+        # --- Send email to superusers using HTML template ---
+        message = "A new manual delivery request has been made. Please process this order accordingly."
+        additional_details = {
+            'Reference': reference,
+            'Buyer': user.get_full_name() or user.username,
+            'Email': user.email,
+            'Phone': user.phone_number or 'Not provided',
+            'Total Items': str(total_items),
+            'Total Amount': f"₦{total_amount:,.2f}",
+        }
+        EmailService.send_admin_notification(
+            subject=f"New Manual Checkout: {reference}",
+            message=message,
+            additional_details=additional_details,
+        )
+        print(f"📧 HTML email notification sent to superusers")
 
         return Response({
             "message": "Order placed successfully. We will contact you shortly.",

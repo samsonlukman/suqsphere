@@ -79,8 +79,18 @@ class ChatConsumer(AsyncWebsocketConsumer):
         """Save message to database and trigger notification"""
         from .models import Message, Conversation
         from network.notifications.service import NotificationService
+        from django.shortcuts import get_object_or_404
 
         conversation = get_object_or_404(Conversation, id=self.conversation_id)
+        
+        # Check if conversation is accepted or if sender is the requester (they can send initial message)
+        if conversation.status != 'accepted':
+            # Only the requester can send messages to pending conversations
+            if conversation.requested_by != user:
+                raise ValueError("Cannot send messages to a pending conversation. Please wait for approval.")
+        
+        # Check if this is the first message in a pending conversation
+        is_first_message = conversation.messages.count() == 0 and conversation.status == 'pending'
 
         # Save the message
         new_message = Message.objects.create(
@@ -91,16 +101,32 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         # Notify other participants
         other_participants = conversation.participants.exclude(id=user.id)
+        
         for recipient in other_participants:
-            NotificationService.create(
-                recipient=recipient,
-                sender=user,
-                notification_type='message',
-                message=f"{user.username} sent you a message: {message[:50]}",
-                metadata={
-                    'conversation_id': conversation.id,
-                    'message_id': new_message.id,
-                }
-            )
+            if conversation.status == 'accepted':
+                # Normal message notification
+                NotificationService.create(
+                    recipient=recipient,
+                    sender=user,
+                    notification_type='message',
+                    message=f"{user.username} sent you a message: {message[:50]}",
+                    metadata={
+                        'conversation_id': conversation.id,
+                        'message_id': new_message.id,
+                    }
+                )
+            else:
+                # Message request notification (only for first message)
+                if is_first_message:
+                    NotificationService.create(
+                        recipient=recipient,
+                        sender=user,
+                        notification_type='message_request',
+                        message=f"{user.username} wants to message you",
+                        metadata={
+                            'conversation_id': conversation.id,
+                            'message_id': new_message.id,
+                        }
+                    )
 
         return new_message

@@ -13,7 +13,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = True # 🚀 Set to False in production
+DEBUG = False # 🚀 Set to False in production
 FLW_SECRET_KEY = "FLWSECK-PLACEHOLDER-SECRET-KEY"
 FLW_PUBLIC_KEY = "FLWPUBK-PLACEHOLDER-PUBLIC-KEY"
 FLW_SECRET_KEYY = "FLWSECK_TEST-a24fb9fa352050c7c26c76b659b4d2f7-X"
@@ -122,7 +122,7 @@ ASGI_APPLICATION = 'project4.asgi.application'
 # 🗄️ DATABASE CONFIGURATION
 # ============================================================
 
-
+"""
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',  # ❗ Replace with PostgreSQL/MySQL in production if needed
@@ -141,7 +141,7 @@ DATABASES = {
         'PORT': '5432',
     }
 }
-"""
+
 # ============================================================
 # 👥 AUTH CONFIGURATION
 # ============================================================

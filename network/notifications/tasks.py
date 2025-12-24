@@ -20,21 +20,30 @@ load_dotenv()
 @shared_task
 def send_ai_motivation_notifications():
     """Send motivational AI messages to all users at 9 AM daily."""
+    print("=" * 80)
+    print("🌅 DAILY AI TASK: Starting AI motivation notifications")
+    print("=" * 80)
+    
     users = User.objects.all()
-    print(f"🌅 Starting AI motivation notifications for {users.count()} users...")
-    for user in users:
+    user_count = users.count()
+    print(f"📊 Total users to process: {user_count}")
+    
+    for index, user in enumerate(users, 1):
         try:
+            print(f"\n[{index}/{user_count}] Processing user: {user.username} (ID: {user.id})")
+            
             prompt = (
                 f"Write a short, gentle motivational or reflective message for {user.username} "
                 f"about productivity, peace, or balance in life from the Qur'an and Sunnah."
             )
 
-            print(f"🤖 Generating AI message for {user.username}...")
+            print(f"  🤖 Generating AI message...")
             response = openai.ChatCompletion.create(
                 model="deepseek-chat",
                 messages=[{"role": "user", "content": prompt}],
             )
             ai_message = response.choices[0].message["content"].strip()
+            print(f"  ✅ AI message generated: {ai_message[:50]}...")
 
             # Save to Notification model
             NotificationService.create(
@@ -42,17 +51,28 @@ def send_ai_motivation_notifications():
                 notification_type="ai_daily",
                 message=ai_message,
             )
+            print(f"  ✅ Notification saved to database")
 
             # Send Expo push to all device tokens
             device_tokens = user.device_tokens.all()
+            token_count = device_tokens.count()
+            print(f"  📱 Found {token_count} device token(s)")
+            
             for token_obj in device_tokens:
                 if token_obj.token:
                     send_push(token_obj.token, "🌅 Morning Motivation", ai_message)
+                    print(f"  ✅ Push notification sent to device: {token_obj.token[:20]}...")
+            
+            print(f"  ✅ Completed processing user: {user.username}")
 
         except Exception as e:
-            print(f"⚠️ Error sending AI message to {user.username}: {e}")
+            print(f"  ⚠️ ERROR sending AI message to {user.username}: {str(e)}")
+            import traceback
+            print(f"  📋 Traceback: {traceback.format_exc()}")
     
-    print(f"✅ Completed AI motivation notifications for {users.count()} users")
+    print("\n" + "=" * 80)
+    print(f"✅ DAILY AI TASK COMPLETED: Processed {user_count} users")
+    print("=" * 80 + "\n")
 
 
 # ============================================================

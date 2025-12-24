@@ -130,6 +130,29 @@ class Friend(models.Model):
 # This model represents a one-on-one chat
 class Conversation(models.Model):
     participants = models.ManyToManyField(User, related_name='conversations')
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ('pending', 'Pending'),
+            ('accepted', 'Accepted'),
+            ('rejected', 'Rejected'),
+        ],
+        default='accepted',
+        help_text="Status of the conversation (pending for non-friend requests)"
+    )
+    requested_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='requested_conversations',
+        help_text="User who initiated the conversation request"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-updated_at']
     
 class Message(models.Model):
     conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='messages')
