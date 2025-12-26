@@ -393,6 +393,16 @@ class CreatePostAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+            # Word count validation (5000 words max)
+            if post_content:
+                import re
+                word_count = len([word for word in re.findall(r'\b\w+\b', post_content) if word])
+                if word_count > 5000:
+                    return Response(
+                        {"error": f"Post cannot exceed 5000 words. Your post has {word_count} words."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
             if len(post_images) > 1:
                 return Response(
                     {"error": "A post cannot have more than one image."},

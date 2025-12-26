@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from datetime import timedelta
 from django.utils import timezone
 
-from openai import OpenAI
+from openai import OpenAI, APIError
 
 from network.models import User, Product
 from .service import NotificationService
@@ -96,11 +96,18 @@ def send_ai_motivation_notifications(self):
 
             print(f"✅ Completed processing user: {user.username}")
 
+        except APIError as e:
+            print(f"⚠️ OpenAI API error for {user.username}: {str(e)}")
+            import traceback
+            print(f"📋 Traceback:\n{traceback.format_exc()}")
+            # Re-raise to allow Celery retry
+            raise
         except Exception as e:
             print(f"⚠️ ERROR sending AI message to {user.username}: {str(e)}")
             import traceback
             print(f"📋 Traceback:\n{traceback.format_exc()}")
-            raise e  # allows Celery retry
+            # Re-raise to allow Celery retry
+            raise
 
     print("\n" + "=" * 80)
     print(f"✅ DAILY AI TASK COMPLETED: Processed {user_count} users")
