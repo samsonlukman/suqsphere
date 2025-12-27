@@ -746,6 +746,7 @@ class Notification(models.Model):
         ('comment', 'Comment'),
         ('purchase', 'Purchase'),
         ('message', 'Message'),
+        ('msg_request_accepted', 'Message Request Accepted'),
         ('post', 'Post'),
         ('system', 'System'),
         ('ai_daily', 'AI Daily'),

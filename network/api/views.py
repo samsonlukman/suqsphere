@@ -1141,7 +1141,7 @@ class MessageRequestAcceptView(APIView):
                 NotificationService.create(
                     recipient=requester,
                     sender=request.user,
-                    notification_type='message_request_accepted',
+                    notification_type='msg_request_accepted',
                     message=f"{request.user.username} accepted your message request",
                     metadata={'conversation_id': conversation.id}
                 )
