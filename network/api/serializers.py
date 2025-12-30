@@ -6,7 +6,7 @@ from django.utils import timezone
 
 
 class UserSerializer(serializers.ModelSerializer):
-    profile_pics = serializers.ImageField(required=False)
+    profile_pics = serializers.SerializerMethodField()
     state_display = serializers.CharField(source='get_state_display', read_only=True)
     verification_level_display = serializers.CharField(source='get_verification_level_display', read_only=True)
 
@@ -17,6 +17,16 @@ class UserSerializer(serializers.ModelSerializer):
             'phone_number', 'date_joined', 'state', 'state_display', 'country',
             'verified', 'verified_at', 'verification_level', 'verification_level_display'
         ]
+    
+    def get_profile_pics(self, obj):
+        if obj.profile_pics:
+            request = self.context.get('request')
+            if request:
+                # Return absolute URL if request context is available
+                return request.build_absolute_uri(obj.profile_pics.url)
+            # Otherwise return relative URL
+            return obj.profile_pics.url
+        return None
 
 class RecursiveField(serializers.Serializer):
     def to_representation(self, value):
@@ -65,7 +75,7 @@ class GroupSerializer(serializers.ModelSerializer):
 
 class CommentSerializer(serializers.ModelSerializer):
     author = UserSerializer(read_only=True)
-    post = serializers.PrimaryKeyRelatedField(queryset=Post.objects.all(), write_only=True)
+    post = serializers.PrimaryKeyRelatedField(queryset=Post.objects.all(), write_only=True, required=False)
     likes_count = serializers.SerializerMethodField()
     liked_by_me = serializers.SerializerMethodField()
     replies = RecursiveField(many=True, read_only=True) 
@@ -77,6 +87,18 @@ class CommentSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             'parent': {'required': False, 'allow_null': True}
         }
+
+    def validate(self, data):
+        # For creation, post is required
+        if self.instance is None and 'post' not in data:
+            raise serializers.ValidationError({'post': 'This field is required.'})
+        # For creation, message is required
+        if self.instance is None and not data.get('message'):
+            raise serializers.ValidationError({'message': 'This field is required.'})
+        # For update, message should be provided
+        if self.instance is not None and 'message' in data and not data['message']:
+            raise serializers.ValidationError({'message': 'This field cannot be empty.'})
+        return data
 
     def get_likes_count(self, obj):
         return obj.comment_likes.count()
@@ -432,7 +454,13 @@ class GigSerializer(serializers.ModelSerializer):
     category = ServiceCategorySerializer(read_only=True)
     currency = CurrencySerializer(read_only=True)
     applications_count = serializers.SerializerMethodField()
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    status_display = serializers.SerializerMethodField()
+    
+    def get_status_display(self, obj):
+        """Custom status display - show 'Completed' for completed_pending_admin"""
+        if obj.status == 'completed_pending_admin':
+            return 'Completed'
+        return obj.get_status_display()
     
     class Meta:
         model = Gig
@@ -440,6 +468,7 @@ class GigSerializer(serializers.ModelSerializer):
             'id', 'title', 'description', 'category', 'required_skills',
             'client', 'budget', 'currency', 'deadline', 'status', 'status_display',
             'selected_freelancer', 'escrow_amount', 'escrow_status',
+            'is_funded', 'funded_at', 'flutterwave_payment_ref', 'flutterwave_transaction_id', 'funded_amount',
             'applications_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['client', 'created_at', 'updated_at']
@@ -688,11 +717,17 @@ class ServiceReviewSerializer(serializers.ModelSerializer):
 
 
 class ServiceReviewCreateSerializer(serializers.ModelSerializer):
+    gig = serializers.IntegerField(source='related_gig_id', required=False, allow_null=True)
+    
     class Meta:
         model = ServiceReview
         fields = [
-            'reviewed_user', 'rating', 'comment', 'related_gig', 'related_job'
+            'reviewed_user', 'rating', 'comment', 'gig', 'related_gig', 'related_job'
         ]
+        extra_kwargs = {
+            'related_gig': {'required': False},
+            'related_job': {'required': False},
+        }
     
     def validate(self, data):
         # Ensure user is reviewing someone else
@@ -734,11 +769,10 @@ class ServiceProfileSerializer(serializers.ModelSerializer):
         return ServiceReviewSerializer(reviews, many=True, context=self.context).data
     
     def get_average_rating(self, obj):
-        """Calculate average rating from user's reviews"""
-        reviews = obj.user.service_reviews.all()
-        if reviews.exists():
-            return round(sum(r.rating for r in reviews) / reviews.count(), 2)
-        return 0.0
+        """Calculate average rating from user's reviews (Google-style calculation)"""
+        from django.db.models import Avg
+        avg_rating = obj.user.service_reviews.aggregate(avg_rating=Avg('rating'))['avg_rating']
+        return round(avg_rating, 2) if avg_rating else 0.0
     
     def get_total_reviews(self, obj):
         """Get total number of reviews for the user"""

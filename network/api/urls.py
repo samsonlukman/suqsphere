@@ -3,7 +3,7 @@ from . import views
 from network.api.views import *
 from network.api.market_views import *
 from network.api import market_views
-from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views
+from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views, bug_report_views
 from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()
@@ -37,6 +37,7 @@ urlpatterns = [
 
     path('feedback/', views.FeedbackListCreateView.as_view(), name='feedback-list'),
     path('feedback-submit/', views.submit_feedback, name='submit-feedback'),
+    path('bug-reports/', bug_report_views.BugReportCreateView.as_view(), name='bug-report-create'),
     
     # Template view
     path('ai-feedback/', views.feedback_template_view, name='ai-feedback-list'),
@@ -97,7 +98,12 @@ urlpatterns = [
     path('gigs/create/', services_views.GigCreateView.as_view(), name='gig-create'),
     path('gigs/my-gigs/', services_views.MyGigsView.as_view(), name='my-gigs'),
     path('gigs/<int:pk>/', services_views.GigDetailView.as_view(), name='gig-detail'),
+    path('gigs/<int:pk>/fund/', services_views.GigFundingInitializeView.as_view(), name='gig-fund'),
+    path('gigs/<int:pk>/fund/callback/', services_views.GigFundingCallbackView.as_view(), name='gig-fund-callback'),
+    path('gigs/<int:pk>/fund/verify/', services_views.GigFundingVerifyView.as_view(), name='gig-fund-verify'),
     path('gigs/<int:pk>/complete/', services_views.GigMarkCompletedView.as_view(), name='gig-complete'),
+    path('gigs/<int:pk>/report/', services_views.GigReportView.as_view(), name='gig-report'),
+    path('gigs/<int:pk>/dispute/', services_views.GigDisputeCreateView.as_view(), name='gig-dispute-create'),
     path('gigs/recommended/', services_views.RecommendedGigsView.as_view(), name='recommended-gigs'),
     path('gigs/<int:gig_id>/conversation/<int:freelancer_id>/', services_views.GigConversationView.as_view(), name='gig-conversation'),
     path('gig-profile/', services_views.GigProfileView.as_view(), name='gig-profile'),
@@ -118,6 +124,7 @@ urlpatterns = [
     path('service-portfolio-images/<int:pk>/', services_views.ServicePortfolioImageDeleteView.as_view(), name='service-portfolio-image-delete'),
     path('service-reviews/', services_views.ServiceReviewListView.as_view(), name='service-reviews'),
     path('service-reviews/<int:user_id>/', services_views.ServiceReviewListView.as_view(), name='service-reviews-user'),
+    path('service-reviews/create/', services_views.ServiceReviewListView.as_view(), name='service-reviews-create'),
     
     # Job Board URLs
     path('job-categories/', jobs_views.JobCategoryListView.as_view(), name='job-categories'),

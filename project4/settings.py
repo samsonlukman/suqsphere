@@ -14,9 +14,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
 DEBUG = False # 🚀 Set to False in production
-FLW_SECRET_KEY = "FLWSECK-PLACEHOLDER-SECRET-KEY"
-FLW_PUBLIC_KEY = "FLWPUBK-PLACEHOLDER-PUBLIC-KEY"
-FLW_SECRET_KEYY = "FLWSECK_TEST-a24fb9fa352050c7c26c76b659b4d2f7-X"
+
+FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
+FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
 
 ALLOWED_HOSTS = [
@@ -177,6 +177,7 @@ EMAIL_USE_SSL = False  # Don't use SSL (TLS is used instead)
 # Some SMTP servers allow sending from aliases when authenticated with main account
 DEFAULT_FROM_EMAIL = 'support@suqsphere.com'  # Changed to match EMAIL_HOST_USER for better compatibility
 SERVER_EMAIL = DEFAULT_FROM_EMAIL  # Email address used for error messages sent to admins
+SUPPORT_EMAIL = 'support@suqsphere.com'  # Support email for reports and disputes
 
 # ============================================================
 # 🖼️ STATIC & MEDIA

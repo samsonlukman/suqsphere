@@ -846,6 +846,7 @@ class Gig(models.Model):
     STATUS_CHOICES = [
         ('open', 'Open'),
         ('in_progress', 'In Progress'),
+        ('completed_pending_admin', 'Completed - Pending Admin'),
         ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
     ]
@@ -865,7 +866,7 @@ class Gig(models.Model):
     deadline = models.DateTimeField()
     
     # Status and Metadata
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='open')
     
     # Completion tracking (for admin)
     is_completed = models.BooleanField(
@@ -903,6 +904,12 @@ class Gig(models.Model):
         ],
         default='pending',
     )
+    # Payment/Funding tracking
+    is_funded = models.BooleanField(default=False, help_text="Whether the gig has been funded by the client")
+    funded_at = models.DateTimeField(null=True, blank=True, help_text="When the gig was funded")
+    flutterwave_payment_ref = models.CharField(max_length=255, blank=True, null=True, unique=True, help_text="Flutterwave transaction reference for funding payment")
+    flutterwave_transaction_id = models.CharField(max_length=255, blank=True, null=True, help_text="Flutterwave transaction ID")
+    funded_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, help_text="Amount that was funded")
     
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
@@ -918,6 +925,56 @@ class Gig(models.Model):
     
     def __str__(self):
         return f"{self.title} by {self.client.username} - {self.get_status_display()}"
+
+
+class GigDispute(models.Model):
+    """Escrow mediation/dispute tickets for gigs"""
+    STATUS_CHOICES = [
+        ('open', 'Open'),
+        ('under_review', 'Under Review'),
+        ('resolved', 'Resolved'),
+        ('dismissed', 'Dismissed'),
+    ]
+    
+    gig = models.ForeignKey(Gig, on_delete=models.CASCADE, related_name='disputes')
+    complainant = models.ForeignKey(User, on_delete=models.CASCADE, related_name='gig_disputes_filed')
+    complainant_role = models.CharField(
+        max_length=20,
+        choices=[
+            ('client', 'Client (Gig Poster)'),
+            ('freelancer', 'Freelancer'),
+        ],
+        help_text="Role of the person filing the dispute"
+    )
+    complaint_message = models.TextField(help_text="Details of the complaint/dispute")
+    
+    # Status
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    admin_notes = models.TextField(blank=True)
+    resolved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='resolved_gig_disputes',
+        limit_choices_to={'is_staff': True}
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['gig', '-created_at']),
+            models.Index(fields=['complainant', '-created_at']),
+        ]
+    
+    def __str__(self):
+        return f"Dispute by {self.complainant.username} on Gig #{self.gig.id} - {self.get_status_display()}"
 
 
 class GigApplication(models.Model):

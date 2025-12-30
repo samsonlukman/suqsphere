@@ -17,9 +17,12 @@ from django.contrib import admin
 from django.urls import include, path
 from django.conf import settings
 from django.conf.urls.static import static
+from network.api.assetlinks_views import assetlinks_json
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    # Android App Links verification (must be before other includes)
+    path('.well-known/assetlinks.json', assetlinks_json, name='assetlinks_json'),
     path("", include("network.urls")),
     path('', include('network.routing')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

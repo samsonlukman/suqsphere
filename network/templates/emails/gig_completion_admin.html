@@ -1,0 +1,89 @@
+{% extends "emails/base.html" %}
+
+{% block title %}Gig Completed – Action Required - Suqsphere{% endblock %}
+
+{% block content %}
+<h2 style="color: #654321; margin-bottom: 20px;">Gig Completed – Action Required</h2>
+
+<div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin-bottom: 20px; border-radius: 4px;">
+    <strong style="color: #856404;">Manual Review & Payout Required</strong>
+    <p style="margin: 10px 0 0 0; color: #856404;">A gig has been marked as completed. Please review and manually process the payment.</p>
+</div>
+
+<div style="margin-bottom: 30px;">
+    <h3 style="color: #654321; margin-bottom: 15px; border-bottom: 2px solid #fee367; padding-bottom: 10px;">Gig Details</h3>
+    
+    <div style="background-color: #f9f9f9; padding: 15px; border-radius: 4px; margin-bottom: 15px;">
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Title:</strong> {{ gig.title }}</p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Description:</strong></p>
+        <div style="background-color: white; padding: 10px; border-radius: 4px; margin-top: 5px;">
+            {{ gig.description|linebreaks }}
+        </div>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Payment Amount Funded:</strong> 
+            <span style="color: #4CAF50; font-size: 18px; font-weight: bold;">
+                {{ currency_symbol }}{{ gig.funded_amount|floatformat:2 }}
+            </span>
+        </p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Date and Time Completed:</strong> {{ gig.updated_at|date:"F d, Y g:i A" }}</p>
+        {% if gig.flutterwave_transaction_id %}
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Payment Transaction ID:</strong> {{ gig.flutterwave_transaction_id }}</p>
+        {% endif %}
+        {% if gig.flutterwave_payment_ref %}
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Payment Reference:</strong> {{ gig.flutterwave_payment_ref }}</p>
+        {% endif %}
+    </div>
+</div>
+
+<div style="margin-bottom: 30px;">
+    <h3 style="color: #654321; margin-bottom: 15px; border-bottom: 2px solid #fee367; padding-bottom: 10px;">Gig Poster (Client)</h3>
+    
+    <div style="background-color: #e7f3ff; padding: 15px; border-radius: 4px; border-left: 4px solid #2196F3;">
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Full Name:</strong> {{ client.first_name }} {{ client.last_name }}</p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Email Address:</strong> 
+            <a href="mailto:{{ client.email }}" style="color: #2196F3;">{{ client.email }}</a>
+        </p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Phone Number:</strong> 
+            {% if client.phone_number %}
+                {{ client.phone_number }}
+            {% else %}
+                <span style="color: #999;">Not provided</span>
+            {% endif %}
+        </p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Username:</strong> {{ client.username }}</p>
+    </div>
+</div>
+
+<div style="margin-bottom: 30px;">
+    <h3 style="color: #654321; margin-bottom: 15px; border-bottom: 2px solid #fee367; padding-bottom: 10px;">Freelancer</h3>
+    
+    <div style="background-color: #e8f5e9; padding: 15px; border-radius: 4px; border-left: 4px solid #4CAF50;">
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Full Name:</strong> {{ freelancer.first_name }} {{ freelancer.last_name }}</p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Email Address:</strong> 
+            <a href="mailto:{{ freelancer.email }}" style="color: #4CAF50;">{{ freelancer.email }}</a>
+        </p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Phone Number:</strong> 
+            {% if freelancer.phone_number %}
+                {{ freelancer.phone_number }}
+            {% else %}
+                <span style="color: #999;">Not provided</span>
+            {% endif %}
+        </p>
+        <p style="margin: 5px 0;"><strong style="color: #654321;">Username:</strong> {{ freelancer.username }}</p>
+    </div>
+</div>
+
+<div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin-top: 30px; border-radius: 4px;">
+    <p style="margin: 0; color: #856404;"><strong>Next Steps:</strong></p>
+    <ul style="margin: 10px 0 0 20px; color: #856404;">
+        <li>Review the gig completion details above</li>
+        <li>Contact both parties if needed for verification</li>
+        <li>Manually process the payment to the freelancer</li>
+        <li>Mark the gig as completed in the admin panel</li>
+    </ul>
+</div>
+
+<p style="margin-top: 30px; color: #666; font-size: 14px;">
+    This is an automated notification from the Suqsphere system.
+</p>
+{% endblock %}
+

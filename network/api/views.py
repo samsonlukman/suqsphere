@@ -320,7 +320,7 @@ class ProfileView(APIView):
 
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True, context={'request': request})
-        user_serializer = UserSerializer(profile_user) # Serialize the profile_user
+        user_serializer = UserSerializer(profile_user, context={'request': request}) # Serialize the profile_user
 
         return paginator.get_paginated_response({
             "user": user_serializer.data,              # Data for the profile being viewed
@@ -665,6 +665,11 @@ class PostDetailView(RetrieveAPIView):
         return Post.objects.prefetch_related(
             'post_like', 'postSad', 'postLove', 'postHaha', 'postShock'
         )
+    
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={'request': request})
+        return Response(serializer.data)
 
 
 class PostUpdateDeleteView(APIView):

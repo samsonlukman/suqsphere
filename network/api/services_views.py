@@ -29,6 +29,7 @@ from network.api.serializers import (
     ServiceSkillSerializer, ServicePortfolioSerializer, ServicePortfolioImageSerializer,
     ServiceReviewSerializer, ServiceReviewCreateSerializer
 )
+from network.api.gig_funding_views import GigFundingInitializeView, GigFundingCallbackView, GigFundingVerifyView
 
 # Policy warning message
 PLATFORM_POLICY_WARNING = (
@@ -387,46 +388,196 @@ class GigApplicationRejectView(APIView):
 
 
 class GigMarkCompletedView(APIView):
-    """Mark a gig as completed (client only)"""
+    """Mark a gig as completed (client or freelancer)"""
     permission_classes = [IsAuthenticated]
     
     def post(self, request, pk):
         try:
-            gig = Gig.objects.get(pk=pk)
-            
-            if gig.client != request.user:
-                return Response({'error': 'You can only mark your own gigs as completed'}, status=status.HTTP_403_FORBIDDEN)
-            
-            if gig.status != 'in_progress':
-                return Response({'error': 'Only gigs in progress can be marked as completed'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            gig.status = 'completed'
-            gig.save()
-            
-            # Release escrow if exists
-            if gig.escrow_status == 'held':
-                gig.escrow_status = 'released'
+            # Use select_for_update to lock the row and prevent race conditions
+            from django.db import transaction
+            with transaction.atomic():
+                gig = Gig.objects.select_related('client', 'selected_freelancer', 'currency').select_for_update().get(pk=pk)
+                
+                # Verify user is either the client or the freelancer
+                is_client = gig.client == request.user
+                is_freelancer = gig.selected_freelancer == request.user if gig.selected_freelancer else False
+                
+                if not (is_client or is_freelancer):
+                    return Response({'error': 'Only the gig client or freelancer can mark the gig as completed'}, status=status.HTTP_403_FORBIDDEN)
+                
+                if gig.status != 'in_progress':
+                    return Response({'error': 'Only gigs in progress can be marked as completed'}, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Validate that gig is funded
+                if not gig.is_funded:
+                    return Response({
+                        'error': 'Gig must be funded before it can be marked as completed'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Update gig status to completed_pending_admin
+                gig.status = 'completed_pending_admin'
                 gig.save()
-                # TODO: Implement escrow release logic
+                
+                # Create notification for the other party
+                if is_client and gig.selected_freelancer:
+                    Notification.objects.create(
+                        recipient=gig.selected_freelancer,
+                        sender=request.user,
+                        notification_type='gig_completed',
+                        message=f"Gig '{gig.title}' has been marked as completed by the client. Awaiting admin review for payout.",
+                        url=f"/gigs/{gig.id}/",
+                        metadata={'gig_id': gig.id}
+                    )
+                elif is_freelancer:
+                    Notification.objects.create(
+                        recipient=gig.client,
+                        sender=request.user,
+                        notification_type='gig_completed',
+                        message=f"Gig '{gig.title}' has been marked as completed by the freelancer. Awaiting admin review for payout.",
+                        url=f"/gigs/{gig.id}/",
+                        metadata={'gig_id': gig.id}
+                    )
+                
+                # Check if client completed and if review already exists
+                from network.models import ServiceReview
+                review_exists = False
+                if is_client and gig.selected_freelancer:
+                    review_exists = ServiceReview.objects.filter(
+                        reviewed_user=gig.selected_freelancer,
+                        reviewer=request.user,
+                        related_gig=gig
+                    ).exists()
+                
+                # Prepare response data
+                response_data = {
+                    'message': 'Gig marked as completed and awaiting admin review',
+                    'gig': GigSerializer(gig, context={'request': request}).data,
+                    'needs_review': is_client and gig.selected_freelancer and not review_exists,
+                    'freelancer_id': gig.selected_freelancer.id if gig.selected_freelancer else None,
+                }
             
-            # Create notification
-            if gig.selected_freelancer:
-                Notification.objects.create(
-                    recipient=gig.selected_freelancer,
-                    sender=request.user,
-                    notification_type='gig_completed',
-                    message=f"Gig '{gig.title}' has been marked as completed!",
-                    url=f"/gigs/{gig.id}/",
-                    metadata={'gig_id': gig.id}
-                )
+            # Send email notification after response (async to not block response)
+            # Use threading to send email in background
+            import threading
+            from network.email_service import EmailService
+            def send_email_async():
+                try:
+                    EmailService.send_gig_completion_admin_notification(gig)
+                except Exception as e:
+                    print(f"Error sending gig completion email: {e}")
+            
+            email_thread = threading.Thread(target=send_email_async)
+            email_thread.daemon = True
+            email_thread.start()
+            
+            return Response(response_data, status=status.HTTP_200_OK)
+            
+        except Gig.DoesNotExist:
+            return Response({'error': 'Gig not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            print(f"Error marking gig as completed: {e}")
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class GigReportView(APIView):
+    """Report a gig - sends email to support@suqsphere.com"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, pk):
+        try:
+            gig = Gig.objects.select_related('client').get(pk=pk)
+            report_message = request.data.get('message', '').strip()
+            
+            if not report_message:
+                return Response({'error': 'Report message is required'}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Send email to support
+            from network.email_service import EmailService
+            from django.conf import settings
+            
+            reporter = request.user
+            support_email = getattr(settings, 'SUPPORT_EMAIL', 'support@suqsphere.com')
+            
+            EmailService.send_gig_report_email(
+                gig=gig,
+                reporter=reporter,
+                report_message=report_message,
+                recipient_email=support_email
+            )
             
             return Response({
-                'message': 'Gig marked as completed',
-                'gig': GigSerializer(gig, context={'request': request}).data
+                'message': 'Gig report submitted successfully. Our support team will review it.'
             }, status=status.HTTP_200_OK)
             
         except Gig.DoesNotExist:
             return Response({'error': 'Gig not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            print(f"Error reporting gig: {e}")
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class GigDisputeCreateView(APIView):
+    """Create a dispute/mediation ticket for a gig"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, pk):
+        try:
+            gig = Gig.objects.select_related('client', 'selected_freelancer').get(pk=pk)
+            
+            # Verify user is either the client or the freelancer
+            is_client = gig.client == request.user
+            is_freelancer = gig.selected_freelancer == request.user if gig.selected_freelancer else False
+            
+            if not (is_client or is_freelancer):
+                return Response({
+                    'error': 'Only the gig client or freelancer can file a dispute'
+                }, status=status.HTTP_403_FORBIDDEN)
+            
+            # Check if gig is funded or completed (can only dispute funded gigs)
+            if not gig.is_funded and gig.status != 'completed_pending_admin':
+                return Response({
+                    'error': 'Disputes can only be filed for funded or completed gigs'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            complaint_message = request.data.get('complaint_message', '').strip()
+            if not complaint_message:
+                return Response({'error': 'Complaint message is required'}, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Determine complainant role
+            complainant_role = 'client' if is_client else 'freelancer'
+            
+            # Create dispute record
+            from network.models import GigDispute
+            dispute = GigDispute.objects.create(
+                gig=gig,
+                complainant=request.user,
+                complainant_role=complainant_role,
+                complaint_message=complaint_message,
+                status='open'
+            )
+            
+            # Send email to support
+            from network.email_service import EmailService
+            from django.conf import settings
+            
+            support_email = getattr(settings, 'SUPPORT_EMAIL', 'support@suqsphere.com')
+            
+            EmailService.send_gig_dispute_email(
+                dispute=dispute,
+                gig=gig,
+                recipient_email=support_email
+            )
+            
+            return Response({
+                'message': 'Dispute filed successfully. Our support team will review it.',
+                'dispute_id': dispute.id
+            }, status=status.HTTP_201_CREATED)
+            
+        except Gig.DoesNotExist:
+            return Response({'error': 'Gig not found'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            print(f"Error creating gig dispute: {e}")
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 # ============================================================================
@@ -647,8 +798,18 @@ class ServiceProfileView(APIView):
         try:
             target_user = User.objects.get(pk=target_user_id)
             profile, created = ServiceProfile.objects.get_or_create(user=target_user)
-            # Update completed jobs count
-            profile.update_completed_jobs_count()
+            
+            # Calculate completed jobs count (gigs with status completed_pending_admin or completed)
+            completed_gigs = Gig.objects.filter(
+                selected_freelancer=target_user,
+                status__in=['completed_pending_admin', 'completed']
+            ).count()
+            
+            # Update completed jobs count if different
+            if profile.completed_jobs_count != completed_gigs:
+                profile.completed_jobs_count = completed_gigs
+                profile.save(update_fields=['completed_jobs_count'])
+            
             serializer = ServiceProfileSerializer(profile, context={'request': request})
             return Response(serializer.data, status=status.HTTP_200_OK)
         except User.DoesNotExist:
