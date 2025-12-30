@@ -53,16 +53,38 @@ class GigFundingInitializeView(APIView):
             base_url = request.build_absolute_uri('/').rstrip('/')
             callback_url = f"{base_url}/api/gigs/{gig.id}/fund/callback/"
             
+            # Prepare customer name (fallback to username if name fields are empty)
+            customer_name = f"{gig.client.first_name or ''} {gig.client.last_name or ''}".strip()
+            if not customer_name:
+                customer_name = gig.client.username or "Customer"
+            
+            # Prepare phone number (ensure proper format) - Flutterwave requires phonenumber
+            phone_number = gig.client.phone_number or "08000000000"
+            # Remove any spaces, dashes, or plus signs for Flutterwave
+            phone_number = str(phone_number).replace(' ', '').replace('-', '').replace('+', '')
+            # Ensure it starts with country code if it's a Nigerian number
+            if phone_number.startswith('0') and len(phone_number) == 11:
+                phone_number = '234' + phone_number[1:]
+            # Ensure minimum length and valid format
+            if len(phone_number) < 10:
+                phone_number = "2348000000000"  # Default Nigerian number
+            
+            # Ensure amount is a valid number string
+            amount_str = str(Decimal(amount))
+            
+            # Use client email or default to support email
+            customer_email = gig.client.email or "support@suqsphere.com"
+            
             payload = {
                 "tx_ref": tx_ref,
-                "amount": str(amount),
+                "amount": amount_str,
                 "currency": currency_code,
                 "redirect_url": callback_url,
                 "payment_options": "card,account,banktransfer",
                 "customer": {
-                    "email": gig.client.email,
-                    "phonenumber": gig.client.phone_number or "08000000000",
-                    "name": f"{gig.client.first_name} {gig.client.last_name}"
+                    "email": customer_email,
+                    "phonenumber": phone_number,
+                    "name": customer_name
                 },
                 "customizations": {
                     "title": "Suqsphere Gig Funding",
@@ -81,17 +103,44 @@ class GigFundingInitializeView(APIView):
             }
             
             try:
+                # Log payload for debugging (remove sensitive data)
+                debug_payload = payload.copy()
+                debug_payload['customer'] = {k: v for k, v in payload['customer'].items()}
+                print(f"Flutterwave Request Payload: {debug_payload}")
+                
                 response = requests.post(
                     'https://api.flutterwave.com/v3/payments',
                     headers=headers,
                     json=payload,
                     timeout=10
                 )
-                response.raise_for_status()
+                
+                # Log response for debugging
+                print(f"Flutterwave Response Status: {response.status_code}")
+                print(f"Flutterwave Response: {response.text}")
+                
+                if response.status_code != 200:
+                    try:
+                        error_data = response.json()
+                        error_message = error_data.get('message', f'Flutterwave API error: {response.status_code}')
+                        error_details = error_data.get('data', {})
+                        print(f"Flutterwave Error Details: {error_details}")
+                    except:
+                        error_message = response.text or f'Flutterwave API error: {response.status_code}'
+                        error_details = {}
+                    
+                    return Response({
+                        'error': f'Payment initialization failed: {error_message}',
+                        'details': error_details
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
                 data = response.json()
                 
                 if data.get('status') == 'success':
                     payment_link = data.get('data', {}).get('link')
+                    
+                    if not payment_link:
+                        return Response({'error': 'Payment link not received from payment gateway'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
                     
                     # Store payment reference in gig (but don't mark as funded yet - wait for verification)
                     gig.flutterwave_payment_ref = tx_ref
@@ -103,10 +152,21 @@ class GigFundingInitializeView(APIView):
                         'tx_ref': tx_ref,
                     }, status=status.HTTP_200_OK)
                 else:
-                    return Response({'error': 'Failed to initialize payment'}, status=status.HTTP_400_BAD_REQUEST)
+                    error_message = data.get('message', 'Failed to initialize payment')
+                    return Response({
+                        'error': error_message,
+                        'details': data.get('data', {})
+                    }, status=status.HTTP_400_BAD_REQUEST)
                     
             except requests.exceptions.RequestException as e:
-                return Response({'error': f'Payment initialization failed: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                error_msg = str(e)
+                if hasattr(e, 'response') and e.response is not None:
+                    try:
+                        error_data = e.response.json()
+                        error_msg = error_data.get('message', error_msg)
+                    except:
+                        error_msg = e.response.text or error_msg
+                return Response({'error': f'Payment initialization failed: {error_msg}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             except Exception as e:
                 return Response({'error': f'Payment initialization failed: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             

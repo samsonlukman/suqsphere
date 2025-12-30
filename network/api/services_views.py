@@ -394,9 +394,13 @@ class GigMarkCompletedView(APIView):
     def post(self, request, pk):
         try:
             # Use select_for_update to lock the row and prevent race conditions
+            # Note: Only select_related non-nullable relationships to avoid PostgreSQL outer join issues
             from django.db import transaction
             with transaction.atomic():
-                gig = Gig.objects.select_related('client', 'selected_freelancer', 'currency').select_for_update().get(pk=pk)
+                # Only select_related 'client' (non-nullable), fetch nullable relationships separately
+                gig = Gig.objects.select_related('client').select_for_update().get(pk=pk)
+                # Access nullable relationships - they'll be fetched when needed
+                # This avoids the "for update cannot be applied to nullable side of outer join" error
                 
                 # Verify user is either the client or the freelancer
                 is_client = gig.client == request.user
