@@ -123,7 +123,7 @@ class ProductDetailView(generics.RetrieveAPIView):
 
 class AddProductView(APIView):
     """
-    API view for adding a new product with multiple image uploads.
+    API view for adding a new product with multiple image uploads and address fields.
     Only users in Nigeria can add products.
     """
     permission_classes = [IsAuthenticated]
@@ -138,11 +138,30 @@ class AddProductView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
         
+        # Debug: Log request data
+        print("\n=== ADD PRODUCT REQUEST ===")
+        print(f"Request data keys: {request.data.keys()}")
+        print(f"Country: {request.data.get('country')}")
+        print(f"City: {request.data.get('city')}")
+        print(f"Address Line1: {request.data.get('address_line1')}")
+        print(f"Address Line2: {request.data.get('address_line2')}")
+        print(f"Postal Code: {request.data.get('postal_code')}")
+        print("===========================\n")
+        
         # The serializer needs the request context to access uploaded files
         serializer = ProductSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
-            serializer.save()  # The custom create method will be called here
+            product = serializer.save()  # The custom create method will be called here
+            print(f"\n=== PRODUCT CREATED ===")
+            print(f"Product ID: {product.id}")
+            print(f"Country: {product.country}")
+            print(f"City: {product.city}")
+            print(f"Address Line1: {product.address_line1}")
+            print("========================\n")
             return Response(serializer.data, status=status.HTTP_201_CREATED)
+        print(f"\n=== SERIALIZER ERRORS ===")
+        print(serializer.errors)
+        print("==========================\n")
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
 class ProductDeleteView(generics.DestroyAPIView):
@@ -468,22 +487,28 @@ def manual_checkout(request):
         deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
         print(f"🧹 Cleared {deleted_count} cart items for user {user.username}")
 
-        # --- Send email to superusers using HTML template ---
-        message = "A new manual delivery request has been made. Please process this order accordingly."
-        additional_details = {
-            'Reference': reference,
-            'Buyer': user.get_full_name() or user.username,
-            'Email': user.email,
-            'Phone': user.phone_number or 'Not provided',
-            'Total Items': str(total_items),
-            'Total Amount': f"₦{total_amount:,.2f}",
-        }
-        EmailService.send_admin_notification(
-            subject=f"New Manual Checkout: {reference}",
-            message=message,
-            additional_details=additional_details,
-        )
-        print(f"📧 HTML email notification sent to superusers")
+        # --- Send email to superusers using HTML template (non-blocking) ---
+        # Wrap email sending in try-except so it doesn't fail the checkout if email fails
+        try:
+            message = "A new manual delivery request has been made. Please process this order accordingly."
+            additional_details = {
+                'Reference': reference,
+                'Buyer': user.get_full_name() or user.username,
+                'Email': user.email,
+                'Phone': user.phone_number or 'Not provided',
+                'Total Items': str(total_items),
+                'Total Amount': f"₦{total_amount:,.2f}",
+            }
+            EmailService.send_admin_notification(
+                subject=f"New Manual Checkout: {reference}",
+                message=message,
+                additional_details=additional_details,
+            )
+            print(f"📧 HTML email notification sent to superusers")
+        except Exception as email_error:
+            # Log email error but don't fail the checkout
+            print(f"⚠️ Failed to send email notification (non-critical): {email_error}")
+            print(traceback.format_exc())
 
         return Response({
             "message": "Order placed successfully. We will contact you shortly.",
@@ -595,6 +620,367 @@ def initialize_payment(request):
     finally:
         print("=== INITIALIZE PAYMENT ENDED ===\n")
 
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def terminal_africa_shipping_quote(request):
+    """
+    Calculate shipping cost using Terminal Africa TShip API
+    According to docs: https://docs.terminal.africa/tship
+    Flow: Create Shipment -> Get Rates from Shipment
+    """
+    from decimal import Decimal
+    import traceback
+
+    print("\n=== TERMINAL AFRICA SHIPPING QUOTE STARTED ===")
+
+    try:
+        user = request.user
+        data = request.data
+
+        destination_state = data.get('destination_state')
+        destination_city = data.get('destination_city')
+        destination_address = data.get('destination_address')
+        destination_country = data.get('destination_country', 'Nigeria')
+        weight = float(data.get('weight', 1))  # Default to 1kg if not provided
+
+        if not destination_state or not destination_city:
+            return Response(
+                {"error": "Destination state and city are required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        print(f"📍 Destination: {destination_address}, {destination_city}, {destination_state}, {destination_country}")
+        print(f"📦 Weight: {weight}kg")
+
+        # Terminal Africa TShip API requires:
+        # 1. Create Addresses (origin and destination)
+        # 2. Create Parcel (with weight/dimensions)
+        # 3. Create Shipment (with addresses and parcel)
+        # 4. Get Rates from Shipment
+        
+        # Get origin address from cart items (first product's address)
+        from network.models import CartItem
+        cart_items = CartItem.objects.filter(cart__user=user)
+        first_cart_item = cart_items.first() if cart_items.exists() else None
+        
+        if first_cart_item and first_cart_item.product:
+            product = first_cart_item.product
+            origin_state = getattr(product, 'state', 'Lagos') or 'Lagos'
+            origin_city = getattr(product, 'city', 'Ikeja') or 'Ikeja'
+            origin_address = getattr(product, 'address_line1', '1, Denro Estate') or '1, Denro Estate'
+            origin_country = getattr(product, 'country', 'Nigeria') or 'Nigeria'
+        else:
+            origin_state = "Lagos"
+            origin_city = "Ikeja"
+            origin_address = "1, Denro Estate"
+            origin_country = "Nigeria"
+
+        # Terminal Africa TShip API uses Bearer token authentication
+        # Format: Authorization: Bearer SECRET_KEY
+        headers = {
+            "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        
+        print(f"🔐 Using Terminal Africa Base URL: {settings.TERMINAL_AFRICA_BASE_URL}")
+        print(f"🔑 Using Secret Key: {settings.TERMINAL_AFRICA_SECRET_KEY[:20]}...")
+
+        # Step 1: Create Origin Address
+        # Map country name to country code
+        country_code_map = {
+            'Nigeria': 'NG',
+            'Ghana': 'GH',
+            'Kenya': 'KE',
+            'South Africa': 'ZA',
+        }
+        origin_country_code = country_code_map.get(origin_country, 'NG')
+        
+        origin_address_payload = {
+            "name": "SuqSphere Warehouse",
+            "address_line1": origin_address,
+            "city": origin_city,
+            "state": origin_state,
+            "country": origin_country_code,
+            "contact_name": "SuqSphere",
+            "contact_phone": "+2340000000000",
+            "contact_email": "support@suqsphere.com",
+        }
+
+        print(f"🌍 Step 1: Creating origin address...")
+        origin_response = requests.post(
+            f"{settings.TERMINAL_AFRICA_BASE_URL}/addresses",
+            json=origin_address_payload,
+            headers=headers
+        )
+        print(f"Origin Address Response: {origin_response.status_code} - {origin_response.text}")
+
+        if origin_response.status_code not in [200, 201]:
+            raise Exception(f"Failed to create origin address: {origin_response.text}")
+
+        origin_data = origin_response.json()
+        
+        # Extract origin address ID - handle different response formats
+        origin_address_id = None
+        if origin_data.get('data'):
+            if isinstance(origin_data['data'], dict):
+                origin_address_id = origin_data['data'].get('id') or origin_data['data'].get('_id') or origin_data['data'].get('address_id')
+            elif isinstance(origin_data['data'], list) and len(origin_data['data']) > 0:
+                origin_address_id = origin_data['data'][0].get('id') or origin_data['data'][0].get('_id') or origin_data['data'][0].get('address_id')
+        else:
+            origin_address_id = origin_data.get('id') or origin_data.get('_id') or origin_data.get('address_id')
+        
+        if not origin_address_id:
+            raise Exception(f"Failed to extract origin address ID from response: {origin_response.text}")
+        
+        print(f"📍 Origin Address ID: {origin_address_id}")
+
+        # Step 2: Create Destination Address
+        # Get country code from destination_country if provided
+        destination_country_code = country_code_map.get(destination_country, 'NG')
+        
+        destination_address_payload = {
+            "name": user.get_full_name() or user.username,
+            "address_line1": destination_address or f"{destination_city}, {destination_state}",
+            "city": destination_city,
+            "state": destination_state,
+            "country": destination_country_code,
+            "contact_name": user.get_full_name() or user.username,
+            "contact_phone": user.phone_number or "+2340000000000",
+            "contact_email": user.email,
+        }
+
+        print(f"🌍 Step 2: Creating destination address...")
+        dest_response = requests.post(
+            f"{settings.TERMINAL_AFRICA_BASE_URL}/addresses",
+            json=destination_address_payload,
+            headers=headers
+        )
+        print(f"Destination Address Response: {dest_response.status_code} - {dest_response.text}")
+
+        if dest_response.status_code not in [200, 201]:
+            raise Exception(f"Failed to create destination address: {dest_response.text}")
+
+        dest_data = dest_response.json()
+        
+        # Extract destination address ID - handle different response formats
+        dest_address_id = None
+        if dest_data.get('data'):
+            if isinstance(dest_data['data'], dict):
+                dest_address_id = dest_data['data'].get('id') or dest_data['data'].get('_id') or dest_data['data'].get('address_id')
+            elif isinstance(dest_data['data'], list) and len(dest_data['data']) > 0:
+                dest_address_id = dest_data['data'][0].get('id') or dest_data['data'][0].get('_id') or dest_data['data'][0].get('address_id')
+        else:
+            dest_address_id = dest_data.get('id') or dest_data.get('_id') or dest_data.get('address_id')
+        
+        if not dest_address_id:
+            raise Exception(f"Failed to extract destination address ID from response: {dest_response.text}")
+        
+        print(f"📍 Destination Address ID: {dest_address_id}")
+
+        # Step 3: Create Parcel
+        # Get product info from cart for description and items
+        product_titles = []
+        parcel_items = []
+        total_items = 0
+        
+        if cart_items.exists():
+            cart_items_list = list(cart_items.select_related('product'))
+            # First pass: calculate total items
+            for cart_item in cart_items_list:
+                total_items += cart_item.quantity
+            
+            # Second pass: create items with proportional weight
+            for cart_item in cart_items_list:
+                product = cart_item.product
+                item_desc = f"{cart_item.quantity}x {product.title}"
+                product_titles.append(item_desc)
+                
+                # Calculate item weight (distribute total weight proportionally)
+                item_weight = (weight / total_items) * cart_item.quantity if total_items > 0 else weight / len(cart_items_list)
+                
+                # Get currency code from product currency
+                # Currency model has currencyName field (e.g., "NGN", "USD")
+                currency_code = "NGN"  # Default to NGN
+                if product.currency:
+                    currency_name = product.currency.currencyName or ''
+                    # Extract currency code (should be uppercase like "NGN", "USD")
+                    if currency_name:
+                        currency_code = currency_name.upper().strip()
+                    # Ensure it's a valid 3-letter code, default to NGN if not
+                    if len(currency_code) != 3:
+                        currency_code = "NGN"
+                
+                parcel_items.append({
+                    "name": product.title,  # Required: name field
+                    "description": product.title,  # Optional: description field
+                    "quantity": cart_item.quantity,
+                    "value": float(product.price * cart_item.quantity),
+                    "weight": round(item_weight, 2),
+                    "currency": currency_code,  # Required: currency field
+                })
+        
+        # If no cart items, create a default item
+        if not parcel_items:
+            parcel_items = [{
+                "name": "Product shipment",  # Required: name field
+                "description": "Product shipment",  # Optional: description field
+                "quantity": 1,
+                "value": 0.0,
+                "weight": weight,
+                "currency": "NGN",  # Required: currency field
+            }]
+        
+        parcel_description = f"Package containing: {', '.join(product_titles[:3])}" if product_titles else "Product shipment"
+        if len(product_titles) > 3:
+            parcel_description += f" and {len(product_titles) - 3} more item(s)"
+        
+        parcel_payload = {
+            "description": parcel_description[:500],  # Limit description length
+            "weight": weight,
+            "weight_unit": "kg",
+            # Default dimensions if not provided
+            "length": 10,
+            "width": 10,
+            "height": 10,
+            "dimension_unit": "cm",
+            "items": parcel_items[:10],  # Limit to 10 items max
+        }
+        
+        print(f"📦 Parcel payload: description='{parcel_description[:100]}...', items_count={len(parcel_items)}")
+
+        print(f"🌍 Step 3: Creating parcel...")
+        parcel_response = requests.post(
+            f"{settings.TERMINAL_AFRICA_BASE_URL}/parcels",
+            json=parcel_payload,
+            headers=headers
+        )
+        print(f"Parcel Response: {parcel_response.status_code} - {parcel_response.text}")
+
+        if parcel_response.status_code not in [200, 201]:
+            raise Exception(f"Failed to create parcel: {parcel_response.text}")
+
+        parcel_data = parcel_response.json()
+        
+        # Extract parcel ID - Terminal Africa returns it in different formats
+        parcel_id = None
+        if parcel_data.get('data'):
+            # Check if data is a dict with id field
+            if isinstance(parcel_data['data'], dict):
+                parcel_id = parcel_data['data'].get('id') or parcel_data['data'].get('_id') or parcel_data['data'].get('parcel_id')
+            # Check if data is a list
+            elif isinstance(parcel_data['data'], list) and len(parcel_data['data']) > 0:
+                parcel_id = parcel_data['data'][0].get('id') or parcel_data['data'][0].get('_id') or parcel_data['data'][0].get('parcel_id')
+        else:
+            # Try direct fields
+            parcel_id = parcel_data.get('id') or parcel_data.get('_id') or parcel_data.get('parcel_id')
+        
+        if not parcel_id:
+            raise Exception(f"Failed to extract parcel ID from response: {parcel_response.text}")
+        
+        print(f"📦 Extracted Parcel ID: {parcel_id}")
+
+        # Step 4: Create Shipment
+        # Terminal Africa API requires "parcels" array (not parcel_id)
+        shipment_payload = {
+            "pickup_address_id": origin_address_id,
+            "delivery_address_id": dest_address_id,
+            "parcels": [parcel_id],  # Use parcels array as required by API
+        }
+        
+        print(f"🚢 Shipment payload:")
+        print(f"   pickup_address_id: {origin_address_id}")
+        print(f"   delivery_address_id: {dest_address_id}")
+        print(f"   parcels: [{parcel_id}]")
+
+        print(f"🌍 Step 4: Creating shipment...")
+        shipment_response = requests.post(
+            f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
+            json=shipment_payload,
+            headers=headers
+        )
+        print(f"Shipment Response: {shipment_response.status_code} - {shipment_response.text}")
+
+        if shipment_response.status_code not in [200, 201]:
+            raise Exception(f"Failed to create shipment: {shipment_response.text}")
+
+        shipment_data = shipment_response.json()
+        shipment_id = shipment_data.get('data', {}).get('id') if shipment_data.get('data') else shipment_data.get('id')
+
+        # Step 5: Get Rates from Shipment
+        print(f"🌍 Step 5: Getting rates for shipment {shipment_id}...")
+        rates_response = requests.get(
+            f"{settings.TERMINAL_AFRICA_BASE_URL}/rates?shipment_id={shipment_id}",
+            headers=headers
+        )
+        print(f"Rates Response: {rates_response.status_code} - {rates_response.text}")
+
+        if rates_response.status_code == 200:
+            rates_data = rates_response.json()
+            
+            # Extract rates from response
+            rates = rates_data.get('data', {}).get('rates', []) if rates_data.get('data') else rates_data.get('rates', [])
+            
+            if rates and len(rates) > 0:
+                # Get the first (cheapest) rate
+                first_rate = rates[0]
+                shipping_cost = float(first_rate.get('total_amount', 0) or first_rate.get('amount', 0))
+                
+                print(f"✅ Shipping cost calculated: ₦{shipping_cost}")
+                
+                return Response({
+                    "status": "success",
+                    "shipping_cost": shipping_cost,
+                    "currency": "NGN",
+                    "rates": rates,  # Return all rates for frontend selection
+                    "shipment_id": shipment_id,
+                })
+            else:
+                # If no rates, use default calculation
+                default_cost = weight * 500  # ₦500 per kg
+                print(f"⚠️ No rates available, using default: ₦{default_cost}")
+                
+                return Response({
+                    "status": "success",
+                    "shipping_cost": default_cost,
+                    "currency": "NGN",
+                    "rates": [],
+                    "note": "Using default shipping rate",
+                })
+        else:
+            # API call failed, use default calculation
+            default_cost = weight * 500
+            print(f"❌ Terminal Africa API call failed, using default: ₦{default_cost}")
+            print(f"Error: {rates_response.text}")
+            
+            return Response({
+                "status": "success",
+                "shipping_cost": default_cost,
+                "currency": "NGN",
+                "rates": [],
+                "note": "Using default shipping rate due to API error",
+            })
+
+    except Exception as e:
+        print("🔥 Exception occurred during shipping quote calculation:")
+        print(traceback.format_exc())
+        
+        # Return default shipping cost on error
+        weight = float(request.data.get('weight', 1))
+        default_cost = weight * 500
+        
+        return Response({
+            "status": "success",
+            "shipping_cost": default_cost,
+            "currency": "NGN",
+            "rates": [],
+            "note": "Using default shipping rate due to error",
+            "error": str(e),
+        }, status=status.HTTP_200_OK)  # Return 200 even on error so checkout can proceed
+
+    finally:
+        print("=== TERMINAL AFRICA SHIPPING QUOTE ENDED ===\n")
 
 
 

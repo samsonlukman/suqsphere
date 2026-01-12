@@ -13,14 +13,21 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = False # 🚀 Set to False in production
+DEBUG = True # 🚀 Set to False in production
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
 
+# Terminal Africa API Keys (TShip API)
+# Test keys use sandbox endpoint, live keys use api.terminal.africa
+TERMINAL_AFRICA_PUBLIC_KEY = "pk_test_P84RbT1uAC6wDzser7PBje4gjI4d3m69"
+TERMINAL_AFRICA_SECRET_KEY = "sk_test_LHXN2QhwVg633t4sz5Vg2UPaYsrPTe7y"
+# Use sandbox for test keys, api.terminal.africa for live keys
+TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
+
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.202.37.66', '10.91.28.66', '127.0.0.1', 
+    'suqsphere.com', '10.202.37.66', '10.91.28.66', '10.32.97.66', '127.0.0.1', 
     'www.suqsphere.com', '13.60.34.232', '10.102.181.66',
       '192.168.0.202','10.112.10.66', 'localhost', '*'
 ]
@@ -141,6 +148,7 @@ DATABASES = {
         'PORT': '5432',
     }
 }
+
 
 # ============================================================
 # 👥 AUTH CONFIGURATION

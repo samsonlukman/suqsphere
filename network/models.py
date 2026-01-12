@@ -127,6 +127,30 @@ class Friend(models.Model):
     class Meta:
         unique_together = ('follower', 'following')
 
+
+class FriendRequest(models.Model):
+    """Friend request model - when user sends friend request, they automatically follow the requested user"""
+    requester = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_friend_requests')
+    requested = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_friend_requests')
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ('pending', 'Pending'),
+            ('accepted', 'Accepted'),
+            ('declined', 'Declined'),
+        ],
+        default='pending'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ('requester', 'requested')
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.requester.username} -> {self.requested.username} ({self.status})"
+
 # This model represents a one-on-one chat
 class Conversation(models.Model):
     participants = models.ManyToManyField(User, related_name='conversations')
@@ -210,6 +234,54 @@ class CommentLike(models.Model):
 
     def __str__(self):
         return f"{self.user} likes comment {self.comment.id}"
+
+
+# Reels Models
+class Reel(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="user_reels")
+    video = models.FileField(upload_to='reels/videos/')
+    caption = models.TextField(blank=True, max_length=5000)
+    timestamp = models.DateTimeField(auto_now_add=True)
+    duration = models.FloatField(help_text="Video duration in seconds", null=True, blank=True)
+    
+    class Meta:
+        ordering = ['-timestamp']
+    
+    def __str__(self):
+        return f"Reel by {self.user.username} - {self.timestamp}"
+
+
+class ReelLike(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="user_reel_likes")
+    reel = models.ForeignKey(Reel, on_delete=models.CASCADE, related_name="reel_likes")
+    timestamp = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        unique_together = ('user', 'reel')  # A user can like a reel only once
+    
+    def __str__(self):
+        return f"{self.user} likes reel {self.reel.id}"
+
+
+class ReelComment(models.Model):
+    author = models.ForeignKey(User, on_delete=models.CASCADE, related_name="user_reel_comments")
+    reel = models.ForeignKey(Reel, on_delete=models.CASCADE, related_name="reel_comments")
+    message = models.CharField(max_length=10000)
+    timestamp = models.DateTimeField(auto_now_add=True)
+    
+    parent = models.ForeignKey(
+        'self',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='replies'
+    )
+    
+    class Meta:
+        ordering = ['timestamp']
+    
+    def __str__(self):
+        return f"{self.author} commented on reel {self.reel.id}"
     
 # Define the Group model and GroupPost model
 class Group(models.Model):
@@ -473,13 +545,18 @@ class Product(models.Model):
     title = models.CharField(max_length=100)
     description = models.TextField(max_length=1000)
     
-    # --- NEW FIELD FOR STATE LOCATION ---
+    # --- PRODUCT ADDRESS FIELDS FOR TERMINAL AFRICA ---
+    country = models.CharField(max_length=100, default='Nigeria', help_text="Country where product is located")
     state = models.CharField(
         max_length=50,
         choices=NIGERIAN_STATES,
         default='LAGOS',  
-        help_text="The Nigerian state where the product is located."
+        help_text="State where product is located"
     )
+    city = models.CharField(max_length=100, default='Ikeja', help_text="City where product is located")
+    address_line1 = models.CharField(max_length=255, default='1, Denro Estate', help_text="Primary address line")
+    address_line2 = models.CharField(max_length=255, blank=True, null=True, help_text="Secondary address line (optional)")
+    postal_code = models.CharField(max_length=20, blank=True, null=True, help_text="Postal/ZIP code")
     
     # Financials and Inventory
     price = models.DecimalField(max_digits=20, decimal_places=2)

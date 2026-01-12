@@ -4,6 +4,7 @@ from network.api.views import *
 from network.api.market_views import *
 from network.api import market_views
 from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views, bug_report_views
+from network.api import location_views
 from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()
@@ -55,8 +56,21 @@ urlpatterns = [
     path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('follow/<int:user_id>/', FollowUnfollowView.as_view(), name='api_follow-unfollow'),
     path('posts/create/', CreatePostAPIView.as_view(), name='api_create-post'),
+    
+    # Reels URLs
+    path('reels/', ReelListCreateView.as_view(), name='api_reels-list-create'),
+    path('reels/<int:pk>/', ReelDetailView.as_view(), name='api_reel-detail'),
+    path('reels/<int:reel_id>/like/', ReelLikeToggleView.as_view(), name='api_reel-like-toggle'),
+    path('reels/comments/', ReelCommentListCreateView.as_view(), name='api_reel-comments-list-create'),
+    path('users/<int:user_id>/reels/', UserReelsView.as_view(), name='api_user-reels'),
 
     path('friends/', FriendsListView.as_view(), name='api_friends-list'),
+    path('friend-requests/send/<int:user_id>/', FriendRequestSendView.as_view(), name='api_friend-request-send'),
+    path('friend-requests/', FriendRequestListView.as_view(), name='api_friend-requests-list'),
+    path('friend-requests/<int:request_id>/accept/', FriendRequestAcceptView.as_view(), name='api_friend-request-accept'),
+    path('friend-requests/<int:request_id>/decline/', FriendRequestDeclineView.as_view(), name='api_friend-request-decline'),
+    path('friend-requests/count/', FriendRequestCountView.as_view(), name='api_friend-requests-count'),
+    path('unfriend/<int:user_id>/', UnfriendView.as_view(), name='api_unfriend'),
     path('friends/search/', SearchFriendsView.as_view(), name='api_friends-search'),
     path('conversations/', ConversationsListView.as_view(), name='api_conversations-list'),
     path('conversations/<int:other_user_id>/', ConversationView.as_view(), name='api_conversation-detail'),
@@ -75,6 +89,11 @@ urlpatterns = [
     path('cart/', CartView.as_view(), name='cart'),
     path('cart/update-item/', CartItemUpdateView.as_view(), name='cart-item-update'),
 
+    # Location endpoints for countries, states, cities
+    path('locations/countries/', location_views.get_countries, name='get-countries'),
+    path('locations/states/', location_views.get_states, name='get-states'),
+    path('locations/cities/', location_views.get_cities, name='get-cities'),
+
     path('search/', GlobalSearchAPIView.as_view(), name='global-search'),
 
     path('my-products/', MyProductsListView.as_view(), name='my-products'),
@@ -85,6 +104,7 @@ urlpatterns = [
     path('checkout/complete/', market_views.complete_checkout, name='complete-checkout'),
     path('initialize-payment/', market_views.initialize_payment, name='initialize-payment'),
     path('create_kwik_delivery/', market_views.create_kwik_delivery, name='create-quick-delivery'),
+    path('terminal-africa/shipping-quote/', market_views.terminal_africa_shipping_quote, name='terminal-africa-shipping-quote'),
     path('manual-checkout/', manual_checkout, name='manual-checkout'),
 
     path('orders/', UserOrdersView.as_view(), name='user-orders'),
@@ -179,6 +199,8 @@ urlpatterns = [
     path('admin/withdrawals/', crowdfunding_views.WithdrawalRequestAdminListView.as_view(), name='admin-withdrawal-list'),
     path('admin/withdrawals/<int:pk>/approve/', crowdfunding_views.WithdrawalRequestAdminApproveView.as_view(), name='admin-withdrawal-approve'),
     path('admin/withdrawals/<int:pk>/reject/', crowdfunding_views.WithdrawalRequestAdminRejectView.as_view(), name='admin-withdrawal-reject'),
+    
+    path('app-version/', views.get_app_version, name='app-version'),
     
     path('', include(router.urls)),
 ]

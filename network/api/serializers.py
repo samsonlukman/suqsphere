@@ -50,6 +50,16 @@ class FriendsSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'username', 'first_name', 'last_name', 'profile_pics']
 
+
+class FriendRequestSerializer(serializers.ModelSerializer):
+    requester = UserSerializer(read_only=True)
+    requested = UserSerializer(read_only=True)
+    
+    class Meta:
+        model = FriendRequest
+        fields = ['id', 'requester', 'requested', 'status', 'created_at', 'updated_at']
+        read_only_fields = ['status', 'created_at', 'updated_at']
+
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
     
@@ -184,6 +194,76 @@ class PostSerializer(serializers.ModelSerializer):
     def get_total_comments(self, obj):
         return obj.postComment.count()
 
+
+# Reels Serializers
+class ReelCommentSerializer(serializers.ModelSerializer):
+    author = UserSerializer(read_only=True)
+    reel = serializers.PrimaryKeyRelatedField(queryset=Reel.objects.all(), write_only=True, required=False)
+    likes_count = serializers.SerializerMethodField()
+    liked_by_me = serializers.SerializerMethodField()
+    replies = RecursiveField(many=True, read_only=True)
+
+    class Meta:
+        model = ReelComment
+        fields = ['id', 'author', 'reel', 'message', 'timestamp', 'parent', 'likes_count', 'liked_by_me', 'replies']
+        read_only_fields = ['timestamp', 'likes_count', 'liked_by_me', 'replies']
+        extra_kwargs = {
+            'parent': {'required': False, 'allow_null': True}
+        }
+
+    def validate(self, data):
+        if self.instance is None and 'reel' not in data:
+            raise serializers.ValidationError({'reel': 'This field is required.'})
+        if self.instance is None and not data.get('message'):
+            raise serializers.ValidationError({'message': 'This field is required.'})
+        if self.instance is not None and 'message' in data and not data['message']:
+            raise serializers.ValidationError({'message': 'This field cannot be empty.'})
+        return data
+
+    def get_likes_count(self, obj):
+        # For now, reels don't have comment likes, but keeping structure for future
+        return 0
+
+    def get_liked_by_me(self, obj):
+        # For now, reels don't have comment likes, but keeping structure for future
+        return False
+
+
+class ReelSerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+    video = serializers.SerializerMethodField()
+    total_likes = serializers.SerializerMethodField()
+    total_comments = serializers.SerializerMethodField()
+    liked_by_me = serializers.SerializerMethodField()
+    comments = ReelCommentSerializer(many=True, read_only=True, source='reel_comments')
+
+    class Meta:
+        model = Reel
+        fields = [
+            'id', 'user', 'video', 'caption', 'timestamp', 'duration',
+            'total_likes', 'total_comments', 'liked_by_me', 'comments'
+        ]
+        read_only_fields = ['user', 'timestamp', 'total_likes', 'total_comments', 'liked_by_me']
+
+    def get_video(self, obj):
+        if obj.video:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.video.url)
+            return obj.video.url
+        return None
+
+    def get_total_likes(self, obj):
+        return obj.reel_likes.count()
+
+    def get_total_comments(self, obj):
+        return obj.reel_comments.count()
+
+    def get_liked_by_me(self, obj):
+        request = self.context.get('request')
+        if request and request.user.is_authenticated:
+            return obj.reel_likes.filter(user=request.user).exists()
+        return False
 
 
 class SocialMediaSearchSerializer(serializers.Serializer):
@@ -334,19 +414,48 @@ class ProductSerializer(serializers.ModelSerializer):
             'currency_id', 'category_id', # Writable fields for input
             'created_at', 'updated_at', 'weight',
             'average_rating', 'total_reviews', # Product rating fields
+            # Address fields for Terminal Africa
+            'country', 'city', 'address_line1', 'address_line2', 'postal_code',
         ]
-        extra_kwargs = {'state': {'required': True}}
+        extra_kwargs = {
+            'state': {'required': True},
+            'country': {'required': False},  # Has default value
+            'city': {'required': False},  # Has default value
+            'address_line1': {'required': False},  # Has default value
+            'address_line2': {'required': False},
+            'postal_code': {'required': False},
+        }
 
     def create(self, validated_data):
         images_data = self.context.get('request').FILES.getlist('images')
 
+        # Extract address fields from validated_data to ensure they're saved
+        # Use get() to provide defaults if fields aren't provided
+        country = validated_data.pop('country', None) or 'Nigeria'
+        city = validated_data.pop('city', None) or 'Ikeja'
+        address_line1 = validated_data.pop('address_line1', None) or '1, Denro Estate'
+        address_line2 = validated_data.pop('address_line2', None) or ''
+        postal_code = validated_data.pop('postal_code', None) or ''
+        
+        # Create product with all fields including address fields
         product = Product.objects.create(
             seller=self.context['request'].user,
-            **validated_data
+            country=country,
+            city=city,
+            address_line1=address_line1,
+            address_line2=address_line2 if address_line2 else None,
+            postal_code=postal_code if postal_code else None,
+            **validated_data  # This includes all other fields
         )
 
         for image_file in images_data:
             MarketImage.objects.create(product=product, image=image_file)
+        
+        print(f"\n✅ Product created with address:")
+        print(f"   Country: {product.country}")
+        print(f"   City: {product.city}")
+        print(f"   Address Line1: {product.address_line1}")
+        print(f"   State: {product.state}\n")
             
         return product
 

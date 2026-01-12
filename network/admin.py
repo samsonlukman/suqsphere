@@ -52,6 +52,14 @@ admin.site.register(ForumTopic)
 admin.site.register(Follow)
 admin.site.register(Post)
 admin.site.register(Friend)
+
+@admin.register(FriendRequest)
+class FriendRequestAdmin(admin.ModelAdmin):
+    list_display = ('id', 'requester', 'requested', 'status', 'created_at')
+    list_filter = ('status', 'created_at')
+    search_fields = ('requester__username', 'requested__username')
+    readonly_fields = ('created_at', 'updated_at')
+
 admin.site.register(Conversation)
 admin.site.register(Message)
 admin.site.register(Comment)
@@ -61,6 +69,31 @@ admin.site.register(Love)
 admin.site.register(Haha)
 admin.site.register(Shock)
 admin.site.register(CommentLike)
+
+# Reels Models
+@admin.register(Reel)
+class ReelAdmin(admin.ModelAdmin):
+    list_display = ('id', 'user', 'caption_preview', 'duration', 'timestamp', 'total_likes', 'total_comments')
+    list_filter = ('timestamp',)
+    search_fields = ('caption', 'user__username')
+    readonly_fields = ('timestamp',)
+    date_hierarchy = 'timestamp'
+    
+    def caption_preview(self, obj):
+        return obj.caption[:50] + '...' if obj.caption and len(obj.caption) > 50 else (obj.caption or '')
+    caption_preview.short_description = 'Caption'
+    
+    def total_likes(self, obj):
+        return obj.reel_likes.count()
+    total_likes.short_description = 'Likes'
+    
+    def total_comments(self, obj):
+        return obj.reel_comments.count()
+    total_comments.short_description = 'Comments'
+
+admin.site.register(ReelLike)
+admin.site.register(ReelComment)
+
 admin.site.register(Group)
 admin.site.register(GroupPost)
 admin.site.register(GroupComment)
@@ -82,19 +115,25 @@ class ProductAdmin(admin.ModelAdmin):
         'price',
         'currency',
         'category',
+        'country',
         'state',
+        'city',
+        'address_line1',
         'weight',
         'is_active',
         'is_sold_out',
         'stock_quantity',
     )
-    list_filter = ('is_active', 'is_featured', 'category', 'currency')
-    search_fields = ('title', 'description', 'state', 'category' 'seller__username', 'weight')
+    list_filter = ('is_active', 'is_featured', 'category', 'currency', 'country', 'state')
+    search_fields = ('title', 'description', 'state', 'city', 'address_line1', 'country', 'category', 'seller__username', 'weight')
     prepopulated_fields = {'title': ('description',)}
     readonly_fields = ('is_sold_out',)
     fieldsets = (
         ('Product Information', {
-            'fields': ('title', 'description', 'price', 'currency', 'category', 'stock_quantity', 'state', 'weight')
+            'fields': ('title', 'description', 'price', 'currency', 'category', 'stock_quantity', 'weight')
+        }),
+        ('Location & Address', {
+            'fields': ('country', 'state', 'city', 'address_line1', 'address_line2', 'postal_code')
         }),
         ('Status', {
             'fields': ('is_active', 'is_featured', 'is_sold_out')

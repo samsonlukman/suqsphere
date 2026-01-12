@@ -2,7 +2,7 @@ from django.db.models import F, ExpressionWrapper, DateTimeField, Value
 from datetime import datetime
 from django.db.models.functions import Coalesce
 from django.contrib.auth import authenticate, login, logout, get_user_model
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import HttpResponseForbidden, HttpResponseBadRequest, Http404
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_exempt
@@ -138,9 +138,17 @@ class IndexView(APIView):
             total_shocks=Count('postShock'),
         ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')  # Prefetch related comments
 
+        # Reels by friends and users the current user follows
+        reels = Reel.objects.filter(user__in=all_users_to_show).select_related('user').prefetch_related(
+            'reel_likes', 'reel_comments__author'
+        ).order_by('-timestamp')
+
         # Paginate posts
         paginator = CustomPagination()
         page_posts = paginator.paginate_queryset(posts, request)
+        
+        # Paginate reels
+        page_reels = paginator.paginate_queryset(reels, request)
 
         # Suggested groups
         suggested_groups = Group.objects.all()
@@ -157,6 +165,7 @@ class IndexView(APIView):
 
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True)
+        reels_serializer = ReelSerializer(page_reels, many=True, context={'request': request})
         groups_serializer = GroupSerializer(groups, many=True)
         suggested_groups_serializer = GroupSerializer(suggested_groups, many=True)
         following_only_serializer = UserSerializer(following_only, many=True)
@@ -168,6 +177,7 @@ class IndexView(APIView):
             "following_only": following_only_serializer.data,
             "suggested_groups": suggested_groups_serializer.data,
             "posts": posts_serializer.data,
+            "reels": reels_serializer.data,
             "groups": groups_serializer.data,
             "random_products": random_products_serializer.data,
         })
@@ -240,6 +250,8 @@ class RandomPostsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        user = request.user
+        
         # Fetch all posts, ordered by latest
         posts = Post.objects.annotate(
             total_likes=Count('post_like'),
@@ -253,17 +265,43 @@ class RandomPostsView(APIView):
         paginator = CustomPagination()
         page_posts = paginator.paginate_queryset(posts, request)
         
+        # Get friend status for each post's user
+        # Get all unique user IDs from posts
+        post_user_ids = [post.user.id for post in page_posts if post.user]
+        
+        # Get friends (mutual following)
+        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+        friends_ids = set(following_ids).intersection(followers_ids)
+        
+        # Get pending friend requests sent by current user
+        pending_sent_requests = FriendRequest.objects.filter(
+            requester=user,
+            status='pending'
+        ).values_list('requested_id', flat=True)
+        
+        # Serialize data
+        posts_serializer = PostSerializer(page_posts, many=True, context={'request': request})
+        posts_data = posts_serializer.data
+        
+        # Add friend status to each post
+        for post_data in posts_data:
+            post_user_id = post_data.get('user', {}).get('id')
+            if post_user_id and post_user_id != user.id:
+                post_data['is_friend'] = post_user_id in friends_ids
+                post_data['friend_request_pending'] = post_user_id in pending_sent_requests
+            else:
+                post_data['is_friend'] = False
+                post_data['friend_request_pending'] = False
+        
         # Get random products for product slider (5 products)
         import random
         all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
         random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
-        
-        # Serialize data
-        posts_serializer = PostSerializer(page_posts, many=True)
         random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
 
         return paginator.get_paginated_response({
-            "posts": posts_serializer.data,
+            "posts": posts_data,
             "random_products": random_products_serializer.data,
         })
 class ProfileView(APIView):
@@ -302,6 +340,36 @@ class ProfileView(APIView):
         # Friends of `profile_user` (mutual following)
         profile_user_friends_ids = set(profile_user_following_ids).intersection(profile_user_follower_ids)
 
+        # Check friend request status
+        is_friend = False
+        friend_request_status = None  # 'pending_sent', 'pending_received', 'none'
+        if requesting_user.is_authenticated and requesting_user.id != profile_user.id:
+            # Check if already friends
+            is_friend = requesting_user.id in profile_user_friends_ids
+            
+            if not is_friend:
+                # Check if there's a pending request from requester to profile_user
+                sent_request = FriendRequest.objects.filter(
+                    requester=requesting_user,
+                    requested=profile_user,
+                    status='pending'
+                ).exists()
+                
+                if sent_request:
+                    friend_request_status = 'pending_sent'
+                else:
+                    # Check if there's a pending request from profile_user to requester
+                    received_request = FriendRequest.objects.filter(
+                        requester=profile_user,
+                        requested=requesting_user,
+                        status='pending'
+                    ).exists()
+                    
+                    if received_request:
+                        friend_request_status = 'pending_received'
+                    else:
+                        friend_request_status = 'none'
+
         # --- CRITICAL FIX END ---
 
         # Get `profile_user`'s posts (this part was already correct)
@@ -326,6 +394,8 @@ class ProfileView(APIView):
             "user": user_serializer.data,              # Data for the profile being viewed
             "posts": posts_serializer.data,            # Posts of the profile being viewed
             "is_following": is_following,              # If the requesting_user follows profile_user
+            "is_friend": is_friend,                    # If the requesting_user and profile_user are friends
+            "friend_request_status": friend_request_status,  # Friend request status
             
             # --- Return connections for `profile_user` ---
             "followers_count": list(profile_user_follower_ids), # Return list of IDs for profile_user's followers
@@ -855,7 +925,182 @@ def get_user_by_username(request):
         return Response(serializer.data, status=status.HTTP_200_OK)
     except User.DoesNotExist:
         return Response({"error": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+
+
+# Reels API Views
+class ReelListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request):
+        """List all reels with pagination"""
+        reels = Reel.objects.select_related('user').prefetch_related(
+            'reel_likes', 'reel_comments__author'
+        ).order_by('-timestamp')
+        
+        paginator = CustomPagination()
+        page_reels = paginator.paginate_queryset(reels, request)
+        
+        serializer = ReelSerializer(page_reels, many=True, context={'request': request})
+        return paginator.get_paginated_response(serializer.data)
+
+    @transaction.atomic
+    def post(self, request):
+        """Create a new reel"""
+        try:
+            video_file = request.FILES.get('video')
+            caption = request.data.get('caption', '').strip()
+            duration = request.data.get('duration')  # Duration in seconds (sent from frontend)
+
+            # Validation
+            if not video_file:
+                return Response(
+                    {"error": "Video file is required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Validate duration (max 3 minutes = 180 seconds)
+            duration_float = None
+            if duration:
+                try:
+                    duration_float = float(duration)
+                    if duration_float > 180:
+                        return Response(
+                            {"error": "Video duration cannot exceed 3 minutes (180 seconds)."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    if duration_float <= 0:
+                        return Response(
+                            {"error": "Video duration must be greater than 0."},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                except (ValueError, TypeError):
+                    return Response(
+                        {"error": "Invalid duration value."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+            # Create reel
+            reel = Reel.objects.create(
+                user=request.user,
+                video=video_file,
+                caption=caption,
+                duration=duration_float
+            )
+
+            serializer = ReelSerializer(reel, context={'request': request})
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class ReelDetailView(RetrieveAPIView):
+    queryset = Reel.objects.all()
+    serializer_class = ReelSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Reel.objects.select_related('user').prefetch_related(
+            'reel_likes', 'reel_comments__author'
+        )
     
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={'request': request})
+        return Response(serializer.data)
+
+
+class ReelLikeToggleView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, reel_id):
+        """Toggle like on a reel"""
+        reel = get_object_or_404(Reel, pk=reel_id)
+        user = request.user
+
+        like, created = ReelLike.objects.get_or_create(user=user, reel=reel)
+
+        if created:
+            # Notify the reel owner if the liker is not the owner
+            if reel.user != user:
+                NotificationService.create(
+                    recipient=reel.user,
+                    sender=user,
+                    notification_type='like',
+                    message=f"{user.username} liked your reel",
+                    metadata={'reel_id': reel.id}
+                )
+            return Response({"status": "liked", "liked": True}, status=status.HTTP_201_CREATED)
+        else:
+            like.delete()
+            return Response({"status": "unliked", "liked": False}, status=status.HTTP_200_OK)
+
+
+class ReelCommentListCreateView(ListCreateAPIView):
+    serializer_class = ReelCommentSerializer
+    pagination_class = None
+    filter_backends = [OrderingFilter]
+    ordering = ['timestamp']
+    permission_classes = [IsAuthenticatedOrReadOnly]
+
+    def get_queryset(self):
+        """Return top-level comments for a reel, with replies prefetched"""
+        reel_id = self.request.query_params.get('reel_id')
+        queryset = ReelComment.objects.filter(parent__isnull=True)
+
+        if reel_id:
+            queryset = queryset.filter(reel_id=reel_id)
+
+        queryset = queryset.select_related('author').prefetch_related(
+            'replies__author',
+            'replies__replies__author',
+        ).order_by('-timestamp')
+
+        return queryset.distinct()
+
+    def perform_create(self, serializer):
+        """Create a comment and notify the reel owner"""
+        comment = serializer.save(author=self.request.user)
+        
+        # Notify the reel owner if the commenter is not the owner
+        if comment.reel.user != self.request.user:
+            NotificationService.create(
+                recipient=comment.reel.user,
+                sender=self.request.user,
+                notification_type='comment',
+                message=f"{self.request.user.username} commented on your reel",
+                metadata={'reel_id': comment.reel.id, 'comment_id': comment.id}
+            )
+
+
+class UserReelsView(APIView):
+    """Get reels by a specific user (for profile page)"""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, user_id):
+        try:
+            user = User.objects.get(id=user_id)
+        except User.DoesNotExist:
+            return Response(
+                {"error": "User not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        reels = Reel.objects.filter(user=user).select_related('user').prefetch_related(
+            'reel_likes', 'reel_comments__author'
+        ).order_by('-timestamp')
+        
+        paginator = CustomPagination()
+        page_reels = paginator.paginate_queryset(reels, request)
+        
+        serializer = ReelSerializer(page_reels, many=True, context={'request': request})
+        return paginator.get_paginated_response(serializer.data)
+
+
 class FriendsListView(APIView):
     permission_classes = [IsAuthenticated]
     
@@ -868,6 +1113,245 @@ class FriendsListView(APIView):
         friends = User.objects.filter(id__in=friends_ids).order_by('first_name', 'last_name', 'username')
         serializer = FriendsSerializer(friends, many=True)
         return Response(serializer.data)
+
+
+class FriendRequestSendView(APIView):
+    """Send a friend request - automatically makes requester follow requested user"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, user_id):
+        try:
+            requested_user = User.objects.get(id=user_id)
+        except User.DoesNotExist:
+            return Response(
+                {"error": "User not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        requester = request.user
+        
+        # Can't send friend request to yourself
+        if requester.id == requested_user.id:
+            return Response(
+                {"error": "Cannot send friend request to yourself."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Check if already friends (both follow each other)
+        requester_follows = Follow.objects.filter(follower=requester, following=requested_user).exists()
+        requested_follows = Follow.objects.filter(follower=requested_user, following=requester).exists()
+        
+        if requester_follows and requested_follows:
+            return Response(
+                {"error": "You are already friends with this user."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Check if there's already a pending request (any status to avoid UNIQUE constraint error)
+        existing_request = FriendRequest.objects.filter(
+            requester=requester,
+            requested=requested_user
+        ).first()
+        
+        if existing_request:
+            if existing_request.status == 'pending':
+                return Response(
+                    {"error": "Friend request already sent."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            elif existing_request.status == 'accepted':
+                return Response(
+                    {"error": "You are already friends with this user."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            else:
+                # If declined, update to pending and create notification
+                existing_request.status = 'pending'
+                existing_request.save()
+                friend_request = existing_request
+                # Automatically make requester follow requested user
+                Follow.objects.get_or_create(follower=requester, following=requested_user)
+                # Create notification for requested user
+                NotificationService.create(
+                    recipient=requested_user,
+                    sender=requester,
+                    notification_type='friend_request',
+                    message=f"{requester.username} sent you a friend request",
+                    metadata={'friend_request_id': friend_request.id, 'user_id': requester.id}
+                )
+        else:
+            # Check if there's a pending request from the other user
+            reverse_request = FriendRequest.objects.filter(
+                requester=requested_user,
+                requested=requester,
+                status='pending'
+            ).first()
+            
+            if reverse_request:
+                # Auto-accept if the other user already sent a request
+                reverse_request.status = 'accepted'
+                reverse_request.save()
+                
+                # Make requester follow requested (if not already)
+                if not requester_follows:
+                    Follow.objects.get_or_create(follower=requester, following=requested_user)
+                
+                # Make requested follow requester (if not already)
+                if not requested_follows:
+                    Follow.objects.get_or_create(follower=requested_user, following=requester)
+                
+                # Create notification for requester
+                NotificationService.create(
+                    recipient=requester,
+                    sender=requested_user,
+                    notification_type='friend_request_accepted',
+                    message=f"{requested_user.username} accepted your friend request",
+                    metadata={'user_id': requested_user.id}
+                )
+                
+                return Response(
+                    {"message": "Friend request accepted automatically.", "status": "accepted"},
+                    status=status.HTTP_200_OK
+                )
+            
+            # Create new friend request
+            friend_request = FriendRequest.objects.create(
+                requester=requester,
+                requested=requested_user,
+                status='pending'
+            )
+            
+            # Automatically make requester follow requested user
+            Follow.objects.get_or_create(follower=requester, following=requested_user)
+            
+            # Create notification for requested user (only for new requests)
+            NotificationService.create(
+                recipient=requested_user,
+                sender=requester,
+                notification_type='friend_request',
+                message=f"{requester.username} sent you a friend request",
+                metadata={'friend_request_id': friend_request.id, 'user_id': requester.id}
+            )
+        
+        serializer = FriendRequestSerializer(friend_request)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class FriendRequestListView(APIView):
+    """Get all friend requests for the current user"""
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request):
+        user = request.user
+        # Get pending requests received by the user
+        received_requests = FriendRequest.objects.filter(
+            requested=user,
+            status='pending'
+        ).select_related('requester').order_by('-created_at')
+        
+        serializer = FriendRequestSerializer(received_requests, many=True)
+        return Response(serializer.data)
+
+
+class FriendRequestAcceptView(APIView):
+    """Accept a friend request - automatically makes acceptor follow requester"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, request_id):
+        try:
+            friend_request = FriendRequest.objects.get(id=request_id, requested=request.user, status='pending')
+        except FriendRequest.DoesNotExist:
+            return Response(
+                {"error": "Friend request not found or already processed."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Update status
+        friend_request.status = 'accepted'
+        friend_request.save()
+        
+        # Make acceptor (requested) follow requester
+        Follow.objects.get_or_create(follower=request.user, following=friend_request.requester)
+        
+        # Check if requester already follows acceptor (they should, since they sent the request)
+        # If not, create it (shouldn't happen, but just in case)
+        Follow.objects.get_or_create(follower=friend_request.requester, following=request.user)
+        
+        # Create notification for requester
+        NotificationService.create(
+            recipient=friend_request.requester,
+            sender=request.user,
+            notification_type='friend_request_accepted',
+            message=f"{request.user.username} accepted your friend request",
+            metadata={'user_id': request.user.id}
+        )
+        
+        serializer = FriendRequestSerializer(friend_request)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class FriendRequestDeclineView(APIView):
+    """Decline a friend request"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, request_id):
+        try:
+            friend_request = FriendRequest.objects.get(id=request_id, requested=request.user, status='pending')
+        except FriendRequest.DoesNotExist:
+            return Response(
+                {"error": "Friend request not found or already processed."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Update status
+        friend_request.status = 'declined'
+        friend_request.save()
+        
+        # Remove the follow relationship (requester was following requested)
+        Follow.objects.filter(follower=friend_request.requester, following=request.user).delete()
+        
+        return Response(
+            {"message": "Friend request declined."},
+            status=status.HTTP_200_OK
+        )
+
+
+class FriendRequestCountView(APIView):
+    """Get count of pending friend requests"""
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request):
+        count = FriendRequest.objects.filter(requested=request.user, status='pending').count()
+        return Response({"count": count})
+
+
+class UnfriendView(APIView):
+    """Unfriend a user - removes both follow relationships"""
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request, user_id):
+        try:
+            other_user = User.objects.get(id=user_id)
+        except User.DoesNotExist:
+            return Response(
+                {"error": "User not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Remove both follow relationships
+        Follow.objects.filter(follower=request.user, following=other_user).delete()
+        Follow.objects.filter(follower=other_user, following=request.user).delete()
+        
+        # Delete any friend requests between them
+        FriendRequest.objects.filter(
+            models.Q(requester=request.user, requested=other_user) |
+            models.Q(requester=other_user, requested=request.user)
+        ).delete()
+        
+        return Response(
+            {"message": "Unfriended successfully."},
+            status=status.HTTP_200_OK
+        )
 
 class SearchFriendsView(APIView):
     """
@@ -1484,3 +1968,18 @@ class CustomPasswordResetDoneView(PasswordResetDoneView):
 
 class CustomPasswordResetCompleteView(TemplateView):
     template_name = 'registration/password_reset_complete.html'
+
+
+@api_view(['GET'])
+@permission_classes([])  # Public endpoint, no authentication required
+def get_app_version(request):
+    """
+    Returns the latest app version for update checking.
+    Update this version when you upload a new build to Google Play Store.
+    """
+    return Response({
+        'latest_version': '1.0.0',  # Update this when you release a new version
+        'version': '1.0.0',  # Alias for compatibility
+        'platform': 'android',
+        'update_required': False,  # Set to True if you want to force updates
+    }, status=status.HTTP_200_OK)
