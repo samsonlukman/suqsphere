@@ -248,9 +248,37 @@ class ReelSerializer(serializers.ModelSerializer):
     def get_video(self, obj):
         if obj.video:
             request = self.context.get('request')
+            from django.conf import settings
+            
+            # Get the video file URL (relative path like /media/reels/videos/file.mp4)
+            video_path = obj.video.url
+            
+            # If it's already an absolute URL, return it
+            if video_path.startswith(('http://', 'https://')):
+                return video_path
+            
+            # Build absolute URL
             if request:
-                return request.build_absolute_uri(obj.video.url)
-            return obj.video.url
+                # Use request to build absolute URI (works in both dev and prod)
+                # This handles proxies and different domains correctly
+                video_url = request.build_absolute_uri(video_path)
+            elif settings.MEDIA_URL_FULL:
+                # Fallback: use settings in production when request is not available
+                # Remove leading slash and MEDIA_URL prefix if present
+                clean_path = video_path.lstrip('/')
+                if clean_path.startswith('media/'):
+                    clean_path = clean_path[6:]  # Remove 'media/' prefix
+                video_url = f"{settings.MEDIA_URL_FULL.rstrip('/')}/{clean_path}"
+            else:
+                # Last resort: try to build from FRONTEND_URL
+                if hasattr(settings, 'FRONTEND_URL') and settings.FRONTEND_URL:
+                    clean_path = video_path.lstrip('/')
+                    video_url = f"{settings.FRONTEND_URL.rstrip('/')}/{clean_path}"
+                else:
+                    # Return relative URL as fallback
+                    video_url = video_path
+            
+            return video_url
         return None
 
     def get_total_likes(self, obj):

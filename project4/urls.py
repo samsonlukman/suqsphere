@@ -14,7 +14,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from network.api.assetlinks_views import assetlinks_json
@@ -25,4 +25,17 @@ urlpatterns = [
     path('.well-known/assetlinks.json', assetlinks_json, name='assetlinks_json'),
     path("", include("network.urls")),
     path('', include('network.routing')),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+]
+
+# Serve media files
+# In production, nginx should handle this, but we provide a fallback
+if settings.DEBUG:
+    # Development: use Django's static file serving
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+else:
+    # Production: optional custom view for better video streaming support
+    # Note: nginx should handle media files in production for better performance
+    from network.api.media_views import serve_media_file
+    urlpatterns += [
+        re_path(r'^media/(?P<file_path>.*)$', serve_media_file, name='serve_media'),
+    ]

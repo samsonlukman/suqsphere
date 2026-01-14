@@ -1,0 +1,19 @@
+[Unit]
+Description=Celery Worker for SuqSphere
+After=network.target redis.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/suqsphere/suqsphere-backend
+Environment="PATH=/home/ubuntu/suqsphere/suqsphere-backend/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="DJANGO_SETTINGS_MODULE=project4.settings"
+ExecStart=/home/ubuntu/suqsphere/suqsphere-backend/venv/bin/celery -A project4 worker --loglevel=info --logfile=/home/ubuntu/suqsphere/suqsphere-backend/celery-worker.log --pidfile=/home/ubuntu/suqsphere/suqsphere-backend/celery-worker.pid
+ExecStop=/bin/kill -s TERM $MAINPID
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+

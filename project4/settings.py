@@ -13,7 +13,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = True # 🚀 Set to False in production
+DEBUG = False # 🚀 Set to False in production
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
@@ -195,6 +195,15 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 STATIC_ROOT = os.path.join(BASE_DIR, 'static')
 DEFAULT_AUTO_FIELD = 'django.db.models.AutoField'
+
+# Production media URL - use full domain for absolute URLs
+# This ensures video URLs work correctly in production
+if not DEBUG:
+    # In production, use the full domain
+    MEDIA_URL_FULL = f"{FRONTEND_URL}{MEDIA_URL}"
+else:
+    # In development, will be built from request
+    MEDIA_URL_FULL = None
 
 # ============================================================
 # 🚀 Celery Configuration (Production with Redis)
