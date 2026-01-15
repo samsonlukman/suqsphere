@@ -1275,27 +1275,35 @@ class FriendRequestAcceptView(APIView):
                 {"error": "Friend request not found or already processed."},
                 status=status.HTTP_404_NOT_FOUND
             )
-        
-        # Update status
-        friend_request.status = 'accepted'
-        friend_request.save()
-        
-        # Make acceptor (requested) follow requester
-        Follow.objects.get_or_create(follower=request.user, following=friend_request.requester)
-        
-        # Check if requester already follows acceptor (they should, since they sent the request)
-        # If not, create it (shouldn't happen, but just in case)
-        Follow.objects.get_or_create(follower=friend_request.requester, following=request.user)
-        
-        # Create notification for requester
-        NotificationService.create(
-            recipient=friend_request.requester,
-            sender=request.user,
-            notification_type='friend_request_accepted',
-            message=f"{request.user.username} accepted your friend request",
-            metadata={'user_id': request.user.id}
-        )
-        
+
+        # Accept should NEVER 500 after the status is updated.
+        # We treat notification failures as non-fatal so the client doesn't see "error" after success.
+        try:
+            # Update status
+            friend_request.status = 'accepted'
+            friend_request.save()
+
+            # Make acceptor (requested) follow requester
+            Follow.objects.get_or_create(follower=request.user, following=friend_request.requester)
+
+            # Ensure requester follows acceptor too
+            Follow.objects.get_or_create(follower=friend_request.requester, following=request.user)
+        except Exception as e:
+            # If something truly critical fails before acceptance completes, return a real error.
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        # Notification is best-effort
+        try:
+            NotificationService.create(
+                recipient=friend_request.requester,
+                sender=request.user,
+                notification_type='friend_request_accepted',
+                message=f"{request.user.username} accepted your friend request",
+                metadata={'user_id': request.user.id}
+            )
+        except Exception:
+            pass
+
         serializer = FriendRequestSerializer(friend_request)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
