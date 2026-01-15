@@ -41,6 +41,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
 from network.models import *
+from network.utils.video_transcode import transcode_to_max_720p
 from .serializers import *
 from django.contrib.auth import get_user_model
 from django.contrib.auth import login, logout
@@ -987,6 +988,15 @@ class ReelListCreateView(APIView):
                 caption=caption,
                 duration=duration_float
             )
+
+            # Optimize storage/bandwidth: any uploaded reel higher than 720p is transcoded down to 720p.
+            # Fail-safe: if ffmpeg/ffprobe isn't installed, this is skipped and upload still succeeds.
+            try:
+                if reel.video and hasattr(reel.video, "path"):
+                    transcode_to_max_720p(reel.video.path)
+            except Exception:
+                # Never fail the upload because of optimization
+                pass
 
             serializer = ReelSerializer(reel, context={'request': request})
             return Response(serializer.data, status=status.HTTP_201_CREATED)
