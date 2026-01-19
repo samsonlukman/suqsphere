@@ -1,10 +1,15 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path, include
-from . import views, custom_context_processors, web_views, landing_views
+from . import views, custom_context_processors, web_views, landing_views, seo_views
 
 urlpatterns = [
     # Marketing landing page (web app disabled for now)
     path("", landing_views.landing, name="landing"),
+    # SEO endpoints (homepage only)
+    path("robots.txt", seo_views.robots_txt, name="robots_txt"),
+    path("sitemap.xml", seo_views.sitemap_xml, name="sitemap_xml"),
+    # Google Search Console HTML verification
+    path("google8204e97edd9de40d.html", seo_views.google_html_verification, name="google_html_verification"),
     # Old web homepage retained for later (blocked by lockdown middleware)
     path("app/", views.index, name="index"),
     path(".well-known/assetlinks.json", views.assetlinks, name="assetlinks"),

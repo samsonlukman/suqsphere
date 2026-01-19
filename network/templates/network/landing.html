@@ -12,9 +12,36 @@
     <meta property="og:title" content="SuqSphere — Ethical Social, Escrow Marketplace, Gigs & Jobs" />
     <meta property="og:description" content="A values-first social network with reels, messaging, friends & connections—plus escrow marketplace, gigs (Upwork/Fiverr-style) and jobs (LinkedIn-style)." />
     <meta property="og:type" content="website" />
+    <link rel="canonical" href="https://suqsphere.com/" />
     <link rel="icon" href="{% static 'landing/favicon.png' %}" type="image/png" />
     <link rel="apple-touch-icon" href="{% static 'landing/apple-touch-icon.png' %}" />
     <link rel="manifest" href="{% static 'landing/site.webmanifest' %}" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "SuqSphere",
+            "url": "https://suqsphere.com/",
+            "description": "Ethical social network with reels, messaging, friends & connections, plus an escrow marketplace and gigs & jobs features.",
+            "sameAs": []
+          },
+          {
+            "@type": "WebSite",
+            "name": "SuqSphere",
+            "url": "https://suqsphere.com/"
+          },
+          {
+            "@type": "MobileApplication",
+            "name": "SuqSphere",
+            "operatingSystem": "Android",
+            "applicationCategory": "SocialNetworkingApplication",
+            "downloadUrl": "https://play.google.com/store/apps/details?id=com.suqsphere.app"
+          }
+        ]
+      }
+    </script>
     <style>
       :root{
         --brown:#4B3232;

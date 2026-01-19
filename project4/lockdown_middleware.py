@@ -23,6 +23,8 @@ class WebLockdownMiddleware:
             "/apple-touch-icon.png",
             "/site.webmanifest",
             "/robots.txt",
+            "/sitemap.xml",
+            "/google8204e97edd9de40d.html",
         }
         self.allowed_prefixes = (
             "/api/",
