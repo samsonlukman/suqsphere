@@ -13,7 +13,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = False # 🚀 Set to False in production
+DEBUG =  # 🚀 Set to False in production
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
@@ -196,15 +196,14 @@ STATIC_URL = '/static/'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
-# In development, Django serves static files via the staticfiles finders.
-# Your landing assets live in BASE_DIR/static/, so include it here.
-# Keep STATIC_ROOT separate to avoid collectstatic writing into the source static dir.
+# Source static files (checked by Django staticfiles finders)
 STATICFILES_DIRS = [
     os.path.join(BASE_DIR, 'static'),
 ]
 
-# collectstatic output directory
-STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles') if DEBUG else os.path.join(BASE_DIR, 'static')
+# Collected static files (target of `python manage.py collectstatic`)
+# Must NOT be the same as any directory in STATICFILES_DIRS.
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 DEFAULT_AUTO_FIELD = 'django.db.models.AutoField'
 
 # Production media URL - use full domain for absolute URLs

@@ -47,6 +47,7 @@ def google_html_verification(_request):
     # Prefer serving from a real file so you can replace it without touching code.
     candidates = [
         os.path.join(settings.BASE_DIR, "static", filename),
+        os.path.join(settings.BASE_DIR, "network", "static", filename),
         getattr(settings, "STATIC_ROOT", None) and os.path.join(settings.STATIC_ROOT, filename),
     ]
     for p in candidates:
