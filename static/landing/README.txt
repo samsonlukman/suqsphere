@@ -4,6 +4,7 @@ Place these files in this folder (exact names):
 - logo.png
 - favicon.png
 - hero-shot.png
+- og-image.png  (RECOMMENDED: 1200x630 for WhatsApp/link previews)
 - screenshot-01.png
 - screenshot-02.png
 - screenshot-03.png
