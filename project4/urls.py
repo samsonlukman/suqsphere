@@ -14,12 +14,17 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
+from django.views.generic import RedirectView
 from django.urls import include, path, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from network.api.assetlinks_views import assetlinks_json
 
 urlpatterns = [
+    # Favicon / app icons (served from static; users can replace the files)
+    path("favicon.ico", RedirectView.as_view(url="/static/landing/favicon.png", permanent=True)),
+    path("apple-touch-icon.png", RedirectView.as_view(url="/static/landing/apple-touch-icon.png", permanent=True)),
+    path("site.webmanifest", RedirectView.as_view(url="/static/landing/site.webmanifest", permanent=True)),
     path("admin/", admin.site.urls),
     # Android App Links verification (must be before other includes)
     path('.well-known/assetlinks.json', assetlinks_json, name='assetlinks_json'),

@@ -1,9 +1,12 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path, include
-from . import views, custom_context_processors, web_views
+from . import views, custom_context_processors, web_views, landing_views
 
 urlpatterns = [
-    path("", views.index, name="index"),
+    # Marketing landing page (web app disabled for now)
+    path("", landing_views.landing, name="landing"),
+    # Old web homepage retained for later (blocked by lockdown middleware)
+    path("app/", views.index, name="index"),
     path(".well-known/assetlinks.json", views.assetlinks, name="assetlinks"),
     path("friends", views.friends_list, name="friends_list"),
     path("myfollowing", views.myfollowing, name='myfollowing'),

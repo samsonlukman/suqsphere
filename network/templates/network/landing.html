@@ -1,0 +1,327 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuqSphere — Ethical Social, Escrow Marketplace, Gigs & Jobs</title>
+    <meta
+      name="description"
+      content="SuqSphere is an ethical social network (reels, messaging, friends & connections) built for values-driven people. Plus an escrow marketplace and gigs & jobs features to prevent scams and fraud."
+    />
+    <meta property="og:title" content="SuqSphere — Ethical Social, Escrow Marketplace, Gigs & Jobs" />
+    <meta property="og:description" content="A values-first social network with reels, messaging, friends & connections—plus escrow marketplace, gigs (Upwork/Fiverr-style) and jobs (LinkedIn-style)." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="{% static 'landing/favicon.png' %}" type="image/png" />
+    <link rel="apple-touch-icon" href="{% static 'landing/apple-touch-icon.png' %}" />
+    <link rel="manifest" href="{% static 'landing/site.webmanifest' %}" />
+    <style>
+      :root{
+        --brown:#4B3232;
+        --yellow:#fee367;
+        --green:#354b32;
+        --bg:#0f0f12;
+        --card:#15151b;
+        --muted:rgba(255,255,255,.72);
+        --muted2:rgba(255,255,255,.58);
+        --ring:rgba(254,227,103,.28);
+      }
+      *{box-sizing:border-box}
+      html,body{height:100%}
+      body{
+        margin:0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji","Segoe UI Emoji";
+        background:
+          radial-gradient(900px 500px at 15% 10%, rgba(254,227,103,.16), transparent 60%),
+          radial-gradient(800px 420px at 85% 25%, rgba(53,75,50,.22), transparent 60%),
+          radial-gradient(700px 420px at 50% 100%, rgba(75,50,50,.25), transparent 55%),
+          var(--bg);
+        color:#fff;
+      }
+      a{color:inherit}
+      .wrap{max-width:1100px;margin:0 auto;padding:24px}
+      .top{
+        display:flex;align-items:center;justify-content:space-between;gap:16px;
+        padding:8px 0 18px;
+      }
+      .brand{
+        display:flex;align-items:center;gap:12px;
+      }
+      .logo{
+        width:40px;height:40px;border-radius:12px;
+        background: rgba(255,255,255,.05);
+        border:1px solid rgba(255,255,255,.12);
+        display:flex;align-items:center;justify-content:center;
+        overflow:hidden;
+      }
+      .logo img{width:100%;height:100%;object-fit:cover;display:block}
+      .brand h1{margin:0;font-size:16px;letter-spacing:.16em;text-transform:uppercase}
+      .pill{
+        display:inline-flex;align-items:center;gap:8px;
+        border:1px solid rgba(255,255,255,.12);
+        background: rgba(21,21,27,.6);
+        padding:10px 12px;border-radius:999px;
+        color:var(--muted);
+      }
+      .dot{width:8px;height:8px;border-radius:999px;background:var(--yellow);box-shadow:0 0 0 6px var(--ring)}
+      .hero{
+        display:grid;grid-template-columns: 1.15fr .85fr;gap:22px;
+        padding:14px 0 8px;
+      }
+      @media (max-width: 900px){.hero{grid-template-columns:1fr}}
+      .card{
+        background: linear-gradient(180deg, rgba(21,21,27,.88), rgba(21,21,27,.62));
+        border:1px solid rgba(255,255,255,.10);
+        border-radius:18px;
+        padding:22px;
+        box-shadow: 0 24px 70px rgba(0,0,0,.35);
+      }
+      .hero h2{
+        margin:0 0 10px;
+        font-size:44px;line-height:1.14;
+        letter-spacing:-.02em;
+      }
+      @media (max-width: 520px){.hero h2{font-size:36px}}
+      .hero p{
+        margin:0 0 16px;
+        color:var(--muted);
+        font-size:16px;line-height:1.6;
+      }
+      .highlight{
+        color:#111; background: var(--yellow);
+        padding:3px 10px;border-radius:10px;
+        font-weight:800;
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
+      }
+      .cta{
+        display:flex;flex-wrap:wrap;gap:12px;margin-top:14px;
+      }
+      .btn{
+        display:inline-flex;align-items:center;justify-content:center;gap:10px;
+        border-radius:14px;
+        padding:12px 14px;
+        border:1px solid rgba(255,255,255,.12);
+        text-decoration:none;
+        font-weight:800;
+      }
+      .btn-primary{
+        background: linear-gradient(135deg, var(--yellow), rgba(254,227,103,.72));
+        color:#141418;
+        border-color: rgba(254,227,103,.45);
+      }
+      .btn-secondary{
+        background: rgba(21,21,27,.55);
+        color:#fff;
+      }
+      .btn-disabled{
+        opacity:.6;
+        cursor:not-allowed;
+        pointer-events:none;
+      }
+      .grid{
+        display:grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap:14px;
+        margin-top:14px;
+      }
+      @media (max-width: 900px){.grid{grid-template-columns:1fr}}
+      .shots{
+        display:grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap:14px;
+        margin-top:14px;
+      }
+      @media (max-width: 900px){.shots{grid-template-columns:1fr}}
+      .shot{
+        border-radius:18px;
+        overflow:hidden;
+        border:1px solid rgba(255,255,255,.10);
+        background: rgba(255,255,255,.03);
+      }
+      .shot img{
+        width:100%;
+        height:auto;
+        display:block;
+      }
+      .shot-cap{
+        padding:12px 14px;
+        color:rgba(255,255,255,.70);
+        font-size:13px;
+        border-top:1px solid rgba(255,255,255,.08);
+      }
+      .hero-media{
+        margin-top:14px;
+        border-radius:16px;
+        overflow:hidden;
+        border:1px solid rgba(255,255,255,.10);
+        background: rgba(255,255,255,.03);
+      }
+      .hero-media img{width:100%;height:auto;display:block}
+      .feature{
+        padding:16px;border-radius:16px;
+        background: rgba(255,255,255,.04);
+        border:1px solid rgba(255,255,255,.08);
+      }
+      .kicker{font-weight:900; letter-spacing:.18em; text-transform:uppercase; color:rgba(255,255,255,.72); font-size:12px}
+      .feature h3{margin:10px 0 6px; font-size:18px}
+      .feature p{margin:0;color:var(--muted2);line-height:1.55;font-size:14px}
+      .badge{
+        display:inline-flex;align-items:center;gap:8px;
+        font-size:12px;font-weight:800;
+        color:rgba(255,255,255,.85);
+        background: rgba(53,75,50,.25);
+        border:1px solid rgba(53,75,50,.45);
+        padding:8px 10px;border-radius:999px;
+      }
+      .badge b{color:var(--yellow)}
+      .footer{
+        margin-top:18px;
+        display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+        color:rgba(255,255,255,.55);
+        font-size:12px;
+        padding:14px 0 10px;
+      }
+      .legal a{color:rgba(255,255,255,.68);text-decoration:none}
+      .legal a:hover{text-decoration:underline}
+      .note{color:rgba(255,255,255,.55);font-size:13px;line-height:1.5;margin-top:10px}
+      .rule{
+        margin-top:10px;
+        padding:12px 14px;
+        background: rgba(75,50,50,.25);
+        border:1px solid rgba(75,50,50,.55);
+        border-radius:14px;
+        color:rgba(255,255,255,.72);
+        font-size:13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="top">
+        <div class="brand">
+          <div class="logo">
+            <img src="{% static 'landing/logo.png' %}" alt="SuqSphere logo" />
+          </div>
+          <div>
+            <h1>SuqSphere</h1>
+            <div class="kicker">Ethical Social + Escrow Commerce</div>
+          </div>
+        </div>
+        <div class="pill" aria-label="Status">
+          <span class="dot"></span>
+          <span>Mobile-first. Web experience coming later.</span>
+        </div>
+      </div>
+
+      <div class="hero">
+        <div class="card">
+          <div class="badge"><b>NEW</b> A safer place to connect & buy/sell</div>
+          <h2>
+            A platform built for <span class="highlight">ethical-minded</span> people.
+          </h2>
+          <!-- Above-the-fold visual (replace with a real screenshot whenever ready) -->
+          <div class="hero-media" aria-label="App screenshot preview">
+            <img src="{% static 'landing/hero-shot.png' %}" alt="SuqSphere app preview" />
+          </div>
+          <p>
+            SuqSphere is an ethical social network designed to be free from obscenities and harmful content—unlike major
+            platforms such as Facebook, TikTok, and Instagram.
+            Connect with friends, build real connections, message safely, and enjoy reels without the toxicity.
+          </p>
+          <p>
+            Beyond social: an escrow marketplace to reduce fraud, plus gigs (Upwork/Fiverr-style) and jobs (LinkedIn-style)
+            to help people work, hire, and grow—ethically.
+          </p>
+
+          <div class="cta">
+            <a class="btn btn-primary" href="https://play.google.com/store/apps/details?id=com.app.suqsphere" target="_blank" rel="noopener">
+              Download on Google Play
+            </a>
+            <a class="btn btn-secondary btn-disabled" href="#" aria-disabled="true">
+              iOS coming soon
+            </a>
+          </div>
+
+          <div class="rule">
+            <b>Note:</b> The web app is temporarily unavailable. Please use the mobile app.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kicker">What’s inside</div>
+          <div class="grid" style="grid-template-columns:1fr;gap:12px;margin-top:12px">
+            <div class="feature">
+              <div class="kicker">Social</div>
+              <h3>Friends, connections & messaging</h3>
+              <p>Build friendships, connect with people, and message without compromising your values.</p>
+            </div>
+            <div class="feature">
+              <div class="kicker">Reels</div>
+              <h3>Short videos, better standards</h3>
+              <p>Enjoy reels designed for ethical-minded communities—not explicit or harmful content.</p>
+            </div>
+            <div class="feature">
+              <div class="kicker">Marketplace</div>
+              <h3>Escrow-powered commerce</h3>
+              <p>Buy and sell with added protection—escrow helps reduce scam and fraud risks.</p>
+            </div>
+            <div class="feature">
+              <div class="kicker">Gigs</div>
+              <h3>Like Upwork & Fiverr</h3>
+              <p>Offer services, hire talent, manage orders, and handle disputes with clear processes.</p>
+            </div>
+            <div class="feature">
+              <div class="kicker">Jobs</div>
+              <h3>Like LinkedIn</h3>
+              <p>Post jobs, apply, and grow professionally with a more ethical platform experience.</p>
+            </div>
+            <div class="feature">
+              <div class="kicker">Trust</div>
+              <h3>Built to reduce scams</h3>
+              <p>Safety-first product choices across social + commerce to protect the community.</p>
+            </div>
+          </div>
+          <p class="note">
+            Download the app to get started. iOS is coming soon.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="kicker">Screenshots</div>
+        <h3 style="margin:10px 0 0;font-size:20px">A quick look inside the app</h3>
+       
+        <div class="shots">
+          <div class="shot">
+            <img src="{% static 'landing/screenshot-01.png' %}" alt="SuqSphere social feed screenshot" />
+            <div class="shot-cap">Social feed • friends & connections</div>
+          </div>
+          <div class="shot">
+            <img src="{% static 'landing/screenshot-02.png' %}" alt="SuqSphere reels screenshot" />
+            <div class="shot-cap">Reels • short videos</div>
+          </div>
+          <div class="shot">
+            <img src="{% static 'landing/screenshot-03.png' %}" alt="SuqSphere marketplace screenshot" />
+            <div class="shot-cap">Marketplace • escrow protection</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="kicker">SuqSphere in one sentence</div>
+        <h3 style="margin:10px 0 0;font-size:20px">
+          Ethical social (reels, messaging, friends) + escrow commerce + gigs + jobs—built for values-first people.
+        </h3>
+      </div>
+
+      <div class="footer">
+        <div>© {% now "Y" %} SuqSphere. All rights reserved.</div>
+        <div class="legal">
+          <a href="/">Home</a>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
+

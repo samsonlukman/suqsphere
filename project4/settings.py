@@ -13,7 +13,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = True # 🚀 Set to False in production
+DEBUG = False # 🚀 Set to False in production
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
@@ -28,8 +28,8 @@ TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
 
 ALLOWED_HOSTS = [
     'suqsphere.com', '10.202.37.66', '10.91.28.66', '10.32.97.66', '127.0.0.1', 
-    'www.suqsphere.com', '13.60.34.232', '10.102.181.66',
-      '192.168.0.202','10.112.10.66', 'localhost', '*'
+    'www.suqsphere.com', '13.60.34.232', '10.239.156.66',
+      '192.168.0.202','10.239.156.66', 'localhost', '*'
 ]
 
 # ============================================================
@@ -59,6 +59,8 @@ MIDDLEWARE = [
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.common.CommonMiddleware',
+    # Lock down the web app (allow only landing page + API/admin/static/media)
+    'project4.lockdown_middleware.WebLockdownMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -79,7 +81,7 @@ CSRF_TRUSTED_ORIGINS = [
     'https://www.suqsphere.com',
     'http://10.116.30.66:8000',
     'http://172.23.224.1:8000',
-    'http://172.28.11.66:8000',
+    'http://10.239.156.66:8000',
     'http://127.0.0.1:8000',
     'http://localhost:8000',
     # Note: These values must include the scheme (http:// or https://)
@@ -193,7 +195,16 @@ SUPPORT_EMAIL = 'support@suqsphere.com'  # Support email for reports and dispute
 STATIC_URL = '/static/'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
-STATIC_ROOT = os.path.join(BASE_DIR, 'static')
+
+# In development, Django serves static files via the staticfiles finders.
+# Your landing assets live in BASE_DIR/static/, so include it here.
+# Keep STATIC_ROOT separate to avoid collectstatic writing into the source static dir.
+STATICFILES_DIRS = [
+    os.path.join(BASE_DIR, 'static'),
+]
+
+# collectstatic output directory
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles') if DEBUG else os.path.join(BASE_DIR, 'static')
 DEFAULT_AUTO_FIELD = 'django.db.models.AutoField'
 
 # Production media URL - use full domain for absolute URLs

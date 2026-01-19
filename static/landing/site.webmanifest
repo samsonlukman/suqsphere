@@ -1,0 +1,21 @@
+{
+  "name": "SuqSphere",
+  "short_name": "SuqSphere",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f0f12",
+  "theme_color": "#fee367",
+  "icons": [
+    {
+      "src": "/static/landing/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/landing/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
+
