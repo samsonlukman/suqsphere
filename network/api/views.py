@@ -818,27 +818,50 @@ class PostReactionCreateView(APIView):
 
     def post(self, request, post_id, reaction_type):
         """
-        Create or toggle a reaction for a post, and notify the post owner.
+        Create/toggle a reaction for a post with a strict rule:
+          - A user can have at most ONE reaction per post (across all reaction types).
+          - Tapping the same reaction again removes it.
+          - Tapping a different reaction replaces the previous one.
         """
         post = get_object_or_404(Post, pk=post_id)
 
         if reaction_type not in REACTION_MODELS:
             return Response({"error": "Invalid reaction type"}, status=status.HTTP_400_BAD_REQUEST)
 
-        model_class = REACTION_MODELS[reaction_type]
         user = request.user
 
-        # Create the reaction if it doesn't exist
-        reaction, created = model_class.objects.get_or_create(user=user, post=post)
+        model_class = REACTION_MODELS[reaction_type]
 
-        if created:
-            print(f"Created {reaction_type} reaction by {user.username} on post {post.id}")
-        else:
-            print(f"{user.username} already reacted with {reaction_type} on post {post.id}")
+        # Detect any existing reactions (and clean duplicates) across ALL reaction types.
+        existing_types = []
+        for rt, cls in REACTION_MODELS.items():
+            qs = cls.objects.filter(user=user, post=post)
+            if qs.exists():
+                existing_types.append(rt)
 
-        # Notify the post owner if the reactor is not the owner
+        # If user already has this same reaction, toggle it OFF (remove it).
+        if reaction_type in existing_types:
+            # Remove all rows for this reaction type (dedupe safety)
+            model_class.objects.filter(user=user, post=post).delete()
+            print(f"Removed {reaction_type} reaction by {user.username} on post {post.id}")
+            return Response(
+                {"status": "removed", "reaction_type": reaction_type},
+                status=status.HTTP_200_OK
+            )
+
+        # Otherwise, replace any existing reaction with the new one.
+        for rt, cls in REACTION_MODELS.items():
+            cls.objects.filter(user=user, post=post).delete()
+
+        model_class.objects.create(user=user, post=post)
+        previous_reaction = existing_types[0] if existing_types else None
+        print(
+            f"Set reaction={reaction_type} by {user.username} on post {post.id} "
+            f"(previous={previous_reaction})"
+        )
+
+        # Notify the post owner if the reactor is not the owner (only when adding/changing)
         if post.user != user:
-            print(f"Sending reaction notification to {post.user.username}")
             NotificationService.create(
                 recipient=post.user,
                 sender=user,
@@ -847,7 +870,10 @@ class PostReactionCreateView(APIView):
                 metadata={'post_id': post.id, 'reaction_type': reaction_type}
             )
 
-        return Response({"status": "success"}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"status": "set", "reaction_type": reaction_type, "previous_reaction": previous_reaction},
+            status=status.HTTP_201_CREATED
+        )
 
 
 
@@ -2020,12 +2046,35 @@ class CustomPasswordResetCompleteView(TemplateView):
 @permission_classes([])  # Public endpoint, no authentication required
 def get_app_version(request):
     """
-    Returns the latest app version for update checking.
-    Update this version when you upload a new build to Google Play Store.
+    Returns the latest mobile app versions for update checking.
+    The mobile app uses this endpoint to prompt users when a new Play Store / App Store build exists.
+
+    NOTE: You cannot silently install new Play Store builds. You can only prompt users to update
+    (or they must enable auto-update in the Play Store). For silent JS/asset updates, use expo-updates.
     """
-    return Response({
-        'latest_version': '1.0.0',  # Update this when you release a new version
-        'version': '1.0.0',  # Alias for compatibility
-        'platform': 'android',
-        'update_required': False,  # Set to True if you want to force updates
-    }, status=status.HTTP_200_OK)
+    from django.conf import settings
+
+    return Response(
+        {
+            "android": {
+                "package_name": "com.app.suqsphere",
+                "latest_version": getattr(settings, "ANDROID_LATEST_VERSION_NAME", "1.0.0"),
+                "latest_version_code": int(getattr(settings, "ANDROID_LATEST_VERSION_CODE", 1)),
+                "min_supported_version_code": int(getattr(settings, "ANDROID_MIN_SUPPORTED_VERSION_CODE", 1)),
+                "store_url": "market://details?id=com.app.suqsphere",
+                "store_url_web": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+            },
+            "ios": {
+                "bundle_id": "com.app.suqsphere",
+                "latest_version": getattr(settings, "IOS_LATEST_VERSION_NAME", "1.0.0"),
+                "latest_build_number": int(getattr(settings, "IOS_LATEST_BUILD_NUMBER", 1)),
+                "min_supported_build_number": int(getattr(settings, "IOS_MIN_SUPPORTED_BUILD_NUMBER", 1)),
+            },
+            # Legacy keys (for older clients)
+            "platform": "android",
+            "latest_version": getattr(settings, "ANDROID_LATEST_VERSION_NAME", "1.0.0"),
+            "version": getattr(settings, "ANDROID_LATEST_VERSION_NAME", "1.0.0"),
+            "update_required": False,
+        },
+        status=status.HTTP_200_OK,
+    )

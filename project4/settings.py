@@ -275,3 +275,22 @@ CHANNEL_LAYERS = {
 # ============================================================
 # 🔒 ADDITIONAL SECURITY SETTINGS (Recommended)
 # ============================================================
+
+# ============================================================
+# 📱 Mobile App Versioning (used by /api/app-version/)
+# ============================================================
+# Hardcoded values. Bump these when you publish a new Play Store / App Store binary.
+#
+# NOTE: Google/Apple do not allow silent installs of new binaries; users must accept updates
+# (or enable auto-update in the store). For silent JS/asset updates, use expo-updates / EAS Update.
+
+# Android (Play Store)
+ANDROID_LATEST_VERSION_NAME = "2.1.1"
+ANDROID_LATEST_VERSION_CODE = 28
+# If a user is below this code, you can force them to update
+ANDROID_MIN_SUPPORTED_VERSION_CODE = 28
+
+# iOS (App Store) - optional, kept for future
+IOS_LATEST_VERSION_NAME = "1.0.0"
+IOS_LATEST_BUILD_NUMBER = 1
+IOS_MIN_SUPPORTED_BUILD_NUMBER = 1
