@@ -548,15 +548,13 @@ class CreatePostAPIView(APIView):
                         metadata={'post_id': post.id}
                     )
             else:
-                # 🧠 Notify mutual followers (friends) for non-admin users
-                followers = Follow.objects.filter(following=request.user).values_list('follower', flat=True)
-                following = Follow.objects.filter(follower=request.user).values_list('following', flat=True)
-                friends_ids = set(followers).intersection(following)
+                # 🔔 Notify ALL followers (covers "friends" + "people following you")
+                follower_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
+                recipients = User.objects.filter(id__in=follower_ids).exclude(id=request.user.id)
 
-                for friend_id in friends_ids:
-                    friend = User.objects.get(id=friend_id)  # ✅ Fetch user instance
+                for recipient in recipients:
                     NotificationService.create(
-                        recipient=friend,  # ✅ must be a User instance
+                        recipient=recipient,
                         sender=request.user,
                         notification_type='post',
                         message=f"{request.user.username} shared a new post.",
@@ -623,6 +621,21 @@ class CommentListCreateView(ListCreateAPIView):
         comment = serializer.instance
         post_owner = comment.post.user
         comment_message = serializer.validated_data.get('message', '')
+
+        # If this is a reply, notify the parent comment author (avoid self + avoid duplicate if same as post owner)
+        parent_comment = getattr(comment, "parent", None)
+        if parent_comment and parent_comment.author and parent_comment.author != user and parent_comment.author != post_owner:
+            NotificationService.create(
+                recipient=parent_comment.author,
+                sender=user,
+                notification_type='reply',
+                message=f"{user.username} replied to your comment.",
+                metadata={
+                    'post_id': comment.post.id,
+                    'comment_id': comment.id,
+                    'parent_comment_id': parent_comment.id,
+                }
+            )
 
         # Notify the post owner if someone else comments
         if post_owner != user:
@@ -1073,7 +1086,7 @@ class ReelCommentListCreateView(ListCreateAPIView):
         return queryset.distinct()
 
     def perform_create(self, serializer):
-        """Create a comment and notify the reel owner"""
+        """Create a comment and notify the reel owner (+ parent comment author for replies)."""
         comment = serializer.save(author=self.request.user)
         
         # Notify the reel owner if the commenter is not the owner
@@ -1084,6 +1097,21 @@ class ReelCommentListCreateView(ListCreateAPIView):
                 notification_type='comment',
                 message=f"{self.request.user.username} commented on your reel",
                 metadata={'reel_id': comment.reel.id, 'comment_id': comment.id}
+            )
+
+        # If this is a reply, notify the parent comment author (avoid self + avoid duplicate if same as reel owner)
+        parent_comment = getattr(comment, "parent", None)
+        if parent_comment and parent_comment.author and parent_comment.author != self.request.user and parent_comment.author != comment.reel.user:
+            NotificationService.create(
+                recipient=parent_comment.author,
+                sender=self.request.user,
+                notification_type='reply',
+                message=f"{self.request.user.username} replied to your comment.",
+                metadata={
+                    'reel_id': comment.reel.id,
+                    'comment_id': comment.id,
+                    'parent_comment_id': parent_comment.id,
+                }
             )
 
 

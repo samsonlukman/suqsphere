@@ -27,7 +27,7 @@ TERMINAL_AFRICA_SECRET_KEY = "sk_test_LHXN2QhwVg633t4sz5Vg2UPaYsrPTe7y"
 TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
 
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.202.37.66', '10.91.28.66', '10.32.97.66', '127.0.0.1', 
+    'suqsphere.com', '10.202.37.66', '10.51.149.66', '10.32.97.66', '127.0.0.1', 
     'www.suqsphere.com', '13.60.34.232', '10.168.29.66',
       '192.168.0.202','10.239.156.66', 'localhost', '*'
 ]
