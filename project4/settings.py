@@ -28,7 +28,7 @@ TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
 
 ALLOWED_HOSTS = [
     'suqsphere.com', '10.202.37.66', '10.91.28.66', '10.32.97.66', '127.0.0.1', 
-    'www.suqsphere.com', '13.60.34.232', '10.239.156.66',
+    'www.suqsphere.com', '13.60.34.232', '10.168.29.66',
       '192.168.0.202','10.239.156.66', 'localhost', '*'
 ]
 
@@ -59,8 +59,7 @@ MIDDLEWARE = [
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.common.CommonMiddleware',
-    # Lock down the web app (allow only landing page + API/admin/static/media)
-    'project4.lockdown_middleware.WebLockdownMiddleware',
+    # NOTE: Web lockdown removed so Django web routes (e.g. password reset) work normally.
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',

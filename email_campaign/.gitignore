@@ -1,0 +1,5 @@
+# Do not commit email lists or send logs
+out/
+*.csv
+*.json
+
