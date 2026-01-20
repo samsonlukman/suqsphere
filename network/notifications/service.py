@@ -45,13 +45,13 @@ class NotificationService:
                     token=dt.token,
                     title=f"📢 New {notification_type.capitalize()}!",
                     message=message,
+                    # Include all metadata so the mobile app can deep-link to the right screen
+                    # (e.g. conversation_id, reel_id, comment_id, parent_comment_id, etc.)
                     data={
                         "notification_id": notification.id,
                         "type": notification_type,
                         "sender_id": sender.id if sender else None,
-                        "post_id": metadata.get("post_id"),
-                        "product_id": metadata.get("product_id"),
-                        "order_id": metadata.get("order_id"),
+                        **metadata,
                     },
                 )
                 print(f"✅ Push sent to {recipient.username} ({dt.token[:20]}...)")
