@@ -19,6 +19,7 @@ from django.urls import include, path, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from network.api.assetlinks_views import assetlinks_json
+from network.api.apple_app_site_association_views import apple_app_site_association
 
 urlpatterns = [
     # Favicon / app icons (served from static; users can replace the files)
@@ -28,6 +29,9 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     # Android App Links verification (must be before other includes)
     path('.well-known/assetlinks.json', assetlinks_json, name='assetlinks_json'),
+    # iOS Universal Links verification
+    path('.well-known/apple-app-site-association', apple_app_site_association, name='apple_app_site_association'),
+    path('apple-app-site-association', apple_app_site_association, name='apple_app_site_association_root'),
     path("", include("network.urls")),
     path('', include('network.routing')),
 ]

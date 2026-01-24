@@ -986,18 +986,69 @@ def chat(request, user_id=None):
     return render(request, "network/chat.html", context)
 
 def post_content(request, post_id):
+    """
+    Public share/deep-link entry for a post.
+
+    - If the web session is authenticated, render the legacy web post page.
+    - Otherwise, render a lightweight "Open in app" page so shared links don't show a login error.
+    """
+    canonical_url = f"https://suqsphere.com/post_content/{post_id}"
+    app_url = f"suqsphere://post_content/{post_id}"
+
     if not request.user.is_authenticated:
-        return render(request, "network/error.html")
+        return render(
+            request,
+            "network/deeplink_redirect.html",
+            {
+                "title": "Open Post in SuqSphere",
+                "description": "This post opens in the SuqSphere app.",
+                "canonical_url": canonical_url,
+                "app_url": app_url,
+            },
+        )
+
     post = Post.objects.get(pk=post_id)
     allComments = Comment.objects.filter(post=post)
-    user = request.user
-    
+    return render(
+        request,
+        "network/post_content.html",
+        {
+            "posts": post,
+            "allComments": allComments,
+        },
+    )
 
-    return render(request, "network/post_content.html", {
-        "posts": post,
-        "allComments": allComments,
-        
-    })
+
+def product_link(request, product_id):
+    """Public share/deep-link entry for a marketplace product."""
+    canonical_url = f"https://suqsphere.com/product/{product_id}"
+    app_url = f"suqsphere://product/{product_id}"
+    return render(
+        request,
+        "network/deeplink_redirect.html",
+        {
+            "title": "Open Product in SuqSphere",
+            "description": "This product opens in the SuqSphere app.",
+            "canonical_url": canonical_url,
+            "app_url": app_url,
+        },
+    )
+
+
+def reel_link(request, reel_id):
+    """Public share/deep-link entry for a reel."""
+    canonical_url = f"https://suqsphere.com/reel/{reel_id}"
+    app_url = f"suqsphere://reel/{reel_id}"
+    return render(
+        request,
+        "network/deeplink_redirect.html",
+        {
+            "title": "Open Reel in SuqSphere",
+            "description": "This reel opens in the SuqSphere app.",
+            "canonical_url": canonical_url,
+            "app_url": app_url,
+        },
+    )
 
 
 

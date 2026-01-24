@@ -4,7 +4,7 @@ import math
 
 INPUT_CSV = "emails.csv"
 OUTPUT_DIR = "batches"
-BATCH_SIZE = 100
+BATCH_SIZE = 50
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 

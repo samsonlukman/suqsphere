@@ -121,6 +121,14 @@ class ProductDetailView(generics.RetrieveAPIView):
     queryset = Product.objects.all()
     serializer_class = ProductSerializer
 
+    def retrieve(self, request, *args, **kwargs):
+        # If someone opens the API URL in a browser, send them to the canonical deep link.
+        accept = (request.META.get("HTTP_ACCEPT") or "").lower()
+        if "text/html" in accept:
+            product_id = kwargs.get("pk")
+            return redirect(f"/product/{product_id}")
+        return super().retrieve(request, *args, **kwargs)
+
 class AddProductView(APIView):
     """
     API view for adding a new product with multiple image uploads and address fields.

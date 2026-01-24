@@ -8,7 +8,7 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponseRedirect
 from rest_framework.filters import OrderingFilter
-from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly, AllowAny
 from rest_framework.exceptions import PermissionDenied
 from django.shortcuts import render, get_object_or_404, redirect
 from rest_framework.decorators import action
@@ -745,12 +745,24 @@ class PostDetailView(RetrieveAPIView):
     serializer_class = PostSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        # If a browser opens the API URL, redirect to the public share URL
+        # without requiring authentication or exposing JSON.
+        accept = (self.request.META.get("HTTP_ACCEPT") or "").lower()
+        if "text/html" in accept:
+            return [AllowAny()]
+        return super().get_permissions()
+
     def get_queryset(self):
         return Post.objects.prefetch_related(
             'post_like', 'postSad', 'postLove', 'postHaha', 'postShock'
         )
     
     def retrieve(self, request, *args, **kwargs):
+        accept = (request.META.get("HTTP_ACCEPT") or "").lower()
+        if "text/html" in accept:
+            post_id = kwargs.get("pk")
+            return redirect(f"/post_content/{post_id}")
         instance = self.get_object()
         serializer = self.get_serializer(instance, context={'request': request})
         return Response(serializer.data)
@@ -1052,12 +1064,22 @@ class ReelDetailView(RetrieveAPIView):
     serializer_class = ReelSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        accept = (self.request.META.get("HTTP_ACCEPT") or "").lower()
+        if "text/html" in accept:
+            return [AllowAny()]
+        return super().get_permissions()
+
     def get_queryset(self):
         return Reel.objects.select_related('user').prefetch_related(
             'reel_likes', 'reel_comments__author'
         )
     
     def retrieve(self, request, *args, **kwargs):
+        accept = (request.META.get("HTTP_ACCEPT") or "").lower()
+        if "text/html" in accept:
+            reel_id = kwargs.get("pk")
+            return redirect(f"/reel/{reel_id}")
         instance = self.get_object()
         serializer = self.get_serializer(instance, context={'request': request})
         return Response(serializer.data)
