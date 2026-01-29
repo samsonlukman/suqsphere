@@ -1004,6 +1004,8 @@ def post_content(request, post_id):
                 "description": "This post opens in the SuqSphere app.",
                 "canonical_url": canonical_url,
                 "app_url": app_url,
+                "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+                "ios_store_url": "",
             },
         )
 
@@ -1031,13 +1033,15 @@ def product_link(request, product_id):
             "description": "This product opens in the SuqSphere app.",
             "canonical_url": canonical_url,
             "app_url": app_url,
+            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+            "ios_store_url": "",
         },
     )
 
 
 def reel_link(request, reel_id):
     """Public share/deep-link entry for a reel."""
-    canonical_url = f"https://suqsphere.com/reel/{reel_id}"
+    canonical_url = f"https://suqsphere.com/reels/{reel_id}"
     app_url = f"suqsphere://reel/{reel_id}"
     return render(
         request,
@@ -1047,6 +1051,8 @@ def reel_link(request, reel_id):
             "description": "This reel opens in the SuqSphere app.",
             "canonical_url": canonical_url,
             "app_url": app_url,
+            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+            "ios_store_url": "",
         },
     )
 

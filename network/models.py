@@ -659,6 +659,16 @@ class Order(models.Model):
 
     # Delivery details
     kwik_delivery_id = models.CharField(max_length=255, blank=True, null=True)
+    # --- Terminal Africa automated shipping metadata ---
+    terminal_africa_pickup_address_id = models.CharField(max_length=255, blank=True, null=True)
+    terminal_africa_delivery_address_id = models.CharField(max_length=255, blank=True, null=True)
+    terminal_africa_parcel_id = models.CharField(max_length=255, blank=True, null=True)
+    terminal_africa_shipment_id = models.CharField(max_length=255, blank=True, null=True)
+    terminal_africa_rate_id = models.CharField(max_length=255, blank=True, null=True)
+    terminal_africa_carrier_name = models.CharField(max_length=255, blank=True, null=True)
+    shipping_cost = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    # Store delivery address provided at checkout (JSON string for maximum DB compatibility)
+    delivery_address_json = models.TextField(blank=True, null=True)
     delivery_status = models.CharField(
         max_length=20,
         choices=[

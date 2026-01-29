@@ -28,6 +28,12 @@
         background:var(--yellow);color:#1b1b1b;border:0;border-radius:12px;
         padding:12px 14px;font-weight:700;text-decoration:none
       }
+      .btn.secondary{
+        background: rgba(255,255,255,.08);
+        color: #fff;
+        border: 1px solid rgba(255,255,255,.14);
+      }
+      .btnRow{display:flex;gap:12px;flex-wrap:wrap}
       .small{margin-top:14px;color:var(--muted);font-size:13px}
       code{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:8px}
     </style>
@@ -38,7 +44,15 @@
         <h1 class="title">{{ title|default:"Open in SuqSphere" }}</h1>
         <p class="desc">{{ description|default:"If you have the SuqSphere app installed, it should open automatically." }}</p>
 
-        <a class="btn" id="openBtn" href="{{ app_url }}">Open in SuqSphere</a>
+        <div class="btnRow">
+          <a class="btn" id="openBtn" href="{{ app_url }}">Open in SuqSphere</a>
+          {% if android_store_url %}
+            <a class="btn secondary" href="{{ android_store_url }}" rel="noopener">Install (Android)</a>
+          {% endif %}
+          {% if ios_store_url %}
+            <a class="btn secondary" href="{{ ios_store_url }}" rel="noopener">Install (iPhone)</a>
+          {% endif %}
+        </div>
 
         <div class="small">
           If it doesn’t open, copy this link into your browser: <code>{{ canonical_url }}</code>

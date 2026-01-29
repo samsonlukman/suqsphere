@@ -19,12 +19,26 @@ FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
 
-# Terminal Africa API Keys (TShip API)
-# Test keys use sandbox endpoint, live keys use api.terminal.africa
-TERMINAL_AFRICA_PUBLIC_KEY = "pk_test_P84RbT1uAC6wDzser7PBje4gjI4d3m69"
-TERMINAL_AFRICA_SECRET_KEY = "sk_test_LHXN2QhwVg633t4sz5Vg2UPaYsrPTe7y"
-# Use sandbox for test keys, api.terminal.africa for live keys
-TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
+# Terminal Africa (TShip API)
+# Prefer env vars; fall back to current values for local dev.
+TERMINAL_AFRICA_PUBLIC_KEY = "TEST" #os.environ.get("TERMINAL_AFRICA_PUBLIC_KEY", "")
+TERMINAL_AFRICA_SECRET_KEY = "TEST" #os.environ.get("TERMINAL_AFRICA_SECRET_KEY", "")
+# Preferred: single Bearer token from Terminal Africa dashboard/settings.
+# Keep SECRET_KEY as fallback to avoid breaking existing deploys.
+TERMINAL_AFRICA_TOKEN = "TEST" #os.environ.get("TERMINAL_AFRICA_TOKEN", "") or TERMINAL_AFRICA_SECRET_KEY
+
+def _terminal_africa_default_base_url(public_key: str) -> str:
+    pk = (public_key or "").strip()
+    # Terminal Africa docs define the v1 API on api.terminal.africa.
+    # Some accounts use test keys against the same host, so default to api.terminal.africa.
+    # If you truly need sandbox, set TERMINAL_AFRICA_BASE_URL explicitly.
+    _ = pk  # keep for future heuristics
+    return "https://api.terminal.africa/v1"
+
+TERMINAL_AFRICA_BASE_URL = "TEST" #os.environ.get(
+    #"TERMINAL_AFRICA_BASE_URL",
+    #_terminal_africa_default_base_url(TERMINAL_AFRICA_PUBLIC_KEY),
+#)
 
 ALLOWED_HOSTS = [
     'suqsphere.com', '10.202.37.66', '10.51.149.66', '10.32.97.66', '127.0.0.1', 
@@ -130,7 +144,7 @@ ASGI_APPLICATION = 'project4.asgi.application'
 # 🗄️ DATABASE CONFIGURATION
 # ============================================================
 
-"""
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',  # ❗ Replace with PostgreSQL/MySQL in production if needed
@@ -150,7 +164,7 @@ DATABASES = {
     }
 }
 
-
+"""
 # ============================================================
 # 👥 AUTH CONFIGURATION
 # ============================================================

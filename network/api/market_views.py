@@ -538,6 +538,7 @@ def manual_checkout(request):
 def initialize_payment(request):
     from decimal import Decimal
     import traceback
+    import json
 
     print("\n=== INITIALIZE PAYMENT STARTED ===")
 
@@ -548,6 +549,8 @@ def initialize_payment(request):
         user = request.user
         data = request.data
         total = Decimal(data.get('total', '0'))
+        shipping_info = data.get('shipping_info') or {}
+        terminal_africa = data.get('terminal_africa') or {}
 
         if total <= 0:
             print("❌ Invalid total amount:", total)
@@ -596,6 +599,22 @@ def initialize_payment(request):
                 flutterwave_tx_ref=tx_ref,
                 delivery_type="automated",
             )
+
+            # Persist checkout delivery + Terminal Africa selection for post-payment shipping creation
+            try:
+                if isinstance(shipping_info, dict):
+                    order.delivery_address_json = json.dumps(shipping_info)
+                    if shipping_info.get('shippingCost') is not None:
+                        order.shipping_cost = Decimal(str(shipping_info.get('shippingCost')))
+                if isinstance(terminal_africa, dict):
+                    order.terminal_africa_pickup_address_id = terminal_africa.get('pickup_address_id')
+                    order.terminal_africa_delivery_address_id = terminal_africa.get('delivery_address_id')
+                    order.terminal_africa_parcel_id = terminal_africa.get('parcel_id')
+                    order.terminal_africa_rate_id = terminal_africa.get('rate_id')
+                    order.terminal_africa_carrier_name = terminal_africa.get('carrier_name')
+                order.save()
+            except Exception as e:
+                print("⚠️ Failed to persist shipping metadata (non-fatal):", str(e))
 
             # Add order items
             cart_items = CartItem.objects.filter(cart__user=user)
@@ -667,33 +686,79 @@ def terminal_africa_shipping_quote(request):
         # 3. Create Shipment (with addresses and parcel)
         # 4. Get Rates from Shipment
         
-        # Get origin address from cart items (first product's address)
-        from network.models import CartItem
-        cart_items = CartItem.objects.filter(cart__user=user)
-        first_cart_item = cart_items.first() if cart_items.exists() else None
-        
-        if first_cart_item and first_cart_item.product:
-            product = first_cart_item.product
-            origin_state = getattr(product, 'state', 'Lagos') or 'Lagos'
-            origin_city = getattr(product, 'city', 'Ikeja') or 'Ikeja'
-            origin_address = getattr(product, 'address_line1', '1, Denro Estate') or '1, Denro Estate'
-            origin_country = getattr(product, 'country', 'Nigeria') or 'Nigeria'
-        else:
-            origin_state = "Lagos"
-            origin_city = "Ikeja"
-            origin_address = "1, Denro Estate"
-            origin_country = "Nigeria"
+        def _normalize_phone(raw, fallback="+2340000000000"):
+            try:
+                s = (raw or "").strip()
+                if not s:
+                    return fallback
+                # Already E.164-ish
+                if s.startswith("+"):
+                    return s
+                # Common NG local format: 080..., 070..., etc.
+                if s.startswith("0") and len(s) >= 10:
+                    return "+234" + s.lstrip("0")
+                return s
+            except Exception:
+                return fallback
 
-        # Terminal Africa TShip API uses Bearer token authentication
-        # Format: Authorization: Bearer SECRET_KEY
+        # Get origin address from cart items (pickup info is stored on the Product).
+        # NOTE: Terminal Africa shipments have a single pickup address. If cart contains
+        # multiple pickup locations, we fail fast for now (user should checkout separately).
+        from network.models import CartItem
+        cart_items = CartItem.objects.filter(cart__user=user).select_related('product', 'product__seller')
+        if not cart_items.exists():
+            return Response({"error": "Your cart is empty."}, status=status.HTTP_400_BAD_REQUEST)
+
+        first_product = cart_items.first().product
+        origin_country = getattr(first_product, 'country', 'Nigeria') or 'Nigeria'
+        # Product.state is stored as a choice code (e.g. "LAGOS"). Terminal expects a human-readable state.
+        origin_state = (
+            (first_product.get_state_display() if hasattr(first_product, "get_state_display") else None)
+            or getattr(first_product, 'state', 'Lagos')
+            or 'Lagos'
+        )
+        origin_city = getattr(first_product, 'city', 'Ikeja') or 'Ikeja'
+        origin_address = getattr(first_product, 'address_line1', '') or ''
+        origin_address2 = getattr(first_product, 'address_line2', '') or ''
+        origin_postal = getattr(first_product, 'postal_code', '') or ''
+
+        # Validate all items share the same pickup address
+        pickup_signature = (origin_country, origin_state, origin_city, origin_address, origin_address2, origin_postal)
+        for ci in cart_items:
+            p = ci.product
+            sig = (
+                getattr(p, 'country', 'Nigeria') or 'Nigeria',
+                (p.get_state_display() if hasattr(p, "get_state_display") else None) or getattr(p, 'state', 'Lagos') or 'Lagos',
+                getattr(p, 'city', 'Ikeja') or 'Ikeja',
+                getattr(p, 'address_line1', '') or '',
+                getattr(p, 'address_line2', '') or '',
+                getattr(p, 'postal_code', '') or '',
+            )
+            if sig != pickup_signature:
+                return Response(
+                    {
+                        "error": "Your cart contains items with different pickup locations. Please checkout items from one pickup location at a time."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        # Pickup contact details: use seller info from the first product
+        seller = getattr(first_product, 'seller', None)
+        pickup_contact_name = (seller.get_full_name() if seller else '') or 'SuqSphere Seller'
+        pickup_contact_phone = _normalize_phone(getattr(seller, 'phone_number', None) if seller else None)
+        pickup_contact_email = (getattr(seller, 'email', None) if seller else None) or "support@suqsphere.com"
+
+        # Terminal Africa TShip API uses Bearer token authentication.
+        # Prefer settings.TERMINAL_AFRICA_TOKEN; fall back to settings.TERMINAL_AFRICA_SECRET_KEY for older deploys.
+        ta_token = getattr(settings, "TERMINAL_AFRICA_TOKEN", "") or settings.TERMINAL_AFRICA_SECRET_KEY
         headers = {
-            "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
+            "Authorization": f"Bearer {ta_token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
         
         print(f"🔐 Using Terminal Africa Base URL: {settings.TERMINAL_AFRICA_BASE_URL}")
-        print(f"🔑 Using Secret Key: {settings.TERMINAL_AFRICA_SECRET_KEY[:20]}...")
+        # Never log secrets/tokens
 
         # Step 1: Create Origin Address
         # Map country name to country code
@@ -706,14 +771,16 @@ def terminal_africa_shipping_quote(request):
         origin_country_code = country_code_map.get(origin_country, 'NG')
         
         origin_address_payload = {
-            "name": "SuqSphere Warehouse",
-            "address_line1": origin_address,
+            "name": pickup_contact_name,
+            "address_line1": origin_address or origin_city,
+            "address_line2": origin_address2 or None,
+            "postal_code": origin_postal or None,
             "city": origin_city,
             "state": origin_state,
             "country": origin_country_code,
-            "contact_name": "SuqSphere",
-            "contact_phone": "+2340000000000",
-            "contact_email": "support@suqsphere.com",
+            "contact_name": pickup_contact_name,
+            "contact_phone": pickup_contact_phone,
+            "contact_email": pickup_contact_email,
         }
 
         print(f"🌍 Step 1: Creating origin address...")
@@ -755,7 +822,7 @@ def terminal_africa_shipping_quote(request):
             "state": destination_state,
             "country": destination_country_code,
             "contact_name": user.get_full_name() or user.username,
-            "contact_phone": user.phone_number or "+2340000000000",
+            "contact_phone": _normalize_phone(getattr(user, "phone_number", None)),
             "contact_email": user.email,
         }
 
@@ -889,40 +956,95 @@ def terminal_africa_shipping_quote(request):
         
         print(f"📦 Extracted Parcel ID: {parcel_id}")
 
-        # Step 4: Create Shipment
-        # Terminal Africa API requires "parcels" array (not parcel_id)
-        shipment_payload = {
-            "pickup_address_id": origin_address_id,
-            "delivery_address_id": dest_address_id,
-            "parcels": [parcel_id],  # Use parcels array as required by API
+        # Step 4: Get Rates (recommended flow)
+        # Use the dedicated "Get Rates for Shipment" endpoint (does NOT require creating a shipment first).
+        # Docs: https://docs.terminal.africa/tship/rate/get-rates-for-shipment
+        # --- Step 4: Get Rates ---
+        # Terminal Africa has multiple variants depending on environment/version.
+        # We'll attempt in this order:
+        # 1) GET /rates/shipment with pickup_address_id & delivery_address_id
+        # 2) POST /rates/shipment with JSON body (some environments expect body not query params)
+        # 3) Quick shipment -> GET /rates?shipment_id=...
+        rates_debug = {
+            "attempt": "get_rates_shipment_params",
+            "quick_shipment_status_code": None,
+            "quick_shipment_body": None,
+            "rates_by_shipment_status_code": None,
+            "rates_by_shipment_body": None,
         }
-        
-        print(f"🚢 Shipment payload:")
-        print(f"   pickup_address_id: {origin_address_id}")
-        print(f"   delivery_address_id: {dest_address_id}")
-        print(f"   parcels: [{parcel_id}]")
 
-        print(f"🌍 Step 4: Creating shipment...")
-        shipment_response = requests.post(
-            f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
-            json=shipment_payload,
-            headers=headers
-        )
-        print(f"Shipment Response: {shipment_response.status_code} - {shipment_response.text}")
-
-        if shipment_response.status_code not in [200, 201]:
-            raise Exception(f"Failed to create shipment: {shipment_response.text}")
-
-        shipment_data = shipment_response.json()
-        shipment_id = shipment_data.get('data', {}).get('id') if shipment_data.get('data') else shipment_data.get('id')
-
-        # Step 5: Get Rates from Shipment
-        print(f"🌍 Step 5: Getting rates for shipment {shipment_id}...")
+        print(f"🌍 Step 4: Getting rates for parcel {parcel_id} (rates/shipment)...")
         rates_response = requests.get(
-            f"{settings.TERMINAL_AFRICA_BASE_URL}/rates?shipment_id={shipment_id}",
-            headers=headers
+            f"{settings.TERMINAL_AFRICA_BASE_URL}/rates/shipment",
+            params={
+                "parcel_id": parcel_id,
+                # Docs + observed errors suggest these keys are expected
+                "pickup_address": origin_address_id,
+                "delivery_address": dest_address_id,
+                # Keep *_id variants too for backward compatibility across TA envs
+                "pickup_address_id": origin_address_id,
+                "delivery_address_id": dest_address_id,
+            },
+            headers=headers,
         )
-        print(f"Rates Response: {rates_response.status_code} - {rates_response.text}")
+        print(f"Rates(shipment GET) Response: {rates_response.status_code} - {rates_response.text}")
+
+        if rates_response.status_code != 200:
+            # Try POST variant
+            try:
+                rates_debug["attempt"] = "post_rates_shipment_body"
+                rates_response = requests.post(
+                    f"{settings.TERMINAL_AFRICA_BASE_URL}/rates/shipment",
+                    json={
+                        "parcel_id": parcel_id,
+                        "pickup_address": origin_address_id,
+                        "delivery_address": dest_address_id,
+                        "pickup_address_id": origin_address_id,
+                        "delivery_address_id": dest_address_id,
+                    },
+                    headers=headers,
+                )
+                print(f"Rates(shipment POST) Response: {rates_response.status_code} - {rates_response.text}")
+            except Exception as _e:
+                print("⚠️ POST /rates/shipment failed:", str(_e))
+
+        if rates_response.status_code != 200:
+            # Fallback: quick shipment -> rates?shipment_id
+            try:
+                rates_debug["attempt"] = "quick_shipment_then_rates"
+                quick_payload = {
+                    "pickup_address_id": origin_address_id,
+                    "delivery_address_id": dest_address_id,
+                    "parcel_id": parcel_id,
+                }
+                quick_resp = requests.post(
+                    f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments/quick",
+                    json=quick_payload,
+                    headers=headers,
+                )
+                rates_debug["quick_shipment_status_code"] = quick_resp.status_code
+                rates_debug["quick_shipment_body"] = quick_resp.text[:2000]
+                print(f"Quick Shipment Response: {quick_resp.status_code} - {quick_resp.text}")
+
+                shipment_id = None
+                if quick_resp.status_code in [200, 201]:
+                    qd = quick_resp.json()
+                    if qd.get('data') and isinstance(qd['data'], dict):
+                        shipment_id = qd['data'].get('id') or qd['data'].get('_id')
+                    shipment_id = shipment_id or qd.get('id') or qd.get('_id')
+
+                if shipment_id:
+                    rates_by_shipment = requests.get(
+                        f"{settings.TERMINAL_AFRICA_BASE_URL}/rates",
+                        params={"shipment_id": shipment_id},
+                        headers=headers,
+                    )
+                    rates_debug["rates_by_shipment_status_code"] = rates_by_shipment.status_code
+                    rates_debug["rates_by_shipment_body"] = rates_by_shipment.text[:2000]
+                    print(f"Rates(by shipment) Response: {rates_by_shipment.status_code} - {rates_by_shipment.text}")
+                    rates_response = rates_by_shipment
+            except Exception as _fallback_e:
+                print("🔥 Fallback rates flow failed:", str(_fallback_e))
 
         if rates_response.status_code == 200:
             rates_data = rates_response.json()
@@ -942,7 +1064,9 @@ def terminal_africa_shipping_quote(request):
                     "shipping_cost": shipping_cost,
                     "currency": "NGN",
                     "rates": rates,  # Return all rates for frontend selection
-                    "shipment_id": shipment_id,
+                    "pickup_address_id": origin_address_id,
+                    "delivery_address_id": dest_address_id,
+                    "parcel_id": parcel_id,
                 })
             else:
                 # If no rates, use default calculation
@@ -955,6 +1079,7 @@ def terminal_africa_shipping_quote(request):
                     "currency": "NGN",
                     "rates": [],
                     "note": "Using default shipping rate",
+                    "rates_status_code": rates_response.status_code,
                 })
         else:
             # API call failed, use default calculation
@@ -968,6 +1093,12 @@ def terminal_africa_shipping_quote(request):
                 "currency": "NGN",
                 "rates": [],
                 "note": "Using default shipping rate due to API error",
+                "rates_status_code": rates_response.status_code,
+                "error": rates_response.text[:2000],
+                "pickup_address_id": origin_address_id,
+                "delivery_address_id": dest_address_id,
+                "parcel_id": parcel_id,
+                "rates_debug": rates_debug,
             })
 
     except Exception as e:
@@ -1028,24 +1159,90 @@ def create_kwik_delivery(order):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def complete_checkout(request):
-    reference = request.data.get('reference')
-    address = request.data.get('delivery_address')
-    city = request.data.get('city')
-    state = request.data.get('state')
-    phone = request.data.get('phone')
+    import json
+    tx_ref = request.data.get('tx_ref')  # Flutterwave tx_ref generated in initialize_payment (Order.flutterwave_tx_ref)
+    transaction_id = request.data.get('transaction_id')  # Flutterwave transaction id for verification
 
     # ✅ Verify payment with Flutterwave
     headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
-    verify_url = f"https://api.flutterwave.com/v3/transactions/{reference}/verify"
+    if not transaction_id or not tx_ref:
+        return Response({'detail': 'transaction_id and tx_ref are required.'}, status=400)
+
+    verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
     response = requests.get(verify_url, headers=headers)
     data = response.json()
 
     if data['status'] == 'success' and data['data']['status'] == 'successful':
-        # ✅ Create order & trigger Kwik Delivery here
-        # Example:
-        # create_order(user=request.user, address=address, total=data['data']['amount'])
-        # send_to_kwik(address, city, state, phone)
-        return Response({'detail': 'Order created and delivery initiated.'})
+        # Ensure tx_ref matches
+        if data.get('data', {}).get('tx_ref') != tx_ref:
+            return Response({'detail': 'Payment verification tx_ref mismatch.'}, status=400)
+
+        # Find the pre-created order (created in initialize_payment)
+        order = Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('-id').first()
+        if not order:
+            return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
+
+        # Mark paid
+        order.transaction_id = str(transaction_id)
+        order.payment_status = 'Successful'
+        order.status = 'Paid'
+        order.save(update_fields=['transaction_id', 'payment_status', 'status'])
+
+        # Create Terminal Africa shipment if we have all required metadata
+        try:
+            rate_id = order.terminal_africa_rate_id
+            pickup_address_id = order.terminal_africa_pickup_address_id
+            delivery_address_id = order.terminal_africa_delivery_address_id
+            parcel_id = order.terminal_africa_parcel_id
+
+            if rate_id and pickup_address_id and delivery_address_id and parcel_id:
+                ta_token = getattr(settings, "TERMINAL_AFRICA_TOKEN", "") or settings.TERMINAL_AFRICA_SECRET_KEY
+                headers_ta = {
+                    "Authorization": f"Bearer {ta_token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }
+
+                # 1) Create a quick shipment to obtain shipment_id
+                quick_payload = {
+                    "pickup_address_id": pickup_address_id,
+                    "delivery_address_id": delivery_address_id,
+                    "parcel_id": parcel_id,
+                }
+                quick_resp = requests.post(
+                    f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments/quick",
+                    json=quick_payload,
+                    headers=headers_ta,
+                )
+                print("Terminal Africa quick shipment:", quick_resp.status_code, quick_resp.text)
+
+                shipment_id = None
+                if quick_resp.status_code in [200, 201]:
+                    qd = quick_resp.json()
+                    if qd.get('data') and isinstance(qd['data'], dict):
+                        shipment_id = qd['data'].get('id') or qd['data'].get('_id')
+                    shipment_id = shipment_id or qd.get('id') or qd.get('_id')
+
+                if shipment_id:
+                    # 2) Arrange pickup/delivery using selected rate
+                    arrange_resp = requests.post(
+                        f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments/{shipment_id}/arrange-pickup-and-delivery",
+                        json={"rate_id": rate_id},
+                        headers=headers_ta,
+                    )
+                    print("Terminal Africa arrange:", arrange_resp.status_code, arrange_resp.text)
+
+                    order.terminal_africa_shipment_id = shipment_id
+                    order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
+                    order.delivery_status = 'PickedUp'
+                    order.status = 'Shipped'
+                    order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
+                else:
+                    print("❌ Terminal Africa quick shipment failed (no shipment_id).")
+        except Exception as e:
+            print("🔥 Terminal Africa shipping error:", str(e))
+
+        return Response({'detail': 'Payment verified. Order marked paid and shipping initiated.', 'order_id': order.id})
     else:
         return Response({'detail': 'Payment verification failed.'}, status=400)
     

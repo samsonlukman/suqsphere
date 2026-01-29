@@ -41,7 +41,9 @@ urlpatterns = [
     path("group_post_content/<int:post_id>", views.group_post_content, name="group_post_content"),
     # Public deep-link entrypoints (open in app)
     path("product/<int:product_id>", views.product_link, name="product_link"),
+    # Support both /reel/<id> and /reels/<id> (Play Console commonly tests /reels/<id>)
     path("reel/<int:reel_id>", views.reel_link, name="reel_link"),
+    path("reels/<int:reel_id>/", views.reel_link, name="reels_link"),
     path("post_image/<int:post_id>", views.post_image, name="post_image"),
     path('profile_pic/<int:user_id>/', views.profile_pic, name="profile_pic"),
     path('profile/<int:user_id>/', views.profile, name="profile"),
