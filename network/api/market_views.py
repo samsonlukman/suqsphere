@@ -20,6 +20,8 @@ from network.notifications.service import NotificationService
 import requests
 from rest_framework.decorators import api_view, permission_classes
 from django.conf import settings
+import datetime
+from django.utils import timezone
 # Ensure Product, ProductSerializer are imported from their respective locations
 from django.db.models import Q
 from rest_framework import generics
@@ -590,28 +592,13 @@ def initialize_payment(request):
 
         if res_data.get("status") == "success":
             print("✅ Payment initialized successfully!")
+            
+            # Generate and store tx_ref for later order creation (in webhook after payment succeeds)
+            tx_ref = f"TX-{user.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
+            print(f"🧾 Transaction Reference: {tx_ref}")
+            print(f"📝 Order will be created after payment is confirmed via webhook")
 
-            order = Order.objects.create(
-                buyer=user,
-                total_amount=total,
-                flutterwave_tx_ref=tx_ref,
-                delivery_type="automated",
-            )
-
-            # Add order items
-            cart_items = CartItem.objects.filter(cart__user=user)
-            for item in cart_items:
-                OrderItem.objects.create(
-                    order=order,
-                    product=item.product,
-                    seller=item.product.seller,
-                    quantity=item.quantity,
-                    price_at_purchase=item.product.price,
-                )
-
-            print(f"🛒 Order #{order.id} created with {cart_items.count()} items")
-
-            return Response({"payment_link": res_data["data"]["link"]})
+            return Response({"payment_link": res_data["data"]["link"], "tx_ref": tx_ref})
 
         else:
             print("❌ Flutterwave responded with error:", res_data)
@@ -1054,20 +1041,34 @@ def create_kwik_delivery(order):
 @permission_classes([IsAuthenticated])
 def complete_checkout(request):
     import json
+    print('\n========== CHECKOUT COMPLETE ENDPOINT ==========')
+    print(f'⏱️  Timestamp: {datetime.datetime.now().isoformat()}')
+    print(f'👤 User: {request.user}')
+    print(f'📦 Request data: {request.data}')
+    
     tx_ref = request.data.get('tx_ref')  # Flutterwave tx_ref generated in initialize_payment (Order.flutterwave_tx_ref)
     transaction_id = request.data.get('transaction_id')  # Flutterwave transaction id for verification
+
+    print(f'🔍 Extracted tx_ref: {tx_ref}')
+    print(f'🔍 Extracted transaction_id: {transaction_id}')
 
     # ✅ Verify payment with Flutterwave
     headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
     if not tx_ref:
+        print('❌ CRITICAL: tx_ref is empty/None!')
         return Response({'detail': 'tx_ref is required.'}, status=400)
+
+    print(f'✅ tx_ref validated: {tx_ref}')
 
     # If transaction_id missing, try to look it up by tx_ref
     if not transaction_id:
+        print('🔄 transaction_id missing, looking up by tx_ref...')
         try:
             lookup_url = f"https://api.flutterwave.com/v3/transactions?tx_ref={tx_ref}"
+            print(f'🌐 Flutterwave lookup URL: {lookup_url}')
             lookup_resp = requests.get(lookup_url, headers=headers, timeout=10)
             lookup_data = lookup_resp.json()
+            print(f'📨 Flutterwave lookup response: {lookup_data}')
             # Handle both list and single formats
             if lookup_data.get('status') == 'success' and lookup_data.get('data'):
                 # data may be a list or dict
@@ -1076,31 +1077,43 @@ def complete_checkout(request):
                     transaction_id = found[0].get('id') or found[0].get('transaction_id')
                 elif isinstance(found, dict):
                     transaction_id = found.get('id') or found.get('transaction_id')
-        except Exception:
+                print(f'✅ Found transaction_id: {transaction_id}')
+        except Exception as e:
+            print(f'⚠️ Lookup failed: {e}')
             transaction_id = transaction_id
 
     if not transaction_id:
+        print('❌ transaction_id still empty after lookup')
         return Response({'detail': 'transaction_id not found. Please provide transaction_id or try again.'}, status=400)
 
+    print(f'✅ transaction_id ready: {transaction_id}')
     verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
+    print(f'🌐 Verifying with URL: {verify_url}')
     response = requests.get(verify_url, headers=headers, timeout=10)
     data = response.json()
+    print(f'📨 Verification response: {data}')
 
     if data.get('status') == 'success' and data.get('data', {}).get('status') == 'successful':
+        print('✅ Payment verified as successful')
         # Ensure tx_ref matches
         if data.get('data', {}).get('tx_ref') != tx_ref:
+            print(f'❌ tx_ref mismatch: {data.get("data", {}).get("tx_ref")} != {tx_ref}')
             return Response({'detail': 'Payment verification tx_ref mismatch.'}, status=400)
 
         # Find the pre-created order (created in initialize_payment)
         order = Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('-id').first()
         if not order:
+            print(f'❌ Order not found for tx_ref: {tx_ref}')
             return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
+
+        print(f'✅ Found order: {order.id}')
 
         # Mark paid
         order.transaction_id = str(transaction_id)
         order.payment_status = 'Successful'
         order.status = 'Paid'
         order.save(update_fields=['transaction_id', 'payment_status', 'status'])
+        print(f'✅ Order marked as paid')
 
         # 🧹 Clear the cart only after successful payment verification
         deleted_count, _ = CartItem.objects.filter(cart__user=request.user).delete()
@@ -1108,12 +1121,17 @@ def complete_checkout(request):
 
         # Process post-payment actions (emails, shipping) in a helper to allow reuse
         try:
+            print('📧 Starting post-payment processing...')
             _process_order_after_payment(order, request.data)
+            print('✅ Post-payment processing completed')
         except Exception as e:
             print(f"⚠️ Post-payment processing failed: {e}")
+            import traceback
+            print(traceback.format_exc())
 
         return Response({'detail': 'Payment verified. Order marked paid and shipping initiated.', 'order_id': order.id})
     else:
+        print(f'❌ Payment verification failed')
         return Response({'detail': 'Payment verification failed.'}, status=400)
 
 
@@ -1128,10 +1146,11 @@ def _process_order_after_payment(order, request_data=None):
         
         message = "A new Flutterwave payment has been received and processed. Order is ready for fulfillment."
         
-        # Build order items summary for email
+        # Build order items summary for email with product URLs
         items_summary = []
         for item in order_items:
-            items_summary.append(f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})")
+            product_url = f"https://suqsphere.com/product/{item.product.id}"
+            items_summary.append(f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})\n  Product: {product_url}")
         
         additional_details = {
             'Order ID': str(order.id),
@@ -1247,30 +1266,84 @@ def _process_order_after_payment(order, request_data=None):
 def flutterwave_webhook(request):
     """Endpoint for Flutterwave to POST transaction events. This allows server-side processing
     when Flutterwave notifies us directly (no auth token)."""
+    print('\n========== FLUTTERWAVE WEBHOOK RECEIVED ==========')
+    print(f'⏱️  Timestamp: {datetime.datetime.now().isoformat()}')
+    
+    import hashlib
+    import hmac
+    import json
+    
+    # 🔐 Verify webhook signature for security
+    secret_hash = "Boolean@int95Boolean@int95Boolean@int95Boolean@int95Boolean@int95"
+    
     try:
+        # Get the signature from request header
+        signature = request.headers.get('verificationHash') or request.headers.get('X-Flutterwave-Signature') or ''
+        print(f'🔐 Signature from header: {signature[:50]}...' if signature else '🔐 Signature from header: MISSING')
+        
+        # Get raw body
+        if hasattr(request, 'body'):
+            body = request.body
+            if isinstance(body, bytes):
+                body = body.decode('utf-8')
+        else:
+            body = json.dumps(request.data)
+        
+        print(f'📦 Raw body length: {len(body)} bytes')
+        
+        # Compute HMAC-SHA256 signature
+        if signature:
+            computed_hash = hmac.new(
+                secret_hash.encode('utf-8'),
+                body.encode('utf-8'),
+                hashlib.sha256
+            ).hexdigest()
+            
+            print(f'✅ Computed hash: {computed_hash[:50]}...')
+            
+            if signature.lower() != computed_hash.lower():
+                print(f'❌ SIGNATURE MISMATCH! Request may be fraudulent.')
+                return Response({'detail': 'Invalid webhook signature.'}, status=401)
+            else:
+                print(f'✅ Signature verified successfully!')
+        else:
+            print(f'⚠️  No signature provided, proceeding (webhook may be from Flutterwave test)')
+        
+        # Proceed with webhook processing
         payload = request.data or {}
+        print(f'📦 Webhook payload: {payload}')
+        
         tx_ref = payload.get('data', {}).get('tx_ref') or payload.get('tx_ref') or payload.get('data', {}).get('meta', {}).get('tx_ref')
         transaction_id = payload.get('data', {}).get('id') or payload.get('id') or payload.get('data', {}).get('transaction_id')
 
+        print(f'🔍 Extracted tx_ref: {tx_ref}')
+        print(f'🔍 Extracted transaction_id: {transaction_id}')
+
         if not tx_ref:
+            print('❌ tx_ref missing in webhook payload')
             return Response({'detail': 'tx_ref missing in webhook payload.'}, status=400)
 
         # Try to verify transaction with Flutterwave using transaction_id if available
         headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
         found_success = False
         if transaction_id:
+            print(f'🔄 Verifying with transaction_id: {transaction_id}')
             verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
             resp = requests.get(verify_url, headers=headers, timeout=10)
             data = resp.json()
+            print(f'📨 Flutterwave response: {data}')
             if data.get('status') == 'success' and data.get('data', {}).get('status') == 'successful' and data.get('data', {}).get('tx_ref') == tx_ref:
                 found_success = True
+                print('✅ Verified via transaction_id')
 
         if not found_success:
+            print('🔄 Trying lookup by tx_ref...')
             # Try lookup by tx_ref
             try:
                 lookup_url = f"https://api.flutterwave.com/v3/transactions?tx_ref={tx_ref}"
                 lookup_resp = requests.get(lookup_url, headers=headers, timeout=10)
                 lookup_data = lookup_resp.json()
+                print(f'📨 Lookup response: {lookup_data}')
                 if lookup_data.get('status') == 'success' and lookup_data.get('data'):
                     found = lookup_data['data']
                     if isinstance(found, list) and len(found) > 0:
@@ -1278,32 +1351,117 @@ def flutterwave_webhook(request):
                         if item.get('status') == 'successful' and item.get('tx_ref') == tx_ref:
                             transaction_id = item.get('id') or item.get('transaction_id')
                             found_success = True
+                            print(f'✅ Verified via lookup, transaction_id: {transaction_id}')
                     elif isinstance(found, dict) and found.get('status') == 'successful' and found.get('tx_ref') == tx_ref:
                         transaction_id = found.get('id') or found.get('transaction_id')
                         found_success = True
-            except Exception:
+                        print(f'✅ Verified via lookup (dict), transaction_id: {transaction_id}')
+            except Exception as e:
+                print(f'⚠️ Lookup failed: {e}')
                 pass
 
         if not found_success:
+            print('❌ Transaction not verified or not successful')
             return Response({'detail': 'Transaction not verified or not successful.'}, status=400)
 
+        print(f'\n✅ Payment verified! Now creating order and processing...')
+        
+        # 🛒 CREATE ORDER ONLY AFTER PAYMENT IS VERIFIED
+        # Find the user who initiated this payment by looking for their cart items
+        # Since webhook doesn't have auth, we search by email from Flutterwave transaction
+        flw_customer_email = None
+        try:
+            # Try to get customer email from verified transaction details
+            verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
+            headers_verify = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
+            resp_verify = requests.get(verify_url, headers=headers_verify, timeout=10)
+            flw_data = resp_verify.json()
+            flw_customer_email = flw_data.get('data', {}).get('customer', {}).get('email')
+            print(f'📧 Flutterwave customer email: {flw_customer_email}')
+        except Exception as e:
+            print(f'⚠️ Could not extract customer email from transaction: {e}')
+        
+        # Find the buyer by email or tx_ref pattern (tx_ref contains user_id)
+        try:
+            if tx_ref.startswith('TX-'):
+                parts = tx_ref.split('-')
+                if len(parts) > 1:
+                    user_id = int(parts[1])
+                    buyer = User.objects.filter(id=user_id).first()
+                    if buyer:
+                        print(f'✅ Found buyer by user_id: {buyer.username}')
+            
+            if not buyer and flw_customer_email:
+                buyer = User.objects.filter(email=flw_customer_email).first()
+                if buyer:
+                    print(f'✅ Found buyer by email: {buyer.username}')
+            
+            if not buyer:
+                print('❌ Could not find buyer for this transaction')
+                return Response({'detail': 'Could not find buyer for this transaction.'}, status=404)
+        except Exception as e:
+            print(f'❌ Error finding buyer: {e}')
+            return Response({'detail': f'Error finding buyer: {str(e)}'}, status=400)
+        
+        # Create order with items from buyer's cart
+        cart_items = CartItem.objects.filter(cart__user=buyer).select_related('product')
+        
+        if not cart_items.exists():
+            print('⚠️ Cart is empty, creating order with zero items')
+        
+        # Calculate total from cart
+        total_amount = sum(item.product.price * item.quantity for item in cart_items)
+        
+        order = Order.objects.create(
+            buyer=buyer,
+            total_amount=total_amount,
+            flutterwave_tx_ref=tx_ref,
+            transaction_id=str(transaction_id),
+            payment_status='Successful',
+            status='Paid',
+            delivery_type="automated",
+        )
+        
+        print(f'🛒 Order #{order.id} created with {cart_items.count()} items')
+        
+        # Add order items
+        for item in cart_items:
+            OrderItem.objects.create(
+                order=order,
+                product=item.product,
+                seller=item.product.seller,
+                quantity=item.quantity,
+                price_at_purchase=item.product.price,
+            )
+        
         # Locate order by tx_ref (no user available)
         order = Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by('-id').first()
         if not order:
+            print(f'❌ Order not found for tx_ref: {tx_ref}')
             return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
 
-        # Mark order paid and run post-payment processing
-        order.transaction_id = str(transaction_id)
-        order.payment_status = 'Successful'
-        order.status = 'Paid'
-        order.save(update_fields=['transaction_id', 'payment_status', 'status'])
+        print(f'✅ Found order: {order.id}')
+
+        # 🧹 Clear the cart only after successful payment verification
+        deleted_count, _ = CartItem.objects.filter(cart__user=buyer).delete()
+        print(f"🧹 Cleared {deleted_count} items from buyer's cart after successful payment")
 
         try:
+            print('📧 Starting post-payment processing...')
             _process_order_after_payment(order, request.data)
+            print('✅ Post-payment processing completed')
         except Exception as e:
-            print('⚠️ Webhook post-processing failed:', str(e))
+            print(f"⚠️ Post-payment processing failed: {e}")
+            import traceback
+            print(traceback.format_exc())
 
         return Response({'detail': 'Webhook processed, order updated.'})
+    
+    except Exception as e:
+        print(f'❌ Webhook processing error: {str(e)}')
+        import traceback
+        print(traceback.format_exc())
+        return Response({'detail': f'Webhook error: {str(e)}'}, status=500)
     except Exception as e:
         print('🔥 Webhook processing error:', str(e))
         return Response({'detail': str(e)}, status=500)

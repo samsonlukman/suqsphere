@@ -1030,7 +1030,7 @@ def product_link(request, product_id):
     from .models import Product
     try:
         product = Product.objects.get(id=product_id)
-        title = product.name
+        title = product.title
         description = product.description[:160] if product.description else "Check out this product on SuqSphere"
         # Get first product image if available
         image_url = ""
