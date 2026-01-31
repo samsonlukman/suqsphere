@@ -121,10 +121,12 @@ class ProductAdmin(admin.ModelAdmin):
         'address_line1',
         'weight',
         'is_active',
+        'is_featured',
+        'poor',
         'is_sold_out',
         'stock_quantity',
     )
-    list_filter = ('is_active', 'is_featured', 'category', 'currency', 'country', 'state')
+    list_filter = ('is_active', 'is_featured', 'poor', 'category', 'currency', 'country', 'state')
     search_fields = ('title', 'description', 'state', 'city', 'address_line1', 'country', 'category', 'seller__username', 'weight')
     prepopulated_fields = {'title': ('description',)}
     readonly_fields = ('is_sold_out',)
@@ -136,7 +138,7 @@ class ProductAdmin(admin.ModelAdmin):
             'fields': ('country', 'state', 'city', 'address_line1', 'address_line2', 'postal_code')
         }),
         ('Status', {
-            'fields': ('is_active', 'is_featured', 'is_sold_out')
+            'fields': ('is_active', 'is_featured', 'poor', 'is_sold_out')
         }),
         ('Ownership', {
             'fields': ('seller',)
