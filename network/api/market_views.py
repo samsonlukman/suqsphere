@@ -592,11 +592,35 @@ def initialize_payment(request):
 
         if res_data.get("status") == "success":
             print("✅ Payment initialized successfully!")
-            
-            # Generate and store tx_ref for later order creation (in webhook after payment succeeds)
-            tx_ref = f"TX-{user.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
-            print(f"🧾 Transaction Reference: {tx_ref}")
-            print(f"📝 Order will be created after payment is confirmed via webhook")
+
+            order = Order.objects.create(
+                buyer=user,
+                total_amount=total,
+                flutterwave_tx_ref=tx_ref,
+                delivery_type="automated",
+            )
+
+            # Add order items
+            cart_items = CartItem.objects.filter(cart__user=user)
+            order_items_list = []
+            for item in cart_items:
+                order_item = OrderItem.objects.create(
+                    order=order,
+                    product=item.product,
+                    seller=item.product.seller,
+                    quantity=item.quantity,
+                    price_at_purchase=item.product.price,
+                )
+                order_items_list.append({
+                    'product': item.product,
+                    'quantity': item.quantity,
+                    'price': item.product.price,
+                    'order_item': order_item
+                })
+            print(f"🛒 Order #{order.id} created with {cart_items.count()} items")
+
+            # ⚠️ Email will be sent by mark_order_paid endpoint AFTER payment is confirmed
+            print(f"📧 Email will be sent after payment confirmation via /api/mark-order-paid/")
 
             return Response({"payment_link": res_data["data"]["link"], "tx_ref": tx_ref})
 
@@ -1119,20 +1143,106 @@ def complete_checkout(request):
         deleted_count, _ = CartItem.objects.filter(cart__user=request.user).delete()
         print(f"🧹 Cleared {deleted_count} items from user's cart after successful payment")
 
-        # Process post-payment actions (emails, shipping) in a helper to allow reuse
-        try:
-            print('📧 Starting post-payment processing...')
-            _process_order_after_payment(order, request.data)
-            print('✅ Post-payment processing completed')
-        except Exception as e:
-            print(f"⚠️ Post-payment processing failed: {e}")
-            import traceback
-            print(traceback.format_exc())
+        # 📧 Email will be sent by webhook, not here
+        print(f'📧 Email will be triggered by Flutterwave webhook')
 
-        return Response({'detail': 'Payment verified. Order marked paid and shipping initiated.', 'order_id': order.id})
+        return Response({'detail': 'Payment verified. Order marked paid.', 'order_id': order.id})
     else:
         print(f'❌ Payment verification failed')
         return Response({'detail': 'Payment verification failed.'}, status=400)
+
+
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_order_paid(request):
+    """
+    Called by mobile app when PaymentSuccessScreen loads (which means payment succeeded).
+    Marks the order as paid, clears cart, and sends confirmation email immediately.
+    """
+    print('\n========== MARK ORDER PAID ENDPOINT ==========')
+    print(f'⏱️  Timestamp: {datetime.datetime.now().isoformat()}')
+    print(f'👤 User: {request.user}')
+    print(f'📦 Request data: {request.data}')
+    
+    tx_ref = request.data.get('tx_ref')
+    print(f'🔍 tx_ref: {tx_ref}')
+    
+    if not tx_ref:
+        print('❌ tx_ref is required')
+        return Response({'detail': 'tx_ref is required.'}, status=400)
+    
+    try:
+        # Find the order created by initialize_payment
+        order = Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('-id').first()
+        if not order:
+            print(f'❌ Order not found for tx_ref: {tx_ref}')
+            return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
+        
+        print(f'✅ Found order: {order.id}')
+        
+        # Mark order as paid
+        order.payment_status = 'Successful'
+        order.status = 'Paid'
+        order.save(update_fields=['payment_status', 'status'])
+        print(f'✅ Order marked as paid')
+        
+        # Clear cart
+        deleted_count, _ = CartItem.objects.filter(cart__user=request.user).delete()
+        print(f'🧹 Cleared {deleted_count} items from cart')
+        
+        # Send confirmation email with product URLs and seller info
+        try:
+            print('📧 Sending confirmation email...')
+            
+            order_items = OrderItem.objects.filter(order=order).select_related('product', 'seller')
+            total_items = sum(item.quantity for item in order_items)
+            
+            # Build order items summary for email with product URLs and seller info
+            items_summary = []
+            for item in order_items:
+                product_url = f"https://suqsphere.com/product/{item.product.id}"
+                seller_email = item.seller.email if item.seller else 'N/A'
+                seller_phone = item.seller.phone_number if item.seller else 'N/A'
+                items_summary.append(
+                    f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})\n"
+                    f"  Product: {product_url}\n"
+                    f"  Seller: {item.seller.get_full_name() or item.seller.username if item.seller else 'N/A'} | "
+                    f"Email: {seller_email} | Phone: {seller_phone}"
+                )
+            
+            additional_details = {
+                'Order ID': str(order.id),
+                'Transaction ID': order.flutterwave_tx_ref,
+                'Buyer': request.user.get_full_name() or request.user.username,
+                'Email': request.user.email,
+                'Phone': request.user.phone_number or 'N/A',
+                'Total Items': str(total_items),
+                'Total Amount': f"₦{order.total_amount:,.2f}",
+                'Items': '\n'.join(items_summary) if items_summary else 'N/A',
+                'Order Date': order.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+            }
+            
+            EmailService.send_admin_notification(
+                subject=f"New Order #{order.id} - Payment Successful",
+                message=f"Customer {request.user.get_full_name() or request.user.username} has completed payment.",
+                additional_details=additional_details,
+            )
+            print(f'✅ Confirmation email sent for Order #{order.id}')
+        except Exception as e:
+            print(f'⚠️ Error sending email (non-critical): {str(e)}')
+            print(traceback.format_exc())
+        
+        return Response({
+            'detail': 'Payment confirmed. Order marked paid and confirmation email sent.',
+            'order_id': order.id
+        }, status=200)
+    
+    except Exception as e:
+        print(f'❌ Error: {str(e)}')
+        print(traceback.format_exc())
+        return Response({'detail': str(e)}, status=500)
 
 
 def _process_order_after_payment(order, request_data=None):
@@ -1146,11 +1256,18 @@ def _process_order_after_payment(order, request_data=None):
         
         message = "A new Flutterwave payment has been received and processed. Order is ready for fulfillment."
         
-        # Build order items summary for email with product URLs
+        # Build order items summary for email with product URLs and seller info
         items_summary = []
         for item in order_items:
             product_url = f"https://suqsphere.com/product/{item.product.id}"
-            items_summary.append(f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})\n  Product: {product_url}")
+            seller_email = item.seller.email if item.seller else 'N/A'
+            seller_phone = item.seller.phone_number if item.seller else 'N/A'
+            items_summary.append(
+                f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})\n"
+                f"  Product: {product_url}\n"
+                f"  Seller: {item.seller.get_full_name() or item.seller.username if item.seller else 'N/A'} | "
+                f"Email: {seller_email} | Phone: {seller_phone}"
+            )
         
         additional_details = {
             'Order ID': str(order.id),
@@ -1364,98 +1481,28 @@ def flutterwave_webhook(request):
             print('❌ Transaction not verified or not successful')
             return Response({'detail': 'Transaction not verified or not successful.'}, status=400)
 
-        print(f'\n✅ Payment verified! Now creating order and processing...')
+        print(f'\n✅ Payment verified! Now sending confirmation email...')
         
-        # 🛒 CREATE ORDER ONLY AFTER PAYMENT IS VERIFIED
-        # Find the user who initiated this payment by looking for their cart items
-        # Since webhook doesn't have auth, we search by email from Flutterwave transaction
-        flw_customer_email = None
-        try:
-            # Try to get customer email from verified transaction details
-            verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-            headers_verify = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
-            resp_verify = requests.get(verify_url, headers=headers_verify, timeout=10)
-            flw_data = resp_verify.json()
-            flw_customer_email = flw_data.get('data', {}).get('customer', {}).get('email')
-            print(f'📧 Flutterwave customer email: {flw_customer_email}')
-        except Exception as e:
-            print(f'⚠️ Could not extract customer email from transaction: {e}')
-        
-        # Find the buyer by email or tx_ref pattern (tx_ref contains user_id)
-        try:
-            if tx_ref.startswith('TX-'):
-                parts = tx_ref.split('-')
-                if len(parts) > 1:
-                    user_id = int(parts[1])
-                    buyer = User.objects.filter(id=user_id).first()
-                    if buyer:
-                        print(f'✅ Found buyer by user_id: {buyer.username}')
-            
-            if not buyer and flw_customer_email:
-                buyer = User.objects.filter(email=flw_customer_email).first()
-                if buyer:
-                    print(f'✅ Found buyer by email: {buyer.username}')
-            
-            if not buyer:
-                print('❌ Could not find buyer for this transaction')
-                return Response({'detail': 'Could not find buyer for this transaction.'}, status=404)
-        except Exception as e:
-            print(f'❌ Error finding buyer: {e}')
-            return Response({'detail': f'Error finding buyer: {str(e)}'}, status=400)
-        
-        # Create order with items from buyer's cart
-        cart_items = CartItem.objects.filter(cart__user=buyer).select_related('product')
-        
-        if not cart_items.exists():
-            print('⚠️ Cart is empty, creating order with zero items')
-        
-        # Calculate total from cart
-        total_amount = sum(item.product.price * item.quantity for item in cart_items)
-        
-        order = Order.objects.create(
-            buyer=buyer,
-            total_amount=total_amount,
-            flutterwave_tx_ref=tx_ref,
-            transaction_id=str(transaction_id),
-            payment_status='Successful',
-            status='Paid',
-            delivery_type="automated",
-        )
-        
-        print(f'🛒 Order #{order.id} created with {cart_items.count()} items')
-        
-        # Add order items
-        for item in cart_items:
-            OrderItem.objects.create(
-                order=order,
-                product=item.product,
-                seller=item.product.seller,
-                quantity=item.quantity,
-                price_at_purchase=item.product.price,
-            )
-        
-        # Locate order by tx_ref (no user available)
+        # 📧 FIND THE ORDER AND SEND EMAIL
+        # The order was already created by initialize_payment or checkout/complete
         order = Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by('-id').first()
         if not order:
-            print(f'❌ Order not found for tx_ref: {tx_ref}')
+            print(f'⚠️ Order not found for tx_ref: {tx_ref}. May have already been processed.')
             return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
 
         print(f'✅ Found order: {order.id}')
-
-        # 🧹 Clear the cart only after successful payment verification
-        deleted_count, _ = CartItem.objects.filter(cart__user=buyer).delete()
-        print(f"🧹 Cleared {deleted_count} items from buyer's cart after successful payment")
-
+        
+        # 📧 SEND ADMIN CONFIRMATION EMAIL (webhook confirms payment with Flutterwave)
         try:
-            print('📧 Starting post-payment processing...')
+            print('📧 Sending payment confirmation email from webhook...')
             _process_order_after_payment(order, request.data)
-            print('✅ Post-payment processing completed')
+            print('✅ Confirmation email sent from webhook')
         except Exception as e:
-            print(f"⚠️ Post-payment processing failed: {e}")
+            print(f"⚠️ Failed to send confirmation email: {e}")
             import traceback
             print(traceback.format_exc())
 
-        return Response({'detail': 'Webhook processed, order updated.'})
+        return Response({'detail': 'Webhook processed, order confirmed and email sent.'})
     
     except Exception as e:
         print(f'❌ Webhook processing error: {str(e)}')
