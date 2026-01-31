@@ -436,7 +436,7 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         fields = [
             'id', 'title', 'description', 'price', 'stock_quantity', 'is_active', 
-            'is_featured', 'is_sold_out', 'seller', 'seller_id', 'seller_profile_pics', 
+            'is_featured', 'is_sold_out', 'poor', 'seller', 'seller_id', 'seller_profile_pics', 
             'seller_first_name', 'seller_last_name', 'images', 'state_display',
             'currency', 'state', 'category', # Now correctly represented for output
             'currency_id', 'category_id', # Writable fields for input

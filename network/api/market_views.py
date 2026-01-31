@@ -36,9 +36,10 @@ class CategoryListView(ListAPIView):
 class ProductListView(generics.ListAPIView):
     """
     API view for listing all products. Supports comprehensive search and filtering.
+    Ordering: Featured products first, then normal products, then poor products last.
     """
     # NOTE: Keep the base queryset clean for safety and performance
-    queryset = Product.objects.filter(is_active=True, is_sold_out=False).order_by('-created_at')
+    queryset = Product.objects.filter(is_active=True, is_sold_out=False).order_by('-is_featured', 'poor', '-created_at')
     serializer_class = ProductSerializer
 
     def get_queryset(self):
@@ -113,8 +114,8 @@ class ProductListView(generics.ListAPIView):
                 print(f"DEBUG: Invalid stock filter value received: min_stock={min_stock}")
                 pass 
                 
-        # IMPORTANT: You must return the filtered queryset
-        return queryset
+        # IMPORTANT: You must return the filtered queryset with proper ordering
+        return queryset.order_by('-is_featured', 'poor', '-created_at')
     
 class ProductDetailView(generics.RetrieveAPIView):
     """

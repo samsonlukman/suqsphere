@@ -568,6 +568,7 @@ class Product(models.Model):
     is_active = models.BooleanField(default=True)
     is_featured = models.BooleanField(default=False)
     is_sold_out = models.BooleanField(default=False)
+    poor = models.BooleanField(default=False, help_text="Mark product as poor to push it to the end of listings")
     
     # Product Rating (average of all reviews)
     average_rating = models.DecimalField(max_digits=3, decimal_places=2, default=0.00)
