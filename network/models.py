@@ -685,7 +685,10 @@ class Order(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"Order #{self.id} by {self.buyer.username if self.buyer else 'Unknown'}: {self.buyer.phone_number}, {self.buyer.email}"
+        buyer_name = self.buyer.username if self.buyer else 'Unknown'
+        buyer_phone = self.buyer.phone_number if self.buyer else 'N/A'
+        buyer_email = self.buyer.email if self.buyer else 'N/A'
+        return f"Order #{self.id} by {buyer_name}: {buyer_phone}, {buyer_email}"
 
 
 class OrderItem(models.Model):

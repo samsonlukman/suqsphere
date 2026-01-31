@@ -44,6 +44,7 @@ urlpatterns = [
     # Support both /reel/<id> and /reels/<id> (Play Console commonly tests /reels/<id>)
     path("reel/<int:reel_id>", views.reel_link, name="reel_link"),
     path("reels/<int:reel_id>/", views.reel_link, name="reels_link"),
+    path("post/<int:post_id>", views.post_link, name="post_link"),
     path("post_image/<int:post_id>", views.post_image, name="post_image"),
     path('profile_pic/<int:user_id>/', views.profile_pic, name="profile_pic"),
     path('profile/<int:user_id>/', views.profile, name="profile"),

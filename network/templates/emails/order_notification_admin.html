@@ -1,0 +1,73 @@
+{% extends "emails/base.html" %}
+
+{% block title %}New Order - Suqsphere Admin Notification{% endblock %}
+
+{% block content %}
+<h2 style="color: #354b32; margin-bottom: 20px;">🛒 New Order Received - Order #{{ order_id }}</h2>
+
+<div style="background-color: #f9f9f9; padding: 15px; border-radius: 4px; margin-bottom: 20px;">
+    <p><strong>Order Date:</strong> {{ order_date }}</p>
+    <p><strong>Order Total:</strong> ₦{{ total_amount }} {{ currency }}</p>
+</div>
+
+<h3 style="color: #354b32; margin-top: 25px; margin-bottom: 15px;">👥 Buyer Information</h3>
+<div style="background-color: #f0f8f0; padding: 15px; border-radius: 4px; border-left: 4px solid #354b32;">
+    <p><strong>Name:</strong> {{ buyer_name }}</p>
+    <p><strong>Email:</strong> {{ buyer_email }}</p>
+    <p><strong>Phone:</strong> {{ buyer_phone }}</p>
+    {% if buyer_address %}
+    <p><strong>Delivery Address:</strong></p>
+    <ul style="margin: 10px 0; padding-left: 20px;">
+        {% if buyer_address.address_line1 %}
+        <li>{{ buyer_address.address_line1 }}</li>
+        {% endif %}
+        {% if buyer_address.address_line2 %}
+        <li>{{ buyer_address.address_line2 }}</li>
+        {% endif %}
+        {% if buyer_address.city %}
+        <li>{{ buyer_address.city }}, {{ buyer_address.state }}</li>
+        {% endif %}
+        {% if buyer_address.country %}
+        <li>{{ buyer_address.country }}</li>
+        {% endif %}
+        {% if buyer_address.postalCode %}
+        <li>Postal Code: {{ buyer_address.postalCode }}</li>
+        {% endif %}
+    </ul>
+    {% endif %}
+</div>
+
+<h3 style="color: #354b32; margin-top: 25px; margin-bottom: 15px;">📦 Order Items</h3>
+{% for item in items %}
+<div style="background-color: #f5f5f5; padding: 15px; border-radius: 4px; margin-bottom: 15px; border-left: 4px solid #fee367;">
+    <h4 style="margin: 0 0 10px 0; color: #354b32;">{{ item.product_name }}</h4>
+    
+    <p style="margin: 5px 0;"><strong>Price per item:</strong> ₦{{ item.product_price }}</p>
+    <p style="margin: 5px 0;"><strong>Quantity:</strong> {{ item.quantity }}</p>
+    <p style="margin: 5px 0;"><strong>Subtotal:</strong> ₦{{ item.subtotal }}</p>
+    
+    <div style="background-color: #fff; padding: 10px; border-radius: 3px; margin-top: 10px;">
+        <h5 style="margin: 0 0 8px 0; color: #354b32;">Seller Information:</h5>
+        <p style="margin: 3px 0;"><strong>Name:</strong> {{ item.seller_first_name }} {{ item.seller_last_name }}</p>
+        <p style="margin: 3px 0;"><strong>Email:</strong> {{ item.seller_email }}</p>
+        <p style="margin: 3px 0;"><strong>Phone:</strong> {{ item.seller_phone }}</p>
+    </div>
+</div>
+{% endfor %}
+
+<div style="background-color: #e8f5e9; padding: 15px; border-radius: 4px; margin-top: 20px; border-left: 4px solid #354b32;">
+    <h4 style="margin: 0 0 10px 0; color: #354b32;">Order Summary:</h4>
+    <p style="margin: 5px 0; font-size: 16px;"><strong>Total Amount:</strong> <span style="color: #354b32; font-size: 18px;">₦{{ total_amount }} {{ currency }}</span></p>
+</div>
+
+<div style="background-color: #fff3e0; padding: 15px; border-radius: 4px; margin-top: 20px; border-left: 4px solid #ff9800;">
+    <p style="margin: 0; color: #666;">
+        ⚠️ <strong>Important:</strong> The seller will contact the buyer for delivery arrangement. 
+        If there is no agreement between seller and buyer, the payment will be refunded to the buyer.
+    </p>
+</div>
+
+<p style="margin-top: 30px; color: #666; font-size: 12px;">
+    This is an automated notification. Order #{{ order_id }} has been successfully paid for and is ready for processing.
+</p>
+{% endblock %}

@@ -1022,15 +1022,32 @@ def post_content(request, post_id):
 
 
 def product_link(request, product_id):
-    """Public share/deep-link entry for a marketplace product."""
+    """Public share/deep-link entry for a marketplace product with social preview."""
     canonical_url = f"https://suqsphere.com/product/{product_id}"
     app_url = f"suqsphere://product/{product_id}"
+    
+    # Fetch product to get real title and image
+    from .models import Product
+    try:
+        product = Product.objects.get(id=product_id)
+        title = product.name
+        description = product.description[:160] if product.description else "Check out this product on SuqSphere"
+        # Get first product image if available
+        image_url = ""
+        if product.images.exists():
+            image_url = f"https://suqsphere.com{product.images.first().image.url}"
+    except Product.DoesNotExist:
+        title = "Product on SuqSphere"
+        description = "Check out this product on SuqSphere"
+        image_url = ""
+    
     return render(
         request,
         "network/deeplink_redirect.html",
         {
-            "title": "Open Product in SuqSphere",
-            "description": "This product opens in the SuqSphere app.",
+            "title": title,
+            "description": description,
+            "image_url": image_url,
             "canonical_url": canonical_url,
             "app_url": app_url,
             "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
@@ -1040,15 +1057,67 @@ def product_link(request, product_id):
 
 
 def reel_link(request, reel_id):
-    """Public share/deep-link entry for a reel."""
+    """Public share/deep-link entry for a reel with social preview."""
     canonical_url = f"https://suqsphere.com/reels/{reel_id}"
     app_url = f"suqsphere://reel/{reel_id}"
+    
+    # Fetch reel to get real caption
+    from .models import Reel
+    try:
+        reel = Reel.objects.get(id=reel_id)
+        title = reel.user.username if reel.user else "SuqSphere"
+        # Truncate caption to ~100 chars for preview
+        description = reel.caption[:100] if reel.caption else "Watch this reel on SuqSphere"
+        # Try to get thumbnail (first frame of video or default image)
+        image_url = ""
+    except Reel.DoesNotExist:
+        title = "Reel on SuqSphere"
+        description = "Watch this reel on SuqSphere"
+        image_url = ""
+    
     return render(
         request,
         "network/deeplink_redirect.html",
         {
-            "title": "Open Reel in SuqSphere",
-            "description": "This reel opens in the SuqSphere app.",
+            "title": title,
+            "description": description,
+            "image_url": image_url,
+            "canonical_url": canonical_url,
+            "app_url": app_url,
+            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+            "ios_store_url": "",
+        },
+    )
+
+
+def post_link(request, post_id):
+    """Public share/deep-link entry for a post with social preview."""
+    canonical_url = f"https://suqsphere.com/post/{post_id}"
+    app_url = f"suqsphere://post/{post_id}"
+    
+    # Fetch post to get real content preview
+    from .models import Post
+    try:
+        post = Post.objects.get(id=post_id)
+        title = post.user.username if post.user else "SuqSphere"
+        # Get first 100 chars of post content for preview
+        description = post.description[:100] if post.description else "Check out this post on SuqSphere"
+        # Try to get first image if available
+        image_url = ""
+        if post.postImage.exists():
+            image_url = f"https://suqsphere.com{post.postImage.first().image.url}"
+    except Post.DoesNotExist:
+        title = "Post on SuqSphere"
+        description = "Check out this post on SuqSphere"
+        image_url = ""
+    
+    return render(
+        request,
+        "network/deeplink_redirect.html",
+        {
+            "title": title,
+            "description": description,
+            "image_url": image_url,
             "canonical_url": canonical_url,
             "app_url": app_url,
             "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",

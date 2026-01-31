@@ -109,10 +109,52 @@ class IndexView(APIView):
     API view for the index page
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
     def get(self, request):
         user = request.user
+        
+        # If user is not authenticated (guest), show random posts instead of friend posts
+        if not user.is_authenticated:
+            # Get all public posts for guests
+            posts = Post.objects.annotate(
+                total_likes=Count('post_like'),
+                total_sads=Count('postSad'),
+                total_loves=Count('postLove'),
+                total_hahas=Count('postHaha'),
+                total_shocks=Count('postShock'),
+            ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')
+            
+            # Get all reels for guests
+            reels = Reel.objects.select_related('user').prefetch_related(
+                'reel_likes', 'reel_comments__author'
+            ).order_by('-timestamp')
+            
+            # Random products
+            import random
+            all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
+            random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
+            
+            # Paginate posts
+            paginator = CustomPagination()
+            page_posts = paginator.paginate_queryset(posts, request)
+            page_reels = paginator.paginate_queryset(reels, request)
+
+            # Serialize data
+            posts_serializer = PostSerializer(page_posts, many=True)
+            reels_serializer = ReelSerializer(page_reels, many=True, context={'request': request})
+            random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
+
+            return paginator.get_paginated_response({
+                "is_member": False,
+                "is_not_member": True,
+                "following_only": [],
+                "suggested_groups": [],
+                "posts": posts_serializer.data,
+                "reels": reels_serializer.data,
+                "groups": [],
+                "random_products": random_products_serializer.data,
+            })
 
         # Users followed by the current user
         following = Follow.objects.filter(follower=user).values_list('following', flat=True)
@@ -248,7 +290,7 @@ class RandomPostsView(APIView):
     API view to get all posts without any filter, ordered by latest.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
     def get(self, request):
         user = request.user
@@ -266,32 +308,38 @@ class RandomPostsView(APIView):
         paginator = CustomPagination()
         page_posts = paginator.paginate_queryset(posts, request)
         
-        # Get friend status for each post's user
-        # Get all unique user IDs from posts
-        post_user_ids = [post.user.id for post in page_posts if post.user]
-        
-        # Get friends (mutual following)
-        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
-        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
-        friends_ids = set(following_ids).intersection(followers_ids)
-        
-        # Get pending friend requests sent by current user
-        pending_sent_requests = FriendRequest.objects.filter(
-            requester=user,
-            status='pending'
-        ).values_list('requested_id', flat=True)
-        
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True, context={'request': request})
         posts_data = posts_serializer.data
         
-        # Add friend status to each post
-        for post_data in posts_data:
-            post_user_id = post_data.get('user', {}).get('id')
-            if post_user_id and post_user_id != user.id:
-                post_data['is_friend'] = post_user_id in friends_ids
-                post_data['friend_request_pending'] = post_user_id in pending_sent_requests
-            else:
+        # Add friend status to each post (only for authenticated users)
+        if user.is_authenticated:
+            # Get all unique user IDs from posts
+            post_user_ids = [post.user.id for post in page_posts if post.user]
+            
+            # Get friends (mutual following)
+            following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+            followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+            friends_ids = set(following_ids).intersection(followers_ids)
+            
+            # Get pending friend requests sent by current user
+            pending_sent_requests = FriendRequest.objects.filter(
+                requester=user,
+                status='pending'
+            ).values_list('requested_id', flat=True)
+            
+            # Add friend status to each post
+            for post_data in posts_data:
+                post_user_id = post_data.get('user', {}).get('id')
+                if post_user_id and post_user_id != user.id:
+                    post_data['is_friend'] = post_user_id in friends_ids
+                    post_data['friend_request_pending'] = post_user_id in pending_sent_requests
+                else:
+                    post_data['is_friend'] = False
+                    post_data['friend_request_pending'] = False
+        else:
+            # For guests, set all friendship status to False
+            for post_data in posts_data:
                 post_data['is_friend'] = False
                 post_data['friend_request_pending'] = False
         
@@ -981,7 +1029,7 @@ def get_user_by_username(request):
 
 # Reels API Views
 class ReelListCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedOrReadOnly]
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):

@@ -2,7 +2,7 @@
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from django.db.models import Q
 from django.shortcuts import render, get_object_or_404, redirect
 from decimal import Decimal
@@ -549,8 +549,6 @@ def initialize_payment(request):
         user = request.user
         data = request.data
         total = Decimal(data.get('total', '0'))
-        shipping_info = data.get('shipping_info') or {}
-        terminal_africa = data.get('terminal_africa') or {}
 
         if total <= 0:
             print("❌ Invalid total amount:", total)
@@ -600,22 +598,6 @@ def initialize_payment(request):
                 delivery_type="automated",
             )
 
-            # Persist checkout delivery + Terminal Africa selection for post-payment shipping creation
-            try:
-                if isinstance(shipping_info, dict):
-                    order.delivery_address_json = json.dumps(shipping_info)
-                    if shipping_info.get('shippingCost') is not None:
-                        order.shipping_cost = Decimal(str(shipping_info.get('shippingCost')))
-                if isinstance(terminal_africa, dict):
-                    order.terminal_africa_pickup_address_id = terminal_africa.get('pickup_address_id')
-                    order.terminal_africa_delivery_address_id = terminal_africa.get('delivery_address_id')
-                    order.terminal_africa_parcel_id = terminal_africa.get('parcel_id')
-                    order.terminal_africa_rate_id = terminal_africa.get('rate_id')
-                    order.terminal_africa_carrier_name = terminal_africa.get('carrier_name')
-                order.save()
-            except Exception as e:
-                print("⚠️ Failed to persist shipping metadata (non-fatal):", str(e))
-
             # Add order items
             cart_items = CartItem.objects.filter(cart__user=user)
             for item in cart_items:
@@ -628,10 +610,6 @@ def initialize_payment(request):
                 )
 
             print(f"🛒 Order #{order.id} created with {cart_items.count()} items")
-
-            # ✅ Clear the cart AFTER successfully creating the order
-            deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
-            print(f"🧹 Cleared {deleted_count} items from user's cart after order creation")
 
             return Response({"payment_link": res_data["data"]["link"]})
 
@@ -1081,14 +1059,34 @@ def complete_checkout(request):
 
     # ✅ Verify payment with Flutterwave
     headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
-    if not transaction_id or not tx_ref:
-        return Response({'detail': 'transaction_id and tx_ref are required.'}, status=400)
+    if not tx_ref:
+        return Response({'detail': 'tx_ref is required.'}, status=400)
+
+    # If transaction_id missing, try to look it up by tx_ref
+    if not transaction_id:
+        try:
+            lookup_url = f"https://api.flutterwave.com/v3/transactions?tx_ref={tx_ref}"
+            lookup_resp = requests.get(lookup_url, headers=headers, timeout=10)
+            lookup_data = lookup_resp.json()
+            # Handle both list and single formats
+            if lookup_data.get('status') == 'success' and lookup_data.get('data'):
+                # data may be a list or dict
+                found = lookup_data['data']
+                if isinstance(found, list) and len(found) > 0:
+                    transaction_id = found[0].get('id') or found[0].get('transaction_id')
+                elif isinstance(found, dict):
+                    transaction_id = found.get('id') or found.get('transaction_id')
+        except Exception:
+            transaction_id = transaction_id
+
+    if not transaction_id:
+        return Response({'detail': 'transaction_id not found. Please provide transaction_id or try again.'}, status=400)
 
     verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-    response = requests.get(verify_url, headers=headers)
+    response = requests.get(verify_url, headers=headers, timeout=10)
     data = response.json()
 
-    if data['status'] == 'success' and data['data']['status'] == 'successful':
+    if data.get('status') == 'success' and data.get('data', {}).get('status') == 'successful':
         # Ensure tx_ref matches
         if data.get('data', {}).get('tx_ref') != tx_ref:
             return Response({'detail': 'Payment verification tx_ref mismatch.'}, status=400)
@@ -1104,54 +1102,213 @@ def complete_checkout(request):
         order.status = 'Paid'
         order.save(update_fields=['transaction_id', 'payment_status', 'status'])
 
-        # Create Terminal Africa shipment if we have all required metadata
+        # 🧹 Clear the cart only after successful payment verification
+        deleted_count, _ = CartItem.objects.filter(cart__user=request.user).delete()
+        print(f"🧹 Cleared {deleted_count} items from user's cart after successful payment")
+
+        # Process post-payment actions (emails, shipping) in a helper to allow reuse
         try:
-            rate_id = order.terminal_africa_rate_id
-            pickup_address_id = order.terminal_africa_pickup_address_id
-            delivery_address_id = order.terminal_africa_delivery_address_id
-            parcel_id = order.terminal_africa_parcel_id
-
-            if rate_id and pickup_address_id and delivery_address_id and parcel_id:
-                headers_ta = {
-                    "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                }
-
-                shipment_payload = {
-                    "pickup_address_id": pickup_address_id,
-                    "delivery_address_id": delivery_address_id,
-                    "parcels": [parcel_id],
-                    "rate_id": rate_id,
-                }
-
-                ta_resp = requests.post(
-                    f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
-                    json=shipment_payload,
-                    headers=headers_ta,
-                )
-
-                if ta_resp.status_code in [200, 201]:
-                    ta_data = ta_resp.json()
-                    shipment_id = None
-                    if ta_data.get('data') and isinstance(ta_data['data'], dict):
-                        shipment_id = ta_data['data'].get('id') or ta_data['data'].get('_id')
-                    shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
-
-                    order.terminal_africa_shipment_id = shipment_id
-                    # Reuse kwik_delivery_id slot for legacy UIs, but keep the dedicated field too
-                    order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
-                    order.delivery_status = 'PickedUp'
-                    order.status = 'Shipped'
-                    order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
-                else:
-                    print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
+            _process_order_after_payment(order, request.data)
         except Exception as e:
-            print("🔥 Terminal Africa shipping error:", str(e))
+            print(f"⚠️ Post-payment processing failed: {e}")
 
         return Response({'detail': 'Payment verified. Order marked paid and shipping initiated.', 'order_id': order.id})
     else:
         return Response({'detail': 'Payment verification failed.'}, status=400)
+
+
+def _process_order_after_payment(order, request_data=None):
+    """Handle admin notification emails and shipping creation for a paid order."""
+    import json
+
+    # --- Send email to superusers using EmailService (same approach as manual_checkout) ---
+    try:
+        order_items = OrderItem.objects.filter(order=order).select_related('product', 'seller')
+        total_items = sum(item.quantity for item in order_items)
+        
+        message = "A new Flutterwave payment has been received and processed. Order is ready for fulfillment."
+        
+        # Build order items summary for email
+        items_summary = []
+        for item in order_items:
+            items_summary.append(f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})")
+        
+        additional_details = {
+            'Order ID': str(order.id),
+            'Transaction ID': order.transaction_id or 'N/A',
+            'Buyer': order.buyer.get_full_name() or order.buyer.username if order.buyer else 'Unknown',
+            'Email': order.buyer.email if order.buyer else 'N/A',
+            'Phone': order.buyer.phone_number if order.buyer else 'N/A',
+            'Total Items': str(total_items),
+            'Total Amount': f"₦{order.total_amount:,.2f}",
+            'Items': '\n'.join(items_summary) if items_summary else 'N/A',
+            'Order Date': order.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+        }
+        
+        EmailService.send_admin_notification(
+            subject=f"New Order #{order.id} - Payment Successful",
+            message=message,
+            additional_details=additional_details,
+        )
+        print(f"✅ Order notification email sent to admins for Order #{order.id}")
+    except Exception as email_error:
+        # Log email error but don't fail the process
+        print(f"⚠️ Failed to send order notification email (non-critical): {email_error}")
+        print(traceback.format_exc())
+
+    # Create Terminal Africa shipment if we have all required metadata
+    try:
+        rate_id = order.terminal_africa_rate_id
+        pickup_address_id = order.terminal_africa_pickup_address_id
+        delivery_address_id = order.terminal_africa_delivery_address_id
+        parcel_id = order.terminal_africa_parcel_id
+
+        if rate_id and pickup_address_id and delivery_address_id and parcel_id:
+            headers_ta = {
+                "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+
+            shipment_payload = {
+                "pickup_address_id": pickup_address_id,
+                "delivery_address_id": delivery_address_id,
+                "parcels": [parcel_id],
+                "rate_id": rate_id,
+            }
+
+            ta_resp = requests.post(
+                f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
+                json=shipment_payload,
+                headers=headers_ta,
+            )
+
+            if ta_resp.status_code in [200, 201]:
+                ta_data = ta_resp.json()
+                shipment_id = None
+                if ta_data.get('data') and isinstance(ta_data['data'], dict):
+                    shipment_id = ta_data['data'].get('id') or ta_data['data'].get('_id')
+                shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
+
+                order.terminal_africa_shipment_id = shipment_id
+                order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
+                order.delivery_status = 'PickedUp'
+                order.status = 'Shipped'
+                order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
+            else:
+                print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
+    except Exception as e:
+        print("🔥 Terminal Africa shipping error:", str(e))
+        rate_id = order.terminal_africa_rate_id
+        pickup_address_id = order.terminal_africa_pickup_address_id
+        delivery_address_id = order.terminal_africa_delivery_address_id
+        parcel_id = order.terminal_africa_parcel_id
+
+        if rate_id and pickup_address_id and delivery_address_id and parcel_id:
+            headers_ta = {
+                "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+
+            shipment_payload = {
+                "pickup_address_id": pickup_address_id,
+                "delivery_address_id": delivery_address_id,
+                "parcels": [parcel_id],
+                "rate_id": rate_id,
+            }
+
+            ta_resp = requests.post(
+                f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
+                json=shipment_payload,
+                headers=headers_ta,
+            )
+
+            if ta_resp.status_code in [200, 201]:
+                ta_data = ta_resp.json()
+                shipment_id = None
+                if ta_data.get('data') and isinstance(ta_data['data'], dict):
+                    shipment_id = ta_data['data'].get('id') or ta_data['data'].get('_id')
+                shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
+
+                order.terminal_africa_shipment_id = shipment_id
+                order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
+                order.delivery_status = 'PickedUp'
+                order.status = 'Shipped'
+                order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
+            else:
+                print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
+    except Exception as e:
+        print("🔥 Terminal Africa shipping error:", str(e))
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def flutterwave_webhook(request):
+    """Endpoint for Flutterwave to POST transaction events. This allows server-side processing
+    when Flutterwave notifies us directly (no auth token)."""
+    try:
+        payload = request.data or {}
+        tx_ref = payload.get('data', {}).get('tx_ref') or payload.get('tx_ref') or payload.get('data', {}).get('meta', {}).get('tx_ref')
+        transaction_id = payload.get('data', {}).get('id') or payload.get('id') or payload.get('data', {}).get('transaction_id')
+
+        if not tx_ref:
+            return Response({'detail': 'tx_ref missing in webhook payload.'}, status=400)
+
+        # Try to verify transaction with Flutterwave using transaction_id if available
+        headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
+        found_success = False
+        if transaction_id:
+            verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
+            resp = requests.get(verify_url, headers=headers, timeout=10)
+            data = resp.json()
+            if data.get('status') == 'success' and data.get('data', {}).get('status') == 'successful' and data.get('data', {}).get('tx_ref') == tx_ref:
+                found_success = True
+
+        if not found_success:
+            # Try lookup by tx_ref
+            try:
+                lookup_url = f"https://api.flutterwave.com/v3/transactions?tx_ref={tx_ref}"
+                lookup_resp = requests.get(lookup_url, headers=headers, timeout=10)
+                lookup_data = lookup_resp.json()
+                if lookup_data.get('status') == 'success' and lookup_data.get('data'):
+                    found = lookup_data['data']
+                    if isinstance(found, list) and len(found) > 0:
+                        item = found[0]
+                        if item.get('status') == 'successful' and item.get('tx_ref') == tx_ref:
+                            transaction_id = item.get('id') or item.get('transaction_id')
+                            found_success = True
+                    elif isinstance(found, dict) and found.get('status') == 'successful' and found.get('tx_ref') == tx_ref:
+                        transaction_id = found.get('id') or found.get('transaction_id')
+                        found_success = True
+            except Exception:
+                pass
+
+        if not found_success:
+            return Response({'detail': 'Transaction not verified or not successful.'}, status=400)
+
+        # Locate order by tx_ref (no user available)
+        order = Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by('-id').first()
+        if not order:
+            return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
+
+        # Mark order paid and run post-payment processing
+        order.transaction_id = str(transaction_id)
+        order.payment_status = 'Successful'
+        order.status = 'Paid'
+        order.save(update_fields=['transaction_id', 'payment_status', 'status'])
+
+        try:
+            _process_order_after_payment(order, request.data)
+        except Exception as e:
+            print('⚠️ Webhook post-processing failed:', str(e))
+
+        return Response({'detail': 'Webhook processed, order updated.'})
+    except Exception as e:
+        print('🔥 Webhook processing error:', str(e))
+        return Response({'detail': str(e)}, status=500)
+
+
     
 
 class UserOrdersView(generics.ListAPIView):
