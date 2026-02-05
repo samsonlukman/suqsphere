@@ -105,7 +105,6 @@ urlpatterns = [
     path('initialize-payment/', market_views.initialize_payment, name='initialize-payment'),
     path('mark-order-paid/', market_views.mark_order_paid, name='mark-order-paid'),
     path('flutterwave/webhook/', market_views.flutterwave_webhook, name='flutterwave-webhook'),
-    path('create_kwik_delivery/', market_views.create_kwik_delivery, name='create-quick-delivery'),
     path('terminal-africa/shipping-quote/', market_views.terminal_africa_shipping_quote, name='terminal-africa-shipping-quote'),
     path('manual-checkout/', manual_checkout, name='manual-checkout'),
 

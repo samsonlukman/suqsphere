@@ -568,6 +568,7 @@ class Product(models.Model):
     is_active = models.BooleanField(default=True)
     is_featured = models.BooleanField(default=False)
     is_sold_out = models.BooleanField(default=False)
+    poor = models.BooleanField(default=False, help_text='Mark product as poor to push it to the end of listings')
     
     # Product Rating (average of all reviews)
     average_rating = models.DecimalField(max_digits=3, decimal_places=2, default=0.00)
@@ -657,8 +658,6 @@ class Order(models.Model):
         default='Pending',
     )
 
-    # Delivery details
-    kwik_delivery_id = models.CharField(max_length=255, blank=True, null=True)
     # --- Terminal Africa automated shipping metadata ---
     terminal_africa_pickup_address_id = models.CharField(max_length=255, blank=True, null=True)
     terminal_africa_delivery_address_id = models.CharField(max_length=255, blank=True, null=True)
@@ -864,7 +863,7 @@ class Notification(models.Model):
 
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
     sender = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='sent_notifications')
-    notification_type = models.CharField(max_length=20, choices=NOTIFICATION_TYPES)
+    notification_type = models.CharField(max_length=30, choices=NOTIFICATION_TYPES)
     message = models.TextField()
     url = models.CharField(max_length=255, blank=True, null=True)  # Optional link to open on click
     metadata = models.JSONField(default=dict, blank=True)  # can store {"post_id": 12} or {"order_id": 3}

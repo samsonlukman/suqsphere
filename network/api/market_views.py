@@ -19,7 +19,10 @@ from rest_framework import generics
 from network.notifications.service import NotificationService
 import requests
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
 from django.conf import settings
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
 # Ensure Product, ProductSerializer are imported from their respective locations
 from django.db.models import Q
 from rest_framework import generics
@@ -1064,39 +1067,84 @@ def terminal_africa_shipping_quote(request):
         print("=== TERMINAL AFRICA SHIPPING QUOTE ENDED ===\n")
 
 
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_order_paid(request):
+    """
+    Manually mark an order as paid (e.g. after bank transfer or external payment).
+    Body: { "order_id": <int>, optional "transaction_id": "<string>" }
+    Caller must be the order buyer or staff.
+    """
+    order_id = request.data.get('order_id')
+    if order_id is None:
+        return Response({'detail': 'order_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if order.buyer_id != request.user.id and not request.user.is_staff:
+        return Response({'detail': 'You may only mark your own orders as paid.'}, status=status.HTTP_403_FORBIDDEN)
+    if order.payment_status == 'Successful':
+        return Response({'detail': 'Order is already marked paid.', 'order_id': order.id}, status=status.HTTP_200_OK)
+    order.payment_status = 'Successful'
+    order.status = 'Paid'
+    if request.data.get('transaction_id'):
+        order.transaction_id = str(request.data.get('transaction_id'))
+    order.save(update_fields=['payment_status', 'status', 'transaction_id'])
+    return Response({'detail': 'Order marked as paid.', 'order_id': order.id}, status=status.HTTP_200_OK)
 
-def create_kwik_delivery(order):
-    url = "https://api.kwik.delivery/api/v1/deliveries"
-    headers = {
-        "Authorization": f"Bearer {settings.KWIK_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "pickup": {
-            "address": "Warehouse address",
-            "contact_name": "Suqsphere Dispatch",
-            "contact_phone": "+2348000000000"
-        },
-        "dropoff": {
-            "address": "Customer Address",
-            "contact_name": order.buyer.get_full_name(),
-            "contact_phone": order.buyer.profile.phone_number,
-        },
-        "package": {
-            "weight": "2kg",
-            "description": f"Order #{order.id} items"
-        },
-    }
 
-    response = requests.post(url, json=payload, headers=headers)
-    if response.status_code == 201:
-        data = response.json()
-        order.kwik_delivery_id = data["id"]
-        order.delivery_status = "picked_up"
-        order.save()
-        return data
-    else:
-        return None
+@csrf_exempt
+@require_http_methods(["POST"])
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def flutterwave_webhook(request):
+    """
+    Flutterwave server-to-server webhook (e.g. charge.completed).
+    Payload may include: event type, data.tx_ref, data.id, data.status.
+    Marks the order paid if status is successful and order exists for tx_ref.
+    Always returns 200 so Flutterwave does not retry.
+    """
+    try:
+        payload = request.data if isinstance(request.data, dict) else {}
+    except Exception:
+        payload = {}
+    event_type = payload.get("event") or payload.get("type") or ""
+    data = payload.get("data") or {}
+    tx_ref = data.get("tx_ref") or payload.get("tx_ref")
+    transaction_id = str(data.get("id") or data.get("transaction_id") or "")
+    status_val = (data.get("status") or "").lower()
+
+    if not tx_ref:
+        return Response({"status": "ignored", "message": "No tx_ref"}, status=status.HTTP_200_OK)
+
+    if event_type not in ("charge.completed", "completed") and status_val not in ("successful", "success"):
+        return Response({"status": "ignored", "message": "Not a successful payment event"}, status=status.HTTP_200_OK)
+
+    order = Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by("-id").first()
+    if not order:
+        return Response({"status": "ignored", "message": "Order not found"}, status=status.HTTP_200_OK)
+
+    if order.payment_status == "Successful":
+        return Response({"status": "ok", "message": "Already paid"}, status=status.HTTP_200_OK)
+
+    if transaction_id:
+        verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
+        headers = {"Authorization": f"Bearer {settings.FLW_SECRET_KEY}"}
+        try:
+            verify_resp = requests.get(verify_url, headers=headers, timeout=10)
+            verify_data = verify_resp.json()
+            if verify_data.get("status") != "success" or verify_data.get("data", {}).get("status") != "successful":
+                return Response({"status": "ignored", "message": "Verification failed"}, status=status.HTTP_200_OK)
+        except Exception:
+            return Response({"status": "ignored", "message": "Verification error"}, status=status.HTTP_200_OK)
+
+    order.transaction_id = transaction_id or order.transaction_id
+    order.payment_status = "Successful"
+    order.status = "Paid"
+    order.save(update_fields=["transaction_id", "payment_status", "status"])
+    return Response({"status": "ok", "order_id": order.id}, status=status.HTTP_200_OK)
+
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
@@ -1165,11 +1213,9 @@ def complete_checkout(request):
                     shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
 
                     order.terminal_africa_shipment_id = shipment_id
-                    # Reuse kwik_delivery_id slot for legacy UIs, but keep the dedicated field too
-                    order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
                     order.delivery_status = 'PickedUp'
                     order.status = 'Shipped'
-                    order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
+                    order.save(update_fields=['terminal_africa_shipment_id', 'delivery_status', 'status'])
                 else:
                     print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
         except Exception as e:
