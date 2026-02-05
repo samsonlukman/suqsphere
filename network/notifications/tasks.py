@@ -3,14 +3,17 @@
 # ============================================================
 from celery import shared_task
 import os
+import time
 from dotenv import load_dotenv
 from datetime import timedelta
 from django.utils import timezone
+from django.core.cache import cache
 
 from openai import OpenAI, APIError
 
-from network.models import User, Product
+from network.models import User, Notification, Product, DeviceToken
 from .service import NotificationService
+from .ramadan_reminders import get_reminder_for_day
 from network.notifications.utils import send_push
 
 
@@ -163,3 +166,66 @@ def send_market_update_notifications(self):
             raise e
 
     print(f"✅ Completed market update notifications for {users.count()} users")
+
+
+# ============================================================
+# 🌙 Ramadan reminder task (10am and 9pm daily)
+# ============================================================
+RAMADAN_CACHE_KEY = "ramadan_reminder_day"
+BATCH_SIZE = 50
+BATCH_DELAY_SECONDS = 0.4
+
+
+@shared_task(bind=True, autoretry_for=(Exception,), retry_kwargs={"max_retries": 2, "countdown": 60})
+def send_ramadan_reminder(self, run_slot="10am"):
+    """
+    Send one Ramadan reminder to all users as a top popup (push).
+    run_slot: '10am' or '9pm'. Only at 10am do we advance the day (1–20) for the next run.
+    Lightweight: batches of BATCH_SIZE users with a short delay to avoid overloading the server.
+    """
+    print("=" * 60)
+    print(f"🌙 RAMADAN REMINDER ({run_slot}) starting")
+    print("=" * 60)
+
+    # Current day (1–20): 10am advances it, 9pm reuses same day
+    day = cache.get(RAMADAN_CACHE_KEY, 1)
+    message = get_reminder_for_day(day)
+
+    if not message or not message.strip():
+        print("⚠️ No reminder text for this day; skipping.")
+        return
+
+    title = "🌙 Ramadan Reminder"
+    push_data = {"type": "ramadan_reminder", "notification_type": "ramadan_reminder"}
+
+    user_ids = DeviceToken.objects.values_list("user_id", flat=True).distinct()
+    users = list(User.objects.filter(id__in=user_ids))
+    total = len(users)
+    print(f"📱 Sending to {total} users (batches of {BATCH_SIZE})")
+
+    for i in range(0, total, BATCH_SIZE):
+        batch = users[i : i + BATCH_SIZE]
+        for user in batch:
+            try:
+                Notification.objects.create(
+                    recipient=user,
+                    sender=None,
+                    notification_type="system",
+                    message=message,
+                    metadata={"ramadan_reminder": True},
+                )
+                for dt in user.device_tokens.all():
+                    if dt.token:
+                        send_push(dt.token, title, message, data=push_data)
+            except Exception as e:
+                print(f"⚠️ Ramadan push failed for {user.username}: {e}")
+        if i + BATCH_SIZE < total:
+            time.sleep(BATCH_DELAY_SECONDS)
+
+    # Only at 10am: advance day for tomorrow (1–20, then wrap to 1)
+    if run_slot == "10am":
+        next_day = (day % 20) + 1
+        cache.set(RAMADAN_CACHE_KEY, next_day, timeout=60 * 60 * 24 * 2)  # 2 days TTL
+        print(f"📅 Next reminder day set to {next_day}")
+
+    print(f"✅ Ramadan reminder ({run_slot}) completed for day {day}")

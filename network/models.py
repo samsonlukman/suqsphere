@@ -568,7 +568,6 @@ class Product(models.Model):
     is_active = models.BooleanField(default=True)
     is_featured = models.BooleanField(default=False)
     is_sold_out = models.BooleanField(default=False)
-    poor = models.BooleanField(default=False, help_text="Mark product as poor to push it to the end of listings")
     
     # Product Rating (average of all reviews)
     average_rating = models.DecimalField(max_digits=3, decimal_places=2, default=0.00)
@@ -686,10 +685,7 @@ class Order(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        buyer_name = self.buyer.username if self.buyer else 'Unknown'
-        buyer_phone = self.buyer.phone_number if self.buyer else 'N/A'
-        buyer_email = self.buyer.email if self.buyer else 'N/A'
-        return f"Order #{self.id} by {buyer_name}: {buyer_phone}, {buyer_email}"
+        return f"Order #{self.id} by {self.buyer.username if self.buyer else 'Unknown'}: {self.buyer.phone_number}, {self.buyer.email}"
 
 
 class OrderItem(models.Model):
@@ -856,6 +852,14 @@ class Notification(models.Model):
         ('campaign_comment', 'Campaign Comment'),
         ('withdrawal_approved', 'Withdrawal Approved'),
         ('withdrawal_rejected', 'Withdrawal Rejected'),
+        ('new_product', 'New Product'),
+        ('reply', 'Reply'),
+        ('tag', 'Tag'),
+        ('mention', 'Mention'),
+        ('like', 'Like'),
+        ('friend_request', 'Friend Request'),
+        ('friend_request_accepted', 'Friend Request Accepted'),
+        ('message_request', 'Message Request'),
     ]
 
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')

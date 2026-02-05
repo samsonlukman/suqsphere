@@ -2,7 +2,7 @@
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from django.db.models import Q
 from django.shortcuts import render, get_object_or_404, redirect
 from decimal import Decimal
@@ -20,8 +20,6 @@ from network.notifications.service import NotificationService
 import requests
 from rest_framework.decorators import api_view, permission_classes
 from django.conf import settings
-import datetime
-from django.utils import timezone
 # Ensure Product, ProductSerializer are imported from their respective locations
 from django.db.models import Q
 from rest_framework import generics
@@ -36,10 +34,9 @@ class CategoryListView(ListAPIView):
 class ProductListView(generics.ListAPIView):
     """
     API view for listing all products. Supports comprehensive search and filtering.
-    Ordering: Featured products first, then normal products, then poor products last.
     """
     # NOTE: Keep the base queryset clean for safety and performance
-    queryset = Product.objects.filter(is_active=True, is_sold_out=False).order_by('-is_featured', 'poor', '-created_at')
+    queryset = Product.objects.filter(is_active=True, is_sold_out=False).order_by('-created_at')
     serializer_class = ProductSerializer
 
     def get_queryset(self):
@@ -114,8 +111,8 @@ class ProductListView(generics.ListAPIView):
                 print(f"DEBUG: Invalid stock filter value received: min_stock={min_stock}")
                 pass 
                 
-        # IMPORTANT: You must return the filtered queryset with proper ordering
-        return queryset.order_by('-is_featured', 'poor', '-created_at')
+        # IMPORTANT: You must return the filtered queryset
+        return queryset
     
 class ProductDetailView(generics.RetrieveAPIView):
     """
@@ -169,6 +166,32 @@ class AddProductView(APIView):
             print(f"City: {product.city}")
             print(f"Address Line1: {product.address_line1}")
             print("========================\n")
+
+            # Notify seller's friends: "Check out this product" with product name and image
+            base_url = getattr(settings, 'FRONTEND_URL', None) or 'https://suqsphere.com'
+            first_img = product.images.first()
+            product_image_url = None
+            if first_img and first_img.image:
+                u = first_img.image.url
+                product_image_url = u if u.startswith('http') else (base_url.rstrip('/') + (u if u.startswith('/') else '/' + u))
+            following_ids = Follow.objects.filter(follower=request.user).values_list('following_id', flat=True)
+            followers_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
+            friends_ids = set(following_ids).intersection(set(followers_ids))
+            for fid in friends_ids:
+                friend = User.objects.filter(id=fid).first()
+                if friend:
+                    NotificationService.create(
+                        recipient=friend,
+                        sender=request.user,
+                        notification_type='new_product',
+                        message=f"Check out this product: {product.title}",
+                        metadata={'product_id': product.id},
+                        push_extra={
+                            'product_name': product.title,
+                            'product_image_url': product_image_url,
+                        }
+                    )
+
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         print(f"\n=== SERIALIZER ERRORS ===")
         print(serializer.errors)
@@ -552,6 +575,8 @@ def initialize_payment(request):
         user = request.user
         data = request.data
         total = Decimal(data.get('total', '0'))
+        shipping_info = data.get('shipping_info') or {}
+        terminal_africa = data.get('terminal_africa') or {}
 
         if total <= 0:
             print("❌ Invalid total amount:", total)
@@ -601,29 +626,40 @@ def initialize_payment(request):
                 delivery_type="automated",
             )
 
+            # Persist checkout delivery + Terminal Africa selection for post-payment shipping creation
+            try:
+                if isinstance(shipping_info, dict):
+                    order.delivery_address_json = json.dumps(shipping_info)
+                    if shipping_info.get('shippingCost') is not None:
+                        order.shipping_cost = Decimal(str(shipping_info.get('shippingCost')))
+                if isinstance(terminal_africa, dict):
+                    order.terminal_africa_pickup_address_id = terminal_africa.get('pickup_address_id')
+                    order.terminal_africa_delivery_address_id = terminal_africa.get('delivery_address_id')
+                    order.terminal_africa_parcel_id = terminal_africa.get('parcel_id')
+                    order.terminal_africa_rate_id = terminal_africa.get('rate_id')
+                    order.terminal_africa_carrier_name = terminal_africa.get('carrier_name')
+                order.save()
+            except Exception as e:
+                print("⚠️ Failed to persist shipping metadata (non-fatal):", str(e))
+
             # Add order items
             cart_items = CartItem.objects.filter(cart__user=user)
-            order_items_list = []
             for item in cart_items:
-                order_item = OrderItem.objects.create(
+                OrderItem.objects.create(
                     order=order,
                     product=item.product,
                     seller=item.product.seller,
                     quantity=item.quantity,
                     price_at_purchase=item.product.price,
                 )
-                order_items_list.append({
-                    'product': item.product,
-                    'quantity': item.quantity,
-                    'price': item.product.price,
-                    'order_item': order_item
-                })
+
             print(f"🛒 Order #{order.id} created with {cart_items.count()} items")
 
-            # ⚠️ Email will be sent by mark_order_paid endpoint AFTER payment is confirmed
-            print(f"📧 Email will be sent after payment confirmation via /api/mark-order-paid/")
+            # ✅ Clear the cart AFTER successfully creating the order
+            deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
+            print(f"🧹 Cleared {deleted_count} items from user's cart after order creation")
 
-            return Response({"payment_link": res_data["data"]["link"], "tx_ref": tx_ref})
+            return Response({"payment_link": res_data["data"]["link"]})
 
         else:
             print("❌ Flutterwave responded with error:", res_data)
@@ -1066,455 +1102,82 @@ def create_kwik_delivery(order):
 @permission_classes([IsAuthenticated])
 def complete_checkout(request):
     import json
-    print('\n========== CHECKOUT COMPLETE ENDPOINT ==========')
-    print(f'⏱️  Timestamp: {datetime.datetime.now().isoformat()}')
-    print(f'👤 User: {request.user}')
-    print(f'📦 Request data: {request.data}')
-    
     tx_ref = request.data.get('tx_ref')  # Flutterwave tx_ref generated in initialize_payment (Order.flutterwave_tx_ref)
     transaction_id = request.data.get('transaction_id')  # Flutterwave transaction id for verification
 
-    print(f'🔍 Extracted tx_ref: {tx_ref}')
-    print(f'🔍 Extracted transaction_id: {transaction_id}')
-
     # ✅ Verify payment with Flutterwave
     headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
-    if not tx_ref:
-        print('❌ CRITICAL: tx_ref is empty/None!')
-        return Response({'detail': 'tx_ref is required.'}, status=400)
+    if not transaction_id or not tx_ref:
+        return Response({'detail': 'transaction_id and tx_ref are required.'}, status=400)
 
-    print(f'✅ tx_ref validated: {tx_ref}')
-
-    # If transaction_id missing, try to look it up by tx_ref
-    if not transaction_id:
-        print('🔄 transaction_id missing, looking up by tx_ref...')
-        try:
-            lookup_url = f"https://api.flutterwave.com/v3/transactions?tx_ref={tx_ref}"
-            print(f'🌐 Flutterwave lookup URL: {lookup_url}')
-            lookup_resp = requests.get(lookup_url, headers=headers, timeout=10)
-            lookup_data = lookup_resp.json()
-            print(f'📨 Flutterwave lookup response: {lookup_data}')
-            # Handle both list and single formats
-            if lookup_data.get('status') == 'success' and lookup_data.get('data'):
-                # data may be a list or dict
-                found = lookup_data['data']
-                if isinstance(found, list) and len(found) > 0:
-                    transaction_id = found[0].get('id') or found[0].get('transaction_id')
-                elif isinstance(found, dict):
-                    transaction_id = found.get('id') or found.get('transaction_id')
-                print(f'✅ Found transaction_id: {transaction_id}')
-        except Exception as e:
-            print(f'⚠️ Lookup failed: {e}')
-            transaction_id = transaction_id
-
-    if not transaction_id:
-        print('❌ transaction_id still empty after lookup')
-        return Response({'detail': 'transaction_id not found. Please provide transaction_id or try again.'}, status=400)
-
-    print(f'✅ transaction_id ready: {transaction_id}')
     verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-    print(f'🌐 Verifying with URL: {verify_url}')
-    response = requests.get(verify_url, headers=headers, timeout=10)
+    response = requests.get(verify_url, headers=headers)
     data = response.json()
-    print(f'📨 Verification response: {data}')
 
-    if data.get('status') == 'success' and data.get('data', {}).get('status') == 'successful':
-        print('✅ Payment verified as successful')
+    if data['status'] == 'success' and data['data']['status'] == 'successful':
         # Ensure tx_ref matches
         if data.get('data', {}).get('tx_ref') != tx_ref:
-            print(f'❌ tx_ref mismatch: {data.get("data", {}).get("tx_ref")} != {tx_ref}')
             return Response({'detail': 'Payment verification tx_ref mismatch.'}, status=400)
 
         # Find the pre-created order (created in initialize_payment)
         order = Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('-id').first()
         if not order:
-            print(f'❌ Order not found for tx_ref: {tx_ref}')
             return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
-
-        print(f'✅ Found order: {order.id}')
 
         # Mark paid
         order.transaction_id = str(transaction_id)
         order.payment_status = 'Successful'
         order.status = 'Paid'
         order.save(update_fields=['transaction_id', 'payment_status', 'status'])
-        print(f'✅ Order marked as paid')
 
-        # 🧹 Clear the cart only after successful payment verification
-        deleted_count, _ = CartItem.objects.filter(cart__user=request.user).delete()
-        print(f"🧹 Cleared {deleted_count} items from user's cart after successful payment")
-
-        # 📧 Email will be sent by webhook, not here
-        print(f'📧 Email will be triggered by Flutterwave webhook')
-
-        return Response({'detail': 'Payment verified. Order marked paid.', 'order_id': order.id})
-    else:
-        print(f'❌ Payment verification failed')
-        return Response({'detail': 'Payment verification failed.'}, status=400)
-
-
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def mark_order_paid(request):
-    """
-    Called by mobile app when PaymentSuccessScreen loads (which means payment succeeded).
-    Marks the order as paid, clears cart, and sends confirmation email immediately.
-    """
-    print('\n========== MARK ORDER PAID ENDPOINT ==========')
-    print(f'⏱️  Timestamp: {datetime.datetime.now().isoformat()}')
-    print(f'👤 User: {request.user}')
-    print(f'📦 Request data: {request.data}')
-    
-    tx_ref = request.data.get('tx_ref')
-    print(f'🔍 tx_ref: {tx_ref}')
-    
-    if not tx_ref:
-        print('❌ tx_ref is required')
-        return Response({'detail': 'tx_ref is required.'}, status=400)
-    
-    try:
-        # Find the order created by initialize_payment
-        order = Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('-id').first()
-        if not order:
-            print(f'❌ Order not found for tx_ref: {tx_ref}')
-            return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
-        
-        print(f'✅ Found order: {order.id}')
-        
-        # Mark order as paid
-        order.payment_status = 'Successful'
-        order.status = 'Paid'
-        order.save(update_fields=['payment_status', 'status'])
-        print(f'✅ Order marked as paid')
-        
-        # Clear cart
-        deleted_count, _ = CartItem.objects.filter(cart__user=request.user).delete()
-        print(f'🧹 Cleared {deleted_count} items from cart')
-        
-        # Send confirmation email with product URLs and seller info
+        # Create Terminal Africa shipment if we have all required metadata
         try:
-            print('📧 Sending confirmation email...')
-            
-            order_items = OrderItem.objects.filter(order=order).select_related('product', 'seller')
-            total_items = sum(item.quantity for item in order_items)
-            
-            # Build order items summary for email with product URLs and seller info
-            items_summary = []
-            for item in order_items:
-                product_url = f"https://suqsphere.com/product/{item.product.id}"
-                seller_email = item.seller.email if item.seller else 'N/A'
-                seller_phone = item.seller.phone_number if item.seller else 'N/A'
-                items_summary.append(
-                    f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})\n"
-                    f"  Product: {product_url}\n"
-                    f"  Seller: {item.seller.get_full_name() or item.seller.username if item.seller else 'N/A'} | "
-                    f"Email: {seller_email} | Phone: {seller_phone}"
+            rate_id = order.terminal_africa_rate_id
+            pickup_address_id = order.terminal_africa_pickup_address_id
+            delivery_address_id = order.terminal_africa_delivery_address_id
+            parcel_id = order.terminal_africa_parcel_id
+
+            if rate_id and pickup_address_id and delivery_address_id and parcel_id:
+                headers_ta = {
+                    "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }
+
+                shipment_payload = {
+                    "pickup_address_id": pickup_address_id,
+                    "delivery_address_id": delivery_address_id,
+                    "parcels": [parcel_id],
+                    "rate_id": rate_id,
+                }
+
+                ta_resp = requests.post(
+                    f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
+                    json=shipment_payload,
+                    headers=headers_ta,
                 )
-            
-            additional_details = {
-                'Order ID': str(order.id),
-                'Transaction ID': order.flutterwave_tx_ref,
-                'Buyer': request.user.get_full_name() or request.user.username,
-                'Email': request.user.email,
-                'Phone': request.user.phone_number or 'N/A',
-                'Total Items': str(total_items),
-                'Total Amount': f"₦{order.total_amount:,.2f}",
-                'Items': '\n'.join(items_summary) if items_summary else 'N/A',
-                'Order Date': order.created_at.strftime('%Y-%m-%d %H:%M:%S'),
-            }
-            
-            EmailService.send_admin_notification(
-                subject=f"New Order #{order.id} - Payment Successful",
-                message=f"Customer {request.user.get_full_name() or request.user.username} has completed payment.",
-                additional_details=additional_details,
-            )
-            print(f'✅ Confirmation email sent for Order #{order.id}')
+
+                if ta_resp.status_code in [200, 201]:
+                    ta_data = ta_resp.json()
+                    shipment_id = None
+                    if ta_data.get('data') and isinstance(ta_data['data'], dict):
+                        shipment_id = ta_data['data'].get('id') or ta_data['data'].get('_id')
+                    shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
+
+                    order.terminal_africa_shipment_id = shipment_id
+                    # Reuse kwik_delivery_id slot for legacy UIs, but keep the dedicated field too
+                    order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
+                    order.delivery_status = 'PickedUp'
+                    order.status = 'Shipped'
+                    order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
+                else:
+                    print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
         except Exception as e:
-            print(f'⚠️ Error sending email (non-critical): {str(e)}')
-            print(traceback.format_exc())
-        
-        return Response({
-            'detail': 'Payment confirmed. Order marked paid and confirmation email sent.',
-            'order_id': order.id
-        }, status=200)
-    
-    except Exception as e:
-        print(f'❌ Error: {str(e)}')
-        print(traceback.format_exc())
-        return Response({'detail': str(e)}, status=500)
+            print("🔥 Terminal Africa shipping error:", str(e))
 
-
-def _process_order_after_payment(order, request_data=None):
-    """Handle admin notification emails and shipping creation for a paid order."""
-    import json
-
-    # --- Send email to superusers using EmailService (same approach as manual_checkout) ---
-    try:
-        order_items = OrderItem.objects.filter(order=order).select_related('product', 'seller')
-        total_items = sum(item.quantity for item in order_items)
-        
-        message = "A new Flutterwave payment has been received and processed. Order is ready for fulfillment."
-        
-        # Build order items summary for email with product URLs and seller info
-        items_summary = []
-        for item in order_items:
-            product_url = f"https://suqsphere.com/product/{item.product.id}"
-            seller_email = item.seller.email if item.seller else 'N/A'
-            seller_phone = item.seller.phone_number if item.seller else 'N/A'
-            items_summary.append(
-                f"• {item.quantity}x {item.product.title} (₦{item.price_at_purchase})\n"
-                f"  Product: {product_url}\n"
-                f"  Seller: {item.seller.get_full_name() or item.seller.username if item.seller else 'N/A'} | "
-                f"Email: {seller_email} | Phone: {seller_phone}"
-            )
-        
-        additional_details = {
-            'Order ID': str(order.id),
-            'Transaction ID': order.transaction_id or 'N/A',
-            'Buyer': order.buyer.get_full_name() or order.buyer.username if order.buyer else 'Unknown',
-            'Email': order.buyer.email if order.buyer else 'N/A',
-            'Phone': order.buyer.phone_number if order.buyer else 'N/A',
-            'Total Items': str(total_items),
-            'Total Amount': f"₦{order.total_amount:,.2f}",
-            'Items': '\n'.join(items_summary) if items_summary else 'N/A',
-            'Order Date': order.created_at.strftime('%Y-%m-%d %H:%M:%S'),
-        }
-        
-        EmailService.send_admin_notification(
-            subject=f"New Order #{order.id} - Payment Successful",
-            message=message,
-            additional_details=additional_details,
-        )
-        print(f"✅ Order notification email sent to admins for Order #{order.id}")
-    except Exception as email_error:
-        # Log email error but don't fail the process
-        print(f"⚠️ Failed to send order notification email (non-critical): {email_error}")
-        print(traceback.format_exc())
-
-    # Create Terminal Africa shipment if we have all required metadata
-    try:
-        rate_id = order.terminal_africa_rate_id
-        pickup_address_id = order.terminal_africa_pickup_address_id
-        delivery_address_id = order.terminal_africa_delivery_address_id
-        parcel_id = order.terminal_africa_parcel_id
-
-        if rate_id and pickup_address_id and delivery_address_id and parcel_id:
-            headers_ta = {
-                "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            }
-
-            shipment_payload = {
-                "pickup_address_id": pickup_address_id,
-                "delivery_address_id": delivery_address_id,
-                "parcels": [parcel_id],
-                "rate_id": rate_id,
-            }
-
-            ta_resp = requests.post(
-                f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
-                json=shipment_payload,
-                headers=headers_ta,
-            )
-
-            if ta_resp.status_code in [200, 201]:
-                ta_data = ta_resp.json()
-                shipment_id = None
-                if ta_data.get('data') and isinstance(ta_data['data'], dict):
-                    shipment_id = ta_data['data'].get('id') or ta_data['data'].get('_id')
-                shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
-
-                order.terminal_africa_shipment_id = shipment_id
-                order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
-                order.delivery_status = 'PickedUp'
-                order.status = 'Shipped'
-                order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
-            else:
-                print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
-    except Exception as e:
-        print("🔥 Terminal Africa shipping error:", str(e))
-        rate_id = order.terminal_africa_rate_id
-        pickup_address_id = order.terminal_africa_pickup_address_id
-        delivery_address_id = order.terminal_africa_delivery_address_id
-        parcel_id = order.terminal_africa_parcel_id
-
-        if rate_id and pickup_address_id and delivery_address_id and parcel_id:
-            headers_ta = {
-                "Authorization": f"Bearer {settings.TERMINAL_AFRICA_SECRET_KEY}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            }
-
-            shipment_payload = {
-                "pickup_address_id": pickup_address_id,
-                "delivery_address_id": delivery_address_id,
-                "parcels": [parcel_id],
-                "rate_id": rate_id,
-            }
-
-            ta_resp = requests.post(
-                f"{settings.TERMINAL_AFRICA_BASE_URL}/shipments",
-                json=shipment_payload,
-                headers=headers_ta,
-            )
-
-            if ta_resp.status_code in [200, 201]:
-                ta_data = ta_resp.json()
-                shipment_id = None
-                if ta_data.get('data') and isinstance(ta_data['data'], dict):
-                    shipment_id = ta_data['data'].get('id') or ta_data['data'].get('_id')
-                shipment_id = shipment_id or ta_data.get('id') or ta_data.get('_id')
-
-                order.terminal_africa_shipment_id = shipment_id
-                order.kwik_delivery_id = shipment_id or order.kwik_delivery_id
-                order.delivery_status = 'PickedUp'
-                order.status = 'Shipped'
-                order.save(update_fields=['terminal_africa_shipment_id', 'kwik_delivery_id', 'delivery_status', 'status'])
-            else:
-                print("❌ Terminal Africa shipment creation failed:", ta_resp.status_code, ta_resp.text)
-    except Exception as e:
-        print("🔥 Terminal Africa shipping error:", str(e))
-
-
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def flutterwave_webhook(request):
-    """Endpoint for Flutterwave to POST transaction events. This allows server-side processing
-    when Flutterwave notifies us directly (no auth token)."""
-    print('\n========== FLUTTERWAVE WEBHOOK RECEIVED ==========')
-    print(f'⏱️  Timestamp: {datetime.datetime.now().isoformat()}')
-    
-    import hashlib
-    import hmac
-    import json
-    
-    # 🔐 Verify webhook signature for security
-    secret_hash = "Boolean@int95Boolean@int95Boolean@int95Boolean@int95Boolean@int95"
-    
-    try:
-        # Get the signature from request header
-        signature = request.headers.get('verificationHash') or request.headers.get('X-Flutterwave-Signature') or ''
-        print(f'🔐 Signature from header: {signature[:50]}...' if signature else '🔐 Signature from header: MISSING')
-        
-        # Get raw body
-        if hasattr(request, 'body'):
-            body = request.body
-            if isinstance(body, bytes):
-                body = body.decode('utf-8')
-        else:
-            body = json.dumps(request.data)
-        
-        print(f'📦 Raw body length: {len(body)} bytes')
-        
-        # Compute HMAC-SHA256 signature
-        if signature:
-            computed_hash = hmac.new(
-                secret_hash.encode('utf-8'),
-                body.encode('utf-8'),
-                hashlib.sha256
-            ).hexdigest()
-            
-            print(f'✅ Computed hash: {computed_hash[:50]}...')
-            
-            if signature.lower() != computed_hash.lower():
-                print(f'❌ SIGNATURE MISMATCH! Request may be fraudulent.')
-                return Response({'detail': 'Invalid webhook signature.'}, status=401)
-            else:
-                print(f'✅ Signature verified successfully!')
-        else:
-            print(f'⚠️  No signature provided, proceeding (webhook may be from Flutterwave test)')
-        
-        # Proceed with webhook processing
-        payload = request.data or {}
-        print(f'📦 Webhook payload: {payload}')
-        
-        tx_ref = payload.get('data', {}).get('tx_ref') or payload.get('tx_ref') or payload.get('data', {}).get('meta', {}).get('tx_ref')
-        transaction_id = payload.get('data', {}).get('id') or payload.get('id') or payload.get('data', {}).get('transaction_id')
-
-        print(f'🔍 Extracted tx_ref: {tx_ref}')
-        print(f'🔍 Extracted transaction_id: {transaction_id}')
-
-        if not tx_ref:
-            print('❌ tx_ref missing in webhook payload')
-            return Response({'detail': 'tx_ref missing in webhook payload.'}, status=400)
-
-        # Try to verify transaction with Flutterwave using transaction_id if available
-        headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
-        found_success = False
-        if transaction_id:
-            print(f'🔄 Verifying with transaction_id: {transaction_id}')
-            verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-            resp = requests.get(verify_url, headers=headers, timeout=10)
-            data = resp.json()
-            print(f'📨 Flutterwave response: {data}')
-            if data.get('status') == 'success' and data.get('data', {}).get('status') == 'successful' and data.get('data', {}).get('tx_ref') == tx_ref:
-                found_success = True
-                print('✅ Verified via transaction_id')
-
-        if not found_success:
-            print('🔄 Trying lookup by tx_ref...')
-            # Try lookup by tx_ref
-            try:
-                lookup_url = f"https://api.flutterwave.com/v3/transactions?tx_ref={tx_ref}"
-                lookup_resp = requests.get(lookup_url, headers=headers, timeout=10)
-                lookup_data = lookup_resp.json()
-                print(f'📨 Lookup response: {lookup_data}')
-                if lookup_data.get('status') == 'success' and lookup_data.get('data'):
-                    found = lookup_data['data']
-                    if isinstance(found, list) and len(found) > 0:
-                        item = found[0]
-                        if item.get('status') == 'successful' and item.get('tx_ref') == tx_ref:
-                            transaction_id = item.get('id') or item.get('transaction_id')
-                            found_success = True
-                            print(f'✅ Verified via lookup, transaction_id: {transaction_id}')
-                    elif isinstance(found, dict) and found.get('status') == 'successful' and found.get('tx_ref') == tx_ref:
-                        transaction_id = found.get('id') or found.get('transaction_id')
-                        found_success = True
-                        print(f'✅ Verified via lookup (dict), transaction_id: {transaction_id}')
-            except Exception as e:
-                print(f'⚠️ Lookup failed: {e}')
-                pass
-
-        if not found_success:
-            print('❌ Transaction not verified or not successful')
-            return Response({'detail': 'Transaction not verified or not successful.'}, status=400)
-
-        print(f'\n✅ Payment verified! Now sending confirmation email...')
-        
-        # 📧 FIND THE ORDER AND SEND EMAIL
-        # The order was already created by initialize_payment or checkout/complete
-        order = Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by('-id').first()
-        if not order:
-            print(f'⚠️ Order not found for tx_ref: {tx_ref}. May have already been processed.')
-            return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
-
-        print(f'✅ Found order: {order.id}')
-        
-        # 📧 SEND ADMIN CONFIRMATION EMAIL (webhook confirms payment with Flutterwave)
-        try:
-            print('📧 Sending payment confirmation email from webhook...')
-            _process_order_after_payment(order, request.data)
-            print('✅ Confirmation email sent from webhook')
-        except Exception as e:
-            print(f"⚠️ Failed to send confirmation email: {e}")
-            import traceback
-            print(traceback.format_exc())
-
-        return Response({'detail': 'Webhook processed, order confirmed and email sent.'})
-    
-    except Exception as e:
-        print(f'❌ Webhook processing error: {str(e)}')
-        import traceback
-        print(traceback.format_exc())
-        return Response({'detail': f'Webhook error: {str(e)}'}, status=500)
-    except Exception as e:
-        print('🔥 Webhook processing error:', str(e))
-        return Response({'detail': str(e)}, status=500)
-
-
+        return Response({'detail': 'Payment verified. Order marked paid and shipping initiated.', 'order_id': order.id})
+    else:
+        return Response({'detail': 'Payment verification failed.'}, status=400)
     
 
 class UserOrdersView(generics.ListAPIView):

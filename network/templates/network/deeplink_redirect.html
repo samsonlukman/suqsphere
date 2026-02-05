@@ -8,25 +8,12 @@
     <meta name="robots" content="noindex,nofollow" />
     <link rel="canonical" href="{{ canonical_url }}" />
 
-    <!-- Open Graph Meta Tags for Social Media Sharing -->
+    <!-- Basic social preview (lightweight, safe even if content is private) -->
     <meta property="og:title" content="{{ title|default:'SuqSphere' }}" />
     <meta property="og:description" content="{{ description|default:'Open this in the SuqSphere app.' }}" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="{{ canonical_url }}" />
     <meta property="og:site_name" content="SuqSphere" />
-    {% if image_url %}
-    <meta property="og:image" content="{{ image_url }}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    {% endif %}
-
-    <!-- Twitter Card Meta Tags -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="{{ title|default:'SuqSphere' }}" />
-    <meta name="twitter:description" content="{{ description|default:'Open this in the SuqSphere app.' }}" />
-    {% if image_url %}
-    <meta name="twitter:image" content="{{ image_url }}" />
-    {% endif %}
 
     <style>
       :root { --brown:#4B3232; --yellow:#fee367; --bg:#0f0f12; --card:#15151b; --muted:rgba(255,255,255,.72); }
@@ -75,45 +62,14 @@
 
     <script>
       (function () {
-        // Detect if the app is installed by checking if deep link was handled
+        // Best-effort attempt: some browsers block automatic deep-linking unless user taps.
+        // We still try quickly, and the button remains as a manual fallback.
         var appUrl = "{{ app_url|escapejs }}";
-        var androidStoreUrl = "{{ android_store_url|escapejs }}";
-        var iosStoreUrl = "{{ ios_store_url|escapejs }}";
-        var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-        var isAndroid = /Android/.test(navigator.userAgent);
-
-        // Try to open the app
-        var appOpened = false;
-        var timeout = null;
-
-        // Timeout handler: if app doesn't open within 2.5 seconds, suggest install
-        timeout = setTimeout(function () {
-          if (!appOpened) {
-            // App not installed - show install prompt
-            var installUrl = isIOS ? iosStoreUrl : androidStoreUrl;
-            if (installUrl) {
-              var message = 'SuqSphere app is not installed. Would you like to install it?';
-              if (confirm(message)) {
-                window.location.href = installUrl;
-              }
-            }
-          }
-        }, 2500);
-
-        // Monitor if app opened (via visibility/focus change)
-        document.addEventListener('visibilitychange', function () {
-          if (document.hidden) {
-            appOpened = true;
-            if (timeout) clearTimeout(timeout);
-          }
-        });
-
-        // Try immediate deep link with small delay
         try {
-          window.location.href = appUrl;
-        } catch (e) {
-          console.log('Deep link failed:', e);
-        }
+          setTimeout(function () {
+            window.location.href = appUrl;
+          }, 50);
+        } catch (e) {}
       })();
     </script>
   </body>

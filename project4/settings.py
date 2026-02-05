@@ -15,7 +15,6 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
 DEBUG =  False# 🚀 Set to False in production
 
-FLW_TEST_KEY = ""
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
@@ -229,6 +228,10 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # CELERY_BROKER_URL = 'memory://'
 # CELERY_RESULT_BACKEND = 'cache+memory://'
 
+# Use Africa/Lagos so crontab hours are 10am and 9pm local
+CELERY_TIMEZONE = "Africa/Lagos"
+CELERY_ENABLE_UTC = True
+
 CELERY_BEAT_SCHEDULE = {
     'send-ai-daily-notifications': {
         'task': 'network.notifications.tasks.send_ai_motivation_notifications',  # Fixed: task name matches function name
@@ -237,6 +240,16 @@ CELERY_BEAT_SCHEDULE = {
     "send_market_update_notifications": {
         "task": "network.notifications.tasks.send_market_update_notifications",
         "schedule": crontab(hour=12, minute=0),
+    },
+    "send_ramadan_reminder_10am": {
+        "task": "network.notifications.tasks.send_ramadan_reminder",
+        "schedule": crontab(hour=10, minute=0),
+        "kwargs": {"run_slot": "10am"},
+    },
+    "send_ramadan_reminder_9pm": {
+        "task": "network.notifications.tasks.send_ramadan_reminder",
+        "schedule": crontab(hour=21, minute=0),
+        "kwargs": {"run_slot": "9pm"},
     },
 }
 

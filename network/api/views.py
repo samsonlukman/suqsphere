@@ -109,52 +109,10 @@ class IndexView(APIView):
     API view for the index page
     """
 
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         user = request.user
-        
-        # If user is not authenticated (guest), show random posts instead of friend posts
-        if not user.is_authenticated:
-            # Get all public posts for guests
-            posts = Post.objects.annotate(
-                total_likes=Count('post_like'),
-                total_sads=Count('postSad'),
-                total_loves=Count('postLove'),
-                total_hahas=Count('postHaha'),
-                total_shocks=Count('postShock'),
-            ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')
-            
-            # Get all reels for guests
-            reels = Reel.objects.select_related('user').prefetch_related(
-                'reel_likes', 'reel_comments__author'
-            ).order_by('-timestamp')
-            
-            # Random products
-            import random
-            all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
-            random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
-            
-            # Paginate posts
-            paginator = CustomPagination()
-            page_posts = paginator.paginate_queryset(posts, request)
-            page_reels = paginator.paginate_queryset(reels, request)
-
-            # Serialize data
-            posts_serializer = PostSerializer(page_posts, many=True)
-            reels_serializer = ReelSerializer(page_reels, many=True, context={'request': request})
-            random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
-
-            return paginator.get_paginated_response({
-                "is_member": False,
-                "is_not_member": True,
-                "following_only": [],
-                "suggested_groups": [],
-                "posts": posts_serializer.data,
-                "reels": reels_serializer.data,
-                "groups": [],
-                "random_products": random_products_serializer.data,
-            })
 
         # Users followed by the current user
         following = Follow.objects.filter(follower=user).values_list('following', flat=True)
@@ -290,7 +248,7 @@ class RandomPostsView(APIView):
     API view to get all posts without any filter, ordered by latest.
     """
 
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         user = request.user
@@ -308,38 +266,32 @@ class RandomPostsView(APIView):
         paginator = CustomPagination()
         page_posts = paginator.paginate_queryset(posts, request)
         
+        # Get friend status for each post's user
+        # Get all unique user IDs from posts
+        post_user_ids = [post.user.id for post in page_posts if post.user]
+        
+        # Get friends (mutual following)
+        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+        friends_ids = set(following_ids).intersection(followers_ids)
+        
+        # Get pending friend requests sent by current user
+        pending_sent_requests = FriendRequest.objects.filter(
+            requester=user,
+            status='pending'
+        ).values_list('requested_id', flat=True)
+        
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True, context={'request': request})
         posts_data = posts_serializer.data
         
-        # Add friend status to each post (only for authenticated users)
-        if user.is_authenticated:
-            # Get all unique user IDs from posts
-            post_user_ids = [post.user.id for post in page_posts if post.user]
-            
-            # Get friends (mutual following)
-            following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
-            followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
-            friends_ids = set(following_ids).intersection(followers_ids)
-            
-            # Get pending friend requests sent by current user
-            pending_sent_requests = FriendRequest.objects.filter(
-                requester=user,
-                status='pending'
-            ).values_list('requested_id', flat=True)
-            
-            # Add friend status to each post
-            for post_data in posts_data:
-                post_user_id = post_data.get('user', {}).get('id')
-                if post_user_id and post_user_id != user.id:
-                    post_data['is_friend'] = post_user_id in friends_ids
-                    post_data['friend_request_pending'] = post_user_id in pending_sent_requests
-                else:
-                    post_data['is_friend'] = False
-                    post_data['friend_request_pending'] = False
-        else:
-            # For guests, set all friendship status to False
-            for post_data in posts_data:
+        # Add friend status to each post
+        for post_data in posts_data:
+            post_user_id = post_data.get('user', {}).get('id')
+            if post_user_id and post_user_id != user.id:
+                post_data['is_friend'] = post_user_id in friends_ids
+                post_data['friend_request_pending'] = post_user_id in pending_sent_requests
+            else:
                 post_data['is_friend'] = False
                 post_data['friend_request_pending'] = False
         
@@ -596,9 +548,11 @@ class CreatePostAPIView(APIView):
                         metadata={'post_id': post.id}
                     )
             else:
-                # 🔔 Notify ALL followers (covers "friends" + "people following you")
-                follower_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
-                recipients = User.objects.filter(id__in=follower_ids).exclude(id=request.user.id)
+                # 🔔 Notify friends only (mutual follow)
+                following_ids = Follow.objects.filter(follower=request.user).values_list('following_id', flat=True)
+                followers_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
+                friends_ids = set(following_ids).intersection(set(followers_ids))
+                recipients = User.objects.filter(id__in=friends_ids).exclude(id=request.user.id)
 
                 for recipient in recipients:
                     NotificationService.create(
@@ -692,9 +646,28 @@ class CommentListCreateView(ListCreateAPIView):
                 sender=user,
                 notification_type='comment',
                 message=f"{user.username} commented on your post.",
-                metadata={'post_id': comment.post.id, 'comment_id': comment.id}
+                metadata={'post_id': comment.post.id, 'comment_id': comment.id},
+                push_extra={'target_username': post_owner.username}
             )
-        
+
+        # 🔔 Notify commenter's friends (so they see "X commented on Y's post")
+        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+        friends_ids = set(following_ids).intersection(set(followers_ids))
+        friends_ids.discard(post_owner.id)
+        friends_ids.discard(user.id)
+        for fid in friends_ids:
+            friend = User.objects.filter(id=fid).first()
+            if friend:
+                NotificationService.create(
+                    recipient=friend,
+                    sender=user,
+                    notification_type='comment',
+                    message=f"{user.username} commented on {post_owner.username}'s post.",
+                    metadata={'post_id': comment.post.id, 'comment_id': comment.id},
+                    push_extra={'target_username': post_owner.username}
+                )
+
         # 🔔 Handle @ Mentions in comment content
         import re
         mention_pattern = r'@(\w+)'
@@ -927,8 +900,27 @@ class PostReactionCreateView(APIView):
                 sender=user,
                 notification_type='reaction',
                 message=f"{user.username} reacted to your post",
-                metadata={'post_id': post.id, 'reaction_type': reaction_type}
+                metadata={'post_id': post.id, 'reaction_type': reaction_type},
+                push_extra={'target_username': post.user.username}
             )
+
+        # 🔔 Notify reactor's friends
+        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+        friends_ids = set(following_ids).intersection(set(followers_ids))
+        friends_ids.discard(post.user.id)
+        friends_ids.discard(user.id)
+        for fid in friends_ids:
+            friend = User.objects.filter(id=fid).first()
+            if friend:
+                NotificationService.create(
+                    recipient=friend,
+                    sender=user,
+                    notification_type='reaction',
+                    message=f"{user.username} reacted to {post.user.username}'s post.",
+                    metadata={'post_id': post.id, 'reaction_type': reaction_type},
+                    push_extra={'target_username': post.user.username}
+                )
 
         return Response(
             {"status": "set", "reaction_type": reaction_type, "previous_reaction": previous_reaction},
@@ -1029,7 +1021,7 @@ def get_user_by_username(request):
 
 # Reels API Views
 class ReelListCreateView(APIView):
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
@@ -1151,8 +1143,26 @@ class ReelLikeToggleView(APIView):
                     sender=user,
                     notification_type='like',
                     message=f"{user.username} liked your reel",
-                    metadata={'reel_id': reel.id}
+                    metadata={'reel_id': reel.id},
+                    push_extra={'target_username': reel.user.username}
                 )
+            # Notify liker's friends
+            following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+            followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+            friends_ids = set(following_ids).intersection(set(followers_ids))
+            friends_ids.discard(reel.user.id)
+            friends_ids.discard(user.id)
+            for fid in friends_ids:
+                friend = User.objects.filter(id=fid).first()
+                if friend:
+                    NotificationService.create(
+                        recipient=friend,
+                        sender=user,
+                        notification_type='like',
+                        message=f"{user.username} liked {reel.user.username}'s reel.",
+                        metadata={'reel_id': reel.id},
+                        push_extra={'target_username': reel.user.username}
+                    )
             return Response({"status": "liked", "liked": True}, status=status.HTTP_201_CREATED)
         else:
             like.delete()
@@ -1186,29 +1196,50 @@ class ReelCommentListCreateView(ListCreateAPIView):
         comment = serializer.save(author=self.request.user)
         
         # Notify the reel owner if the commenter is not the owner
-        if comment.reel.user != self.request.user:
+        user = self.request.user
+        reel_owner = comment.reel.user
+        if reel_owner != user:
             NotificationService.create(
-                recipient=comment.reel.user,
-                sender=self.request.user,
+                recipient=reel_owner,
+                sender=user,
                 notification_type='comment',
-                message=f"{self.request.user.username} commented on your reel",
-                metadata={'reel_id': comment.reel.id, 'comment_id': comment.id}
+                message=f"{user.username} commented on your reel",
+                metadata={'reel_id': comment.reel.id, 'comment_id': comment.id},
+                push_extra={'target_username': reel_owner.username}
             )
 
         # If this is a reply, notify the parent comment author (avoid self + avoid duplicate if same as reel owner)
         parent_comment = getattr(comment, "parent", None)
-        if parent_comment and parent_comment.author and parent_comment.author != self.request.user and parent_comment.author != comment.reel.user:
+        if parent_comment and parent_comment.author and parent_comment.author != user and parent_comment.author != reel_owner:
             NotificationService.create(
                 recipient=parent_comment.author,
-                sender=self.request.user,
+                sender=user,
                 notification_type='reply',
-                message=f"{self.request.user.username} replied to your comment.",
+                message=f"{user.username} replied to your comment.",
                 metadata={
                     'reel_id': comment.reel.id,
                     'comment_id': comment.id,
                     'parent_comment_id': parent_comment.id,
                 }
             )
+
+        # Notify commenter's friends
+        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+        friends_ids = set(following_ids).intersection(set(followers_ids))
+        friends_ids.discard(reel_owner.id)
+        friends_ids.discard(user.id)
+        for fid in friends_ids:
+            friend = User.objects.filter(id=fid).first()
+            if friend:
+                NotificationService.create(
+                    recipient=friend,
+                    sender=user,
+                    notification_type='comment',
+                    message=f"{user.username} commented on {reel_owner.username}'s reel.",
+                    metadata={'reel_id': comment.reel.id, 'comment_id': comment.id},
+                    push_extra={'target_username': reel_owner.username}
+                )
 
 
 class UserReelsView(APIView):
