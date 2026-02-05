@@ -1,54 +1,54 @@
 #!/bin/bash
 # Setup script for Celery services on EC2
-# Run this script on your EC2 instance after uploading the service files
+# Run this script on your EC2 instance:  cd /home/ubuntu/suqsphere/suqsphere-backend && sudo ./config/setup-celery.sh
+# Fixes "Unit celery-worker.service not found" by installing the unit files for the first time.
 
 set -e
 
 echo "🔧 Setting up Celery services for SuqSphere..."
 
-# Check if running as root or with sudo
-if [ "$EUID" -ne 0 ]; then 
-    echo "❌ Please run this script with sudo"
-    exit 1
-fi
-
-# Get the project directory (adjust if different)
-PROJECT_DIR="/home/ubuntu/suqsphere/suqsphere-backend"
+# Get the project directory (script lives in config/, so project root is parent of config)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SERVICE_DIR="/etc/systemd/system"
 
-# Check if project directory exists
-if [ ! -d "$PROJECT_DIR" ]; then
-    echo "❌ Project directory not found: $PROJECT_DIR"
-    echo "Please update PROJECT_DIR in this script to match your setup"
+# If run with sudo, we might be in a different cwd; prefer PROJECT_DIR from script location
+if [ ! -d "$PROJECT_DIR/config" ]; then
+    PROJECT_DIR="/home/ubuntu/suqsphere/suqsphere-backend"
+fi
+
+if [ ! -f "$PROJECT_DIR/config/celery-worker.service" ]; then
+    echo "❌ Service files not found in $PROJECT_DIR/config/"
+    echo "   Run this script from the backend repo that contains config/celery-worker.service"
     exit 1
 fi
 
-# Copy service files to systemd
-echo "📋 Copying service files..."
-cp "$PROJECT_DIR/config/celery-worker.service" "$SERVICE_DIR/"
-cp "$PROJECT_DIR/config/celery-beat.service" "$SERVICE_DIR/"
+# Copy service files to systemd (must use sudo if not root)
+echo "📋 Copying service files to $SERVICE_DIR..."
+sudo cp "$PROJECT_DIR/config/celery-worker.service" "$SERVICE_DIR/"
+sudo cp "$PROJECT_DIR/config/celery-beat.service" "$SERVICE_DIR/"
 
-# Reload systemd
+# Reload systemd so it sees the new units
 echo "🔄 Reloading systemd daemon..."
-systemctl daemon-reload
+sudo systemctl daemon-reload
 
 # Enable services to start on boot
 echo "✅ Enabling services to start on boot..."
-systemctl enable celery-worker.service
-systemctl enable celery-beat.service
+sudo systemctl enable celery-worker.service
+sudo systemctl enable celery-beat.service
 
 # Start services
 echo "🚀 Starting Celery services..."
-systemctl start celery-worker.service
-systemctl start celery-beat.service
+sudo systemctl start celery-worker.service
+sudo systemctl start celery-beat.service
 
 # Check status
 echo ""
 echo "📊 Checking service status..."
 echo ""
-systemctl status celery-worker.service --no-pager -l
+sudo systemctl status celery-worker.service --no-pager -l
 echo ""
-systemctl status celery-beat.service --no-pager -l
+sudo systemctl status celery-beat.service --no-pager -l
 
 echo ""
 echo "✅ Celery setup complete!"
