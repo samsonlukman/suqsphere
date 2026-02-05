@@ -9,7 +9,7 @@ Group=ubuntu
 WorkingDirectory=/home/ubuntu/suqsphere
 Environment="PATH=/home/ubuntu/suqsphere/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="DJANGO_SETTINGS_MODULE=project4.settings"
-ExecStart=/home/ubuntu/suqsphere/venv/bin/celery -A project4 worker --loglevel=info --logfile=/home/ubuntu/suqsphere/celery-worker.log --pidfile=/home/ubuntu/suqsphere/celery-worker.pid
+ExecStart=/home/ubuntu/suqsphere/venv/bin/python -m celery -A project4 worker --loglevel=info --logfile=/home/ubuntu/suqsphere/celery-worker.log --pidfile=/home/ubuntu/suqsphere/celery-worker.pid
 ExecStop=/bin/kill -s TERM $MAINPID
 Restart=always
 RestartSec=10

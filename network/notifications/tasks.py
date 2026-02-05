@@ -248,3 +248,43 @@ def send_ramadan_reminder(self, run_slot="10am"):
         print(f"📅 Next reminder day set to {next_day}")
 
     print(f"✅ Ramadan reminder ({run_slot}) completed for day {day}")
+
+
+# ============================================================
+# 🧪 Test: send one Ramadan reminder to a single user (for top-popup testing)
+# ============================================================
+@shared_task
+def send_ramadan_reminder_test(username=None, user_id=None):
+    """
+    Send one Ramadan reminder push to a single user. Use for testing the in-app top popup.
+    Have the app in FOREGROUND when you trigger this so the banner appears.
+    Example: send_ramadan_reminder_test.delay(username='your_username')
+    """
+    user = None
+    if user_id:
+        user = User.objects.filter(id=user_id).first()
+    if not user and username:
+        user = User.objects.filter(username=username).first()
+    if not user:
+        print("❌ No user found for username=%s user_id=%s" % (username, user_id))
+        return
+    day = cache.get(RAMADAN_CACHE_KEY, 1)
+    message = get_reminder_for_day(day)
+    if not message or not message.strip():
+        message = "A gentle reminder for this blessed month. 🌙"
+    title = "🌙 Ramadan Reminder"
+    push_data = {"type": "ramadan_reminder", "notification_type": "ramadan_reminder"}
+    Notification.objects.create(
+        recipient=user,
+        sender=None,
+        notification_type="system",
+        message=message,
+        metadata={"ramadan_reminder": True},
+    )
+    sent = 0
+    for dt in user.device_tokens.all():
+        if dt.token:
+            send_push(dt.token, title, message, data=push_data)
+            sent += 1
+    print("✅ Ramadan test push sent to user %s (%d device(s)). Have app in foreground to see top popup." % (user.username, sent))
+    return {"username": user.username, "devices": sent}
