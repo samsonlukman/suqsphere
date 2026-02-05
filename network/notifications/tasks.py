@@ -18,13 +18,27 @@ from network.notifications.utils import send_push
 
 
 # ============================================================
-# Environment & OpenAI Client
+# Environment & OpenAI Client (lazy – only when AI task runs)
 # ============================================================
 load_dotenv()
 
-client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY")
-)
+
+def _get_openai_client():
+    """Return OpenAI client only if API key is set; else None. Avoids import-time error."""
+    key = os.getenv("OPENAI_API_KEY")
+    if not key or not key.strip():
+        return None
+    return OpenAI(api_key=key)
+
+# ============================================================
+# 🧪 Test task (no side effects – use to verify Celery is working)
+# ============================================================
+@shared_task
+def celery_test_task(message="Celery is working!"):
+    """Call this from Django shell to verify the worker runs tasks. No DB or push."""
+    print(f"✅ [CELERY TEST] {message}")
+    return {"status": "ok", "message": message}
+
 
 # ============================================================
 # 🌅 Daily AI Motivation Task
@@ -40,6 +54,11 @@ def send_ai_motivation_notifications(self):
     users = User.objects.all()
     user_count = users.count()
     print(f"📊 Total users to process: {user_count}")
+
+    client = _get_openai_client()
+    if not client:
+        print("⚠️ OPENAI_API_KEY not set; skipping AI motivation task.")
+        return
 
     for index, user in enumerate(users, 1):
         try:
