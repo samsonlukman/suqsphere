@@ -235,7 +235,7 @@ def send_ramadan_reminder(self, run_slot="10am"):
                 )
                 for dt in user.device_tokens.all():
                     if dt.token:
-                        send_push(dt.token, title, message, data=push_data)
+                        send_push(dt.token, title, message, data=push_data, category_id="ramadan_reminder")
             except Exception as e:
                 print(f"⚠️ Ramadan push failed for {user.username}: {e}")
         if i + BATCH_SIZE < total:
@@ -284,7 +284,7 @@ def send_ramadan_reminder_test(username=None, user_id=None):
     sent = 0
     for dt in user.device_tokens.all():
         if dt.token:
-            send_push(dt.token, title, message, data=push_data)
+            send_push(dt.token, title, message, data=push_data, category_id="ramadan_reminder")
             sent += 1
     print("✅ Ramadan test push sent to user %s (%d device(s)). Have app in foreground to see top popup." % (user.username, sent))
     return {"username": user.username, "devices": sent}

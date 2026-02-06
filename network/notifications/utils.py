@@ -1,23 +1,37 @@
 # network/notifications/utils.py
 import requests
+import uuid
 
-def send_push(token, title, message, data=None):
+# Brand colors for notification accent (Android)
+NOTIFICATION_COLOR = "#4B3232"  # brand brown
+
+
+def send_push(token, title, message, data=None, category_id=None):
     """
     Sends a push notification via the Expo Push API.
-    Uses channelId + max priority so the OS shows a heads-up at the top
-    when the app is background/closed (like bank / Twitter / Temu).
+    - Unique push_id per call so each notification can show as heads-up (avoids Android rate-limit).
+    - Brand color + channelId + high priority so OS shows heads-up when app is closed (like bank app).
+    - category_id: optional, e.g. "ramadan_reminder" for Post to SuqSphere action.
     """
+    data = dict(data or {})
+    data.setdefault("push_id", str(uuid.uuid4()))
     payload = {
         "to": token,
         "sound": "default",
         "title": title,
         "body": message,
-        "data": data or {},
+        "data": data,
         "priority": "high",
-        "channelId": "suqsphere-push",  # Android: high-priority channel → heads-up at top
+        "channelId": "suqsphere-push",
+        "color": NOTIFICATION_COLOR,
     }
-    # Android: explicit channel + priority so OS shows heads-up when app is closed (like bank app)
-    payload["android"] = {"channelId": "suqsphere-push", "priority": "high"}
+    if category_id:
+        payload["categoryId"] = category_id
+    payload["android"] = {
+        "channelId": "suqsphere-push",
+        "priority": "high",
+        "color": NOTIFICATION_COLOR,
+    }
 
     try:
         response = requests.post(
