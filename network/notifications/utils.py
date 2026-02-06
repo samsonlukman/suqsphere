@@ -4,8 +4,8 @@ import requests
 def send_push(token, title, message, data=None):
     """
     Sends a push notification via the Expo Push API.
-    Uses channelId + high priority so Android shows a heads-up at the top
-    when the app is background/closed (like Twitter/Temu).
+    Uses channelId + max priority so the OS shows a heads-up at the top
+    when the app is background/closed (like bank / Twitter / Temu).
     """
     payload = {
         "to": token,
@@ -16,6 +16,8 @@ def send_push(token, title, message, data=None):
         "priority": "high",
         "channelId": "suqsphere-push",  # Android: high-priority channel → heads-up at top
     }
+    # Android: explicit channel + priority so OS shows heads-up when app is closed (like bank app)
+    payload["android"] = {"channelId": "suqsphere-push", "priority": "high"}
 
     try:
         response = requests.post(
