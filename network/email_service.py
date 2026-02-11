@@ -352,3 +352,44 @@ class EmailService:
         # Send email
         return msg.send()
 
+
+def send_artisan_request_email(artisan_email, client_name, client_phone, client_email, skill_name, state, city, request_id):
+    """Notify an artisan that a client needs their skill in their area."""
+    if not artisan_email:
+        return
+    context = {
+        'client_name': client_name,
+        'client_phone': client_phone,
+        'client_email': client_email,
+        'skill_name': skill_name,
+        'state': state,
+        'city': city,
+        'request_id': request_id,
+    }
+    return EmailService.send_html_email(
+        subject=f"New {skill_name} request in {city}, {state}",
+        template_name='emails/artisan_request.html',
+        context=context,
+        recipient_list=[artisan_email],
+    )
+
+
+def send_artisan_application_email(client_email, client_name, artisan_name, skill_name, state, city, request_id):
+    """Notify the client that an artisan applied to their request."""
+    if not client_email:
+        return
+    context = {
+        'client_name': client_name,
+        'artisan_name': artisan_name,
+        'skill_name': skill_name,
+        'state': state,
+        'city': city,
+        'request_id': request_id,
+        'site_name': 'Suqsphere',
+    }
+    return EmailService.send_html_email(
+        subject=f"{artisan_name} applied to your {skill_name} request in {city}, {state}",
+        template_name='emails/artisan_application.html',
+        context=context,
+        recipient_list=[client_email],
+    )

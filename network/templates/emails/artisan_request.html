@@ -1,0 +1,14 @@
+{% extends "emails/base.html" %}
+{% block title %}New {{ skill_name }} request in your area - Suqsphere{% endblock %}
+{% block content %}
+<p>Hello,</p>
+<p>A client is looking for a <strong>{{ skill_name }}</strong> in <strong>{{ city }}, {{ state }}</strong>.</p>
+<div class="info-box">
+    <p><strong>Client name:</strong> {{ client_name }}</p>
+    <p><strong>Phone:</strong> {{ client_phone }}</p>
+    <p><strong>Email:</strong> {{ client_email }}</p>
+</div>
+<p>Open the Suqsphere app and go to Artisans → Job requests to view this request and contact the client.</p>
+<p>Request ID: #{{ request_id }}</p>
+<p>— Suqsphere Artisans</p>
+{% endblock %}

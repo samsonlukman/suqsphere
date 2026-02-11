@@ -246,13 +246,14 @@ class GlobalSearchAPIView(APIView):
 class RandomPostsView(APIView):
     """
     API view to get all posts without any filter, ordered by latest.
+    Allow unauthenticated GET so guests can browse posts.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     def get(self, request):
-        user = request.user
-        
+        user = request.user if request.user.is_authenticated else None
+
         # Fetch all posts, ordered by latest
         posts = Post.objects.annotate(
             total_likes=Count('post_like'),
@@ -266,32 +267,30 @@ class RandomPostsView(APIView):
         paginator = CustomPagination()
         page_posts = paginator.paginate_queryset(posts, request)
         
-        # Get friend status for each post's user
-        # Get all unique user IDs from posts
-        post_user_ids = [post.user.id for post in page_posts if post.user]
-        
-        # Get friends (mutual following)
-        following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
-        followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
-        friends_ids = set(following_ids).intersection(followers_ids)
-        
-        # Get pending friend requests sent by current user
-        pending_sent_requests = FriendRequest.objects.filter(
-            requester=user,
-            status='pending'
-        ).values_list('requested_id', flat=True)
-        
         # Serialize data
         posts_serializer = PostSerializer(page_posts, many=True, context={'request': request})
         posts_data = posts_serializer.data
-        
-        # Add friend status to each post
-        for post_data in posts_data:
-            post_user_id = post_data.get('user', {}).get('id')
-            if post_user_id and post_user_id != user.id:
-                post_data['is_friend'] = post_user_id in friends_ids
-                post_data['friend_request_pending'] = post_user_id in pending_sent_requests
-            else:
+
+        # Add friend status to each post (only when user is authenticated)
+        if user:
+            post_user_ids = [post.user.id for post in page_posts if post.user]
+            following_ids = Follow.objects.filter(follower=user).values_list('following_id', flat=True)
+            followers_ids = Follow.objects.filter(following=user).values_list('follower_id', flat=True)
+            friends_ids = set(following_ids).intersection(followers_ids)
+            pending_sent_requests = FriendRequest.objects.filter(
+                requester=user,
+                status='pending'
+            ).values_list('requested_id', flat=True)
+            for post_data in posts_data:
+                post_user_id = post_data.get('user', {}).get('id')
+                if post_user_id and post_user_id != user.id:
+                    post_data['is_friend'] = post_user_id in friends_ids
+                    post_data['friend_request_pending'] = post_user_id in pending_sent_requests
+                else:
+                    post_data['is_friend'] = False
+                    post_data['friend_request_pending'] = False
+        else:
+            for post_data in posts_data:
                 post_data['is_friend'] = False
                 post_data['friend_request_pending'] = False
         
@@ -1021,11 +1020,11 @@ def get_user_by_username(request):
 
 # Reels API Views
 class ReelListCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
-        """List all reels with pagination"""
+        """List all reels with pagination (allowed for guests)."""
         reels = Reel.objects.select_related('user').prefetch_related(
             'reel_likes', 'reel_comments__author'
         ).order_by('-timestamp')
@@ -1038,7 +1037,9 @@ class ReelListCreateView(APIView):
 
     @transaction.atomic
     def post(self, request):
-        """Create a new reel"""
+        """Create a new reel (authenticated only)."""
+        if not request.user.is_authenticated:
+            return Response({"error": "Authentication required to create a reel."}, status=status.HTTP_401_UNAUTHORIZED)
         try:
             video_file = request.FILES.get('video')
             caption = request.data.get('caption', '').strip()

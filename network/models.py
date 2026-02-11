@@ -859,6 +859,8 @@ class Notification(models.Model):
         ('friend_request', 'Friend Request'),
         ('friend_request_accepted', 'Friend Request Accepted'),
         ('message_request', 'Message Request'),
+        ('artisan_request', 'Artisan Request'),
+        ('artisan_application', 'Artisan Application'),
     ]
 
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
@@ -1265,6 +1267,133 @@ class JobApplication(models.Model):
     
     def __str__(self):
         return f"{self.applicant.username} applied for {self.job.job_title}"
+
+
+# ============================================================================
+# ARTISANS (Local trades: carpenter, mechanic, driver, etc.)
+# ============================================================================
+
+class ArtisanSkill(models.Model):
+    """Skill categories for artisans (carpenter, mechanic, plumber, etc.)"""
+    name = models.CharField(max_length=100, unique=True)
+    slug = models.SlugField(max_length=100, unique=True, blank=True)
+    description = models.TextField(blank=True)
+    icon = models.CharField(max_length=50, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            from django.utils.text import slugify
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+
+
+class ArtisanProfile(models.Model):
+    """Profile for users who are artisans (location, skills, portfolio)"""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='artisan_profile')
+    country = models.CharField(max_length=100, default='Nigeria')
+    state = models.CharField(max_length=100, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    skills_description = models.TextField(blank=True, help_text="Description of skills and experience")
+    skills = models.ManyToManyField(ArtisanSkill, related_name='artisans', blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"Artisan profile: {self.user.username}"
+
+
+class ArtisanWorkPhoto(models.Model):
+    """Portfolio photo for artisan (max 10 per profile)"""
+    artisan = models.ForeignKey(ArtisanProfile, on_delete=models.CASCADE, related_name='work_photos')
+    image = models.ImageField(upload_to='artisan_work_photos/')
+    order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['order', 'created_at']
+
+    def __str__(self):
+        return f"Photo {self.order} for {self.artisan.user.username}"
+
+
+class ArtisanWorkVideo(models.Model):
+    """Portfolio video for artisan (max 2 per profile)"""
+    artisan = models.ForeignKey(ArtisanProfile, on_delete=models.CASCADE, related_name='work_videos')
+    video = models.FileField(upload_to='artisan_work_videos/', null=True, blank=True)
+    video_url = models.URLField(blank=True, help_text="Or link to video (YouTube, etc.)")
+    order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['order', 'created_at']
+
+    def __str__(self):
+        return f"Video {self.order} for {self.artisan.user.username}"
+
+
+class ClientRequest(models.Model):
+    """Request from a client looking for an artisan (skill + location)"""
+    client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='artisan_client_requests')
+    country = models.CharField(max_length=100)
+    state = models.CharField(max_length=100)
+    city = models.CharField(max_length=100)
+    skill = models.ForeignKey(ArtisanSkill, on_delete=models.CASCADE, related_name='client_requests')
+    client_name = models.CharField(max_length=200)
+    client_email = models.EmailField()
+    client_phone = models.CharField(max_length=30)
+    message = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ('open', 'Open'),
+            ('contacted', 'Contacted'),
+            ('closed', 'Closed'),
+        ],
+        default='open',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['skill', 'state', 'city']),
+            models.Index(fields=['client', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.client.username} needs {self.skill.name} in {self.city}, {self.state}"
+
+
+class ClientRequestApplication(models.Model):
+    """Artisan applies to a client request (job). Client gets notification + email."""
+    client_request = models.ForeignKey(ClientRequest, on_delete=models.CASCADE, related_name='applications')
+    artisan = models.ForeignKey(User, on_delete=models.CASCADE, related_name='artisan_applications')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        unique_together = [['client_request', 'artisan']]
+        indexes = [
+            models.Index(fields=['client_request']),
+            models.Index(fields=['artisan', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.artisan.username} applied to {self.client_request}"
 
 
 # ============================================================================

@@ -1,6 +1,6 @@
 """
-Location API endpoints for countries, states, and cities
-Uses external APIs for comprehensive location data
+Location API endpoints for countries, states, and cities.
+Nigeria: built-in lists. Other countries: CDN JSON (countries-states-cities dataset).
 """
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
@@ -13,12 +13,11 @@ import json
 # Cache timeout (1 hour)
 CACHE_TIMEOUT = 3600
 
-# REST Countries API base URL
+# REST Countries API for country list
 REST_COUNTRIES_API = "https://restcountries.com/v3.1"
 
-# Geonames API (free tier with username 'demo' - replace with your username for production)
-GEONAMES_API = "http://api.geonames.org"
-GEONAMES_USERNAME = "demo"  # Replace with your Geonames username for better rate limits
+# CDN: countries, states, cities for all countries (no API key)
+LOCATION_CDN_BASE = "https://cdn.jsdelivr.net/gh/hassantafreshi/Json-List-of-countries-states-and-cities-in-the-world@main/json"
 
 # Nigerian States (for reference and API)
 NIGERIAN_STATES_LIST = [
@@ -148,181 +147,116 @@ def get_countries(request):
         return Response(fallback_countries, status=status.HTTP_200_OK)
 
 
+def _normalize_states_from_cdn(raw):
+    """Normalize CDN response to [{code, name}]."""
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict) and 'states' in raw:
+        items = raw['states']
+    else:
+        items = []
+    out = []
+    for item in items:
+        if isinstance(item, dict):
+            name = item.get('name') or item.get('state_name') or ''
+            code = (item.get('state_code') or item.get('id') or item.get('code') or name)
+            if name:
+                out.append({"code": str(code).upper().replace(' ', '_'), "name": name})
+    return out
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_states(request):
-    """Get list of states/provinces for a given country using Geonames API"""
+    """Get list of states/provinces for a given country. Nigeria: built-in; others: CDN."""
     country_code = request.query_params.get('country_code', 'NG').upper()
-    
-    # Check cache first
+    if len(country_code) > 2:
+        country_code = country_code[:2]
+
     cache_key = f'states_{country_code}'
     cached_data = cache.get(cache_key)
     if cached_data:
         return Response(cached_data, status=status.HTTP_200_OK)
-    
-    # Nigeria has predefined states
+
     if country_code == 'NG':
         cache.set(cache_key, NIGERIAN_STATES_LIST, CACHE_TIMEOUT)
         return Response(NIGERIAN_STATES_LIST, status=status.HTTP_200_OK)
-    
+
     try:
-        # Use Geonames API to get administrative divisions (states/provinces)
-        # Geonames API: /childrenJSON?geonameId={countryId}&username={username}
-        # First, get the country's geonameId
-        country_search_url = f"{GEONAMES_API}/searchJSON"
-        country_params = {
-            'q': country_code,
-            'username': GEONAMES_USERNAME,
-            'maxRows': 1,
-            'featureClass': 'A'  # Administrative features
-        }
-        
-        country_response = requests.get(country_search_url, params=country_params, timeout=10)
-        country_response.raise_for_status()
-        country_data = country_response.json()
-        
-        if not country_data.get('geonames'):
-            return Response([], status=status.HTTP_200_OK)
-        
-        country_geoname_id = country_data['geonames'][0]['geonameId']
-        
-        # Get children (states/provinces) of the country
-        children_url = f"{GEONAMES_API}/childrenJSON"
-        children_params = {
-            'geonameId': country_geoname_id,
-            'username': GEONAMES_USERNAME,
-            'maxRows': 500  # Get up to 500 states/provinces
-        }
-        
-        states_response = requests.get(children_url, params=children_params, timeout=10)
-        states_response.raise_for_status()
-        states_data = states_response.json()
-        
-        states = []
-        if states_data.get('geonames'):
-            for admin in states_data['geonames']:
-                # Format: {code: "LAGOS", name: "Lagos"}
-                admin_code = admin.get('adminCode1', admin.get('geonameId', ''))
-                admin_name = admin.get('name', '')
-                if admin_code and admin_name:
-                    states.append({
-                        "code": admin_code.upper().replace(' ', '_'),
-                        "name": admin_name
-                    })
-        
-        # Cache for 24 hours (states don't change often)
+        url = f"{LOCATION_CDN_BASE}/states/{country_code}.json"
+        r = requests.get(url, timeout=15)
+        r.raise_for_status()
+        data = r.json()
+        states = _normalize_states_from_cdn(data)
         cache.set(cache_key, states, CACHE_TIMEOUT * 24)
-        
         return Response(states, status=status.HTTP_200_OK)
-        
     except requests.RequestException as e:
-        print(f"Error fetching states from Geonames API: {e}")
-        # Return empty list if API fails
+        print(f"Error fetching states from CDN: {e}")
         return Response([], status=status.HTTP_200_OK)
+
+
+def _normalize_cities_from_cdn(raw):
+    """Normalize CDN response to [{code, name}]."""
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict) and 'cities' in raw:
+        items = raw['cities']
+    elif isinstance(raw, dict) and 'city' in raw:
+        items = raw['city'] if isinstance(raw['city'], list) else [raw['city']]
+    else:
+        items = []
+    out = []
+    for item in items:
+        if isinstance(item, dict):
+            name = item.get('name') or item.get('city_name') or ''
+            code = str(item.get('id') or item.get('code') or name).upper().replace(' ', '_')
+            if name:
+                out.append({"code": code, "name": name})
+        elif isinstance(item, str):
+            out.append({"code": item.upper().replace(' ', '_'), "name": item})
+    return out
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_cities(request):
-    """Get list of cities for a given state using Geonames API"""
+    """Get list of cities for a given state. Nigeria: built-in; others: CDN."""
     country_code = request.query_params.get('country_code', 'NG').upper()
-    state_code = request.query_params.get('state_code', '')
-    
+    state_code = (request.query_params.get('state_code', '') or '').strip().upper().replace(' ', '_')
+
     if not state_code:
         return Response([], status=status.HTTP_400_BAD_REQUEST)
-    
-    # Check cache first
+    if len(country_code) > 2:
+        country_code = country_code[:2]
+
     cache_key = f'cities_{country_code}_{state_code}'
     cached_data = cache.get(cache_key)
     if cached_data:
         return Response(cached_data, status=status.HTTP_200_OK)
-    
-    # Nigeria has predefined cities by state
-    if country_code == 'NG' and state_code:
+
+    if country_code == 'NG':
         cities = NIGERIAN_CITIES.get(state_code, [])
-        cities_list = [{"code": city.upper().replace(" ", "_"), "name": city} for city in cities]
-        # Cache Nigerian cities
+        cities_list = [{"code": c.upper().replace(" ", "_"), "name": c} for c in cities]
         cache.set(cache_key, cities_list, CACHE_TIMEOUT * 24)
         return Response(cities_list, status=status.HTTP_200_OK)
-    
+
     try:
-        # Use Geonames API to search for cities in the state
-        # First, get the state's geonameId
-        state_search_url = f"{GEONAMES_API}/searchJSON"
-        state_params = {
-            'name_equals': state_code,  # Try to match by admin code or name
-            'country': country_code,
-            'username': GEONAMES_USERNAME,
-            'featureClass': 'A',  # Administrative features
-            'maxRows': 10
-        }
-        
-        state_response = requests.get(state_search_url, params=state_params, timeout=10)
-        state_response.raise_for_status()
-        state_data = state_response.json()
-        
-        if not state_data.get('geonames'):
-            # If direct search fails, try searching cities with admin code
-            city_search_url = f"{GEONAMES_API}/searchJSON"
-            city_params = {
-                'country': country_code,
-                'adminCode1': state_code,
-                'username': GEONAMES_USERNAME,
-                'featureClass': 'P',  # Populated places (cities)
-                'maxRows': 100
-            }
-            
-            cities_response = requests.get(city_search_url, params=city_params, timeout=10)
-            cities_response.raise_for_status()
-            cities_data = cities_response.json()
-            
-            cities = []
-            if cities_data.get('geonames'):
-                for place in cities_data['geonames']:
-                    city_name = place.get('name', '')
-                    if city_name:
-                        cities.append({
-                            "code": str(place.get('geonameId', '')),
-                            "name": city_name
-                        })
-            
-            # Cache for 24 hours
-            cache.set(cache_key, cities, CACHE_TIMEOUT * 24)
-            return Response(cities, status=status.HTTP_200_OK)
-        
-        # If we found the state, get its children (cities)
-        state_geoname_id = state_data['geonames'][0]['geonameId']
-        
-        children_url = f"{GEONAMES_API}/childrenJSON"
-        children_params = {
-            'geonameId': state_geoname_id,
-            'username': GEONAMES_USERNAME,
-            'featureClass': 'P',  # Populated places
-            'maxRows': 200
-        }
-        
-        cities_response = requests.get(children_url, params=children_params, timeout=10)
-        cities_response.raise_for_status()
-        cities_data = cities_response.json()
-        
-        cities = []
-        if cities_data.get('geonames'):
-            for place in cities_data['geonames']:
-                city_name = place.get('name', '')
-                if city_name:
-                    cities.append({
-                        "code": str(place.get('geonameId', '')),
-                        "name": city_name
-                    })
-        
-        # Cache for 24 hours
+        url = f"{LOCATION_CDN_BASE}/cites/{country_code}/{state_code}.json"
+        r = requests.get(url, timeout=15)
+        if r.status_code == 404:
+            r = requests.get(f"{LOCATION_CDN_BASE}/cities/{country_code}/{state_code}.json", timeout=15)
+        if r.status_code != 200:
+            return Response([], status=status.HTTP_200_OK)
+        data = r.json()
+        cities = _normalize_cities_from_cdn(data)
         cache.set(cache_key, cities, CACHE_TIMEOUT * 24)
-        
         return Response(cities, status=status.HTTP_200_OK)
-        
     except requests.RequestException as e:
-        print(f"Error fetching cities from Geonames API: {e}")
-        # Return empty list if API fails
+        print(f"Error fetching cities from CDN: {e}")
         return Response([], status=status.HTTP_200_OK)
 
 

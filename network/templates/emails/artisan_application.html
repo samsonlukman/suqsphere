@@ -1,0 +1,9 @@
+{% extends "emails/base.html" %}
+{% block title %}Someone applied to your artisan request - Suqsphere{% endblock %}
+{% block content %}
+<p>Hello {{ client_name }},</p>
+<p><strong>{{ artisan_name }}</strong> has applied to your <strong>{{ skill_name }}</strong> request in <strong>{{ city }}, {{ state }}</strong>.</p>
+<p>Open the Suqsphere app to view the application and contact the artisan.</p>
+<p>Request ID: #{{ request_id }}</p>
+<p>— {{ site_name }} Artisans</p>
+{% endblock %}

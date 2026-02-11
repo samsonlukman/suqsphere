@@ -1285,3 +1285,144 @@ class EscrowTransactionSerializer(serializers.ModelSerializer):
             'release_reason', 'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at', 'released_at', 'refunded_at']
+
+
+# ============================================================================
+# ARTISANS SERIALIZERS
+# ============================================================================
+
+class ArtisanSkillSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArtisanSkill
+        fields = ['id', 'name', 'slug', 'description', 'icon', 'created_at']
+
+
+class ArtisanWorkPhotoSerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ArtisanWorkPhoto
+        fields = ['id', 'image', 'image_url', 'order', 'created_at']
+        read_only_fields = ['created_at']
+
+    def get_image_url(self, obj):
+        if obj.image:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.image.url)
+            return obj.image.url
+        return None
+
+
+class ArtisanWorkVideoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArtisanWorkVideo
+        fields = ['id', 'video', 'video_url', 'order', 'created_at']
+        read_only_fields = ['created_at']
+
+
+class ArtisanProfileSerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+    skills = ArtisanSkillSerializer(many=True, read_only=True)
+    skill_ids = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=ArtisanSkill.objects.all(), write_only=True, required=False
+    )
+    work_photos = ArtisanWorkPhotoSerializer(many=True, read_only=True)
+    work_videos = ArtisanWorkVideoSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ArtisanProfile
+        fields = [
+            'id', 'user', 'country', 'state', 'city', 'email', 'phone',
+            'skills_description', 'skills', 'skill_ids', 'is_active',
+            'work_photos', 'work_videos', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+    def create(self, validated_data):
+        skill_ids = validated_data.pop('skill_ids', [])
+        profile = ArtisanProfile.objects.create(**validated_data)
+        if skill_ids:
+            profile.skills.set(skill_ids)
+        return profile
+
+    def update(self, instance, validated_data):
+        skill_ids = validated_data.pop('skill_ids', None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        if skill_ids is not None:
+            instance.skills.set(skill_ids)
+        return instance
+
+
+class ArtisanProfileCreateUpdateSerializer(serializers.ModelSerializer):
+    skill_ids = serializers.ListField(child=serializers.IntegerField(), required=False, write_only=True)
+
+    class Meta:
+        model = ArtisanProfile
+        fields = [
+            'country', 'state', 'city', 'email', 'phone', 'skills_description',
+            'skill_ids', 'is_active'
+        ]
+
+    def create(self, validated_data):
+        skill_ids = validated_data.pop('skill_ids', [])
+        validated_data['user'] = self.context['request'].user
+        profile = ArtisanProfile.objects.create(**validated_data)
+        if skill_ids:
+            profile.skills.set(ArtisanSkill.objects.filter(id__in=skill_ids))
+        return profile
+
+    def update(self, instance, validated_data):
+        skill_ids = validated_data.pop('skill_ids', None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        if skill_ids is not None:
+            instance.skills.set(ArtisanSkill.objects.filter(id__in=skill_ids))
+        return instance
+
+
+class ClientRequestSerializer(serializers.ModelSerializer):
+    client = UserSerializer(read_only=True)
+    skill = ArtisanSkillSerializer(read_only=True)
+    skill_id = serializers.PrimaryKeyRelatedField(
+        queryset=ArtisanSkill.objects.all(), write_only=True
+    )
+    applied_by_me = serializers.SerializerMethodField()
+    applications_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ClientRequest
+        fields = [
+            'id', 'client', 'country', 'state', 'city', 'skill', 'skill_id',
+            'client_name', 'client_email', 'client_phone', 'message', 'status',
+            'created_at', 'updated_at', 'applied_by_me', 'applications_count'
+        ]
+        read_only_fields = ['client', 'created_at', 'updated_at']
+
+    def get_applied_by_me(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return obj.applications.filter(artisan=request.user).exists()
+
+    def get_applications_count(self, obj):
+        return getattr(obj, '_applications_count', obj.applications.count())
+
+    def create(self, validated_data):
+        validated_data['skill'] = validated_data.pop('skill_id')
+        validated_data['client'] = self.context['request'].user
+        return super().create(validated_data)
+
+
+class ClientRequestCreateSerializer(serializers.Serializer):
+    country = serializers.CharField(max_length=100)
+    state = serializers.CharField(max_length=100)
+    city = serializers.CharField(max_length=100)
+    skill_id = serializers.IntegerField()
+    client_name = serializers.CharField(max_length=200)
+    client_email = serializers.EmailField()
+    client_phone = serializers.CharField(max_length=30)
+    message = serializers.CharField(required=False, allow_blank=True)

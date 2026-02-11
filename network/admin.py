@@ -242,6 +242,33 @@ admin.site.register(PlatformPolicyAcceptance)
 admin.site.register(FraudReport)
 admin.site.register(EscrowTransaction)
 
+# Artisans
+@admin.register(ArtisanSkill)
+class ArtisanSkillAdmin(admin.ModelAdmin):
+    list_display = ('name', 'slug', 'created_at')
+    search_fields = ('name',)
+    prepopulated_fields = {'slug': ('name',)}
+
+@admin.register(ArtisanProfile)
+class ArtisanProfileAdmin(admin.ModelAdmin):
+    list_display = ('user', 'country', 'state', 'city', 'is_active', 'updated_at')
+    list_filter = ('country', 'is_active')
+    search_fields = ('user__username', 'city', 'state')
+    filter_horizontal = ('skills',)
+
+@admin.register(ArtisanWorkPhoto)
+class ArtisanWorkPhotoAdmin(admin.ModelAdmin):
+    list_display = ('artisan', 'order', 'created_at')
+
+@admin.register(ArtisanWorkVideo)
+class ArtisanWorkVideoAdmin(admin.ModelAdmin):
+    list_display = ('artisan', 'order', 'video_url', 'created_at')
+
+@admin.register(ClientRequest)
+class ClientRequestAdmin(admin.ModelAdmin):
+    list_display = ('client', 'skill', 'city', 'state', 'client_phone', 'status', 'created_at')
+    list_filter = ('skill', 'status', 'state')
+
 # Job Board Models
 @admin.register(JobCategory)
 class JobCategoryAdmin(admin.ModelAdmin):

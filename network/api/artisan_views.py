@@ -1,0 +1,321 @@
+# network/api/artisan_views.py – Artisan profiles, client requests, match & notify
+from django.db.models import Q, Count
+from rest_framework import status
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated, AllowAny
+
+from network.models import (
+    ArtisanSkill,
+    ArtisanProfile,
+    ArtisanWorkPhoto,
+    ArtisanWorkVideo,
+    ClientRequest,
+    ClientRequestApplication,
+    Notification,
+)
+from network.api.serializers import (
+    ArtisanSkillSerializer,
+    ArtisanProfileSerializer,
+    ArtisanProfileCreateUpdateSerializer,
+    ArtisanWorkPhotoSerializer,
+    ArtisanWorkVideoSerializer,
+    ClientRequestSerializer,
+    ClientRequestCreateSerializer,
+)
+from network.email_service import send_artisan_request_email, send_artisan_application_email
+from network.notifications.service import NotificationService
+
+
+class ArtisanSkillListView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        skills = ArtisanSkill.objects.all().order_by('name')
+        serializer = ArtisanSkillSerializer(skills, many=True)
+        return Response(serializer.data)
+
+
+class ArtisanProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, user_id=None):
+        if user_id is None:
+            user_id = request.user.id
+        try:
+            profile = ArtisanProfile.objects.select_related('user').prefetch_related(
+                'skills', 'work_photos', 'work_videos'
+            ).get(user_id=user_id)
+        except ArtisanProfile.DoesNotExist:
+            if user_id != request.user.id:
+                return Response({'detail': 'Artisan profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+            profile = ArtisanProfile.objects.create(user=request.user)
+        serializer = ArtisanProfileSerializer(profile, context={'request': request})
+        return Response(serializer.data)
+
+    def put(self, request, user_id=None):
+        if user_id and user_id != request.user.id:
+            return Response({'detail': 'You can only edit your own profile.'}, status=status.HTTP_403_FORBIDDEN)
+        profile, _ = ArtisanProfile.objects.get_or_create(user=request.user)
+        serializer = ArtisanProfileCreateUpdateSerializer(profile, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            profile.refresh_from_db()
+            out = ArtisanProfileSerializer(profile, context={'request': request})
+            return Response(out.data)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ArtisanWorkPhotoListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = ArtisanProfile.objects.filter(user=request.user).first()
+        if not profile:
+            return Response([])
+        photos = profile.work_photos.all().order_by('order', 'created_at')
+        serializer = ArtisanWorkPhotoSerializer(photos, many=True, context={'request': request})
+        return Response(serializer.data)
+
+    def post(self, request):
+        profile = ArtisanProfile.objects.filter(user=request.user).first()
+        if not profile:
+            profile = ArtisanProfile.objects.create(user=request.user)
+        data = {**request.data, 'artisan': profile.pk}
+        serializer = ArtisanWorkPhotoSerializer(data=data)
+        if serializer.is_valid():
+            serializer.save(artisan=profile)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ArtisanWorkPhotoDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        try:
+            photo = ArtisanWorkPhoto.objects.select_related('artisan').get(pk=pk)
+        except ArtisanWorkPhoto.DoesNotExist:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if photo.artisan.user_id != request.user.id:
+            return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
+        photo.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ArtisanWorkVideoListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = ArtisanProfile.objects.filter(user=request.user).first()
+        if not profile:
+            return Response([])
+        videos = profile.work_videos.all().order_by('order', 'created_at')
+        serializer = ArtisanWorkVideoSerializer(videos, many=True, context={'request': request})
+        return Response(serializer.data)
+
+    def post(self, request):
+        profile = ArtisanProfile.objects.filter(user=request.user).first()
+        if not profile:
+            profile = ArtisanProfile.objects.create(user=request.user)
+        data = {**request.data, 'artisan': profile.pk}
+        serializer = ArtisanWorkVideoSerializer(data=data)
+        if serializer.is_valid():
+            serializer.save(artisan=profile)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ArtisanWorkVideoDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        try:
+            video = ArtisanWorkVideo.objects.select_related('artisan').get(pk=pk)
+        except ArtisanWorkVideo.DoesNotExist:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if video.artisan.user_id != request.user.id:
+            return Response({'detail': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
+        video.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ClientRequestListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        skill_id = request.query_params.get('skill')
+        country = request.query_params.get('country', '')
+        state = request.query_params.get('state', '')
+        my_requests = request.query_params.get('my_requests', '').lower() in ('1', 'true', 'yes')
+
+        qs = ClientRequest.objects.select_related('client', 'skill').prefetch_related('applications').all()
+        if my_requests:
+            qs = qs.filter(client=request.user)
+        if skill_id:
+            qs = qs.filter(skill_id=skill_id)
+        if country:
+            qs = qs.filter(country__iexact=country)
+        if state:
+            qs = qs.filter(state__iexact=state)
+        qs = qs.annotate(_applications_count=Count('applications'))
+        serializer = ClientRequestSerializer(qs[:100], many=True, context={'request': request})
+        return Response(serializer.data)
+
+
+class ClientRequestCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = ClientRequestCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        data = serializer.validated_data
+        skill_id = data.pop('skill_id')
+        try:
+            skill = ArtisanSkill.objects.get(pk=skill_id)
+        except ArtisanSkill.DoesNotExist:
+            return Response({'skill_id': 'Invalid skill.'}, status=status.HTTP_400_BAD_REQUEST)
+        client_request = ClientRequest.objects.create(
+            client=request.user,
+            skill=skill,
+            country=data['country'],
+            state=data['state'],
+            city=data['city'],
+            client_name=data['client_name'],
+            client_email=data['client_email'],
+            client_phone=data['client_phone'],
+            message=data.get('message', ''),
+        )
+        # Match artisans (same state or country), notify + email
+        suggested = list(
+            ArtisanProfile.objects.filter(skills=skill, is_active=True)
+            .filter(
+                Q(state__iexact=client_request.state)
+                | Q(country__iexact=client_request.country)
+            )
+            .exclude(user=request.user)
+            .select_related('user')
+            .prefetch_related('skills')[:15]
+        )
+        for art in suggested:
+            if art.user.email:
+                send_artisan_request_email(
+                    art.user.email,
+                    client_request.client_name,
+                    client_request.client_phone,
+                    client_request.client_email,
+                    skill.name,
+                    client_request.state,
+                    client_request.city,
+                    client_request.id,
+                )
+        out = ClientRequestSerializer(client_request, context={'request': request})
+        return Response(
+            {'request': out.data, 'suggested_artisans': ArtisanProfileSerializer(suggested, many=True).data},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ClientRequestDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        try:
+            obj = ClientRequest.objects.select_related('client', 'skill').prefetch_related('applications').get(pk=pk)
+        except ClientRequest.DoesNotExist:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        serializer = ClientRequestSerializer(obj, context={'request': request})
+        return Response(serializer.data)
+
+    def delete(self, request, pk):
+        try:
+            obj = ClientRequest.objects.get(pk=pk)
+        except ClientRequest.DoesNotExist:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if obj.client_id != request.user.id:
+            return Response({'detail': 'You can only delete your own request.'}, status=status.HTTP_403_FORBIDDEN)
+        obj.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ClientRequestApplyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            client_request = ClientRequest.objects.select_related('client', 'skill').get(pk=pk)
+        except ClientRequest.DoesNotExist:
+            return Response({'detail': 'Request not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            artisan_profile = ArtisanProfile.objects.get(user=request.user)
+        except ArtisanProfile.DoesNotExist:
+            return Response({'detail': 'You need an artisan profile to apply.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not artisan_profile.skills.filter(pk=client_request.skill_id).exists():
+            return Response({'detail': 'Your profile does not include this skill.'}, status=status.HTTP_400_BAD_REQUEST)
+        # State check: same state as request preferred
+        if artisan_profile.state and client_request.state and artisan_profile.state.lower() != client_request.state.lower():
+            return Response(
+                {'detail': 'You can only apply to requests in your state.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if ClientRequestApplication.objects.filter(client_request=client_request, artisan=request.user).exists():
+            return Response({'detail': 'You have already applied.'}, status=status.HTTP_400_BAD_REQUEST)
+        application = ClientRequestApplication.objects.create(client_request=client_request, artisan=request.user)
+        # Notify client + push + email
+        client = client_request.client
+        msg = f"{request.user.username} applied to your {client_request.skill.name} request in {client_request.city}, {client_request.state}"
+        notification = NotificationService.create(
+            client,
+            sender=request.user,
+            notification_type='artisan_application',
+            message=msg,
+            metadata={'request_id': pk},
+            push_extra={'request_id': pk},
+        )
+        if notification:
+            notification.url = f'artisan-job/{pk}'
+            notification.save(update_fields=['url'])
+        send_artisan_application_email(
+            client_request.client_email,
+            client_request.client_name,
+            request.user.username,
+            client_request.skill.name,
+            client_request.state,
+            client_request.city,
+            client_request.id,
+        )
+        return Response({'detail': 'Application submitted.', 'application_id': application.id}, status=status.HTTP_201_CREATED)
+
+
+class MatchArtisansView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        request_id = request.query_params.get('request_id')
+        if request_id:
+            try:
+                client_request = ClientRequest.objects.select_related('skill').get(pk=request_id)
+            except ClientRequest.DoesNotExist:
+                return Response({'detail': 'Request not found.'}, status=status.HTTP_404_NOT_FOUND)
+            skill = client_request.skill
+            state = client_request.state
+            country = client_request.country
+        else:
+            skill_id = request.query_params.get('skill')
+            state = request.query_params.get('state', '')
+            country = request.query_params.get('country', '')
+            if not skill_id:
+                return Response({'detail': 'Provide request_id or skill.'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                skill = ArtisanSkill.objects.get(pk=skill_id)
+            except ArtisanSkill.DoesNotExist:
+                return Response({'detail': 'Invalid skill.'}, status=status.HTTP_400_BAD_REQUEST)
+        qs = ArtisanProfile.objects.filter(skills=skill, is_active=True)
+        if state:
+            qs = qs.filter(state__iexact=state)
+        if country:
+            qs = qs.filter(country__iexact=country)
+        qs = qs.exclude(user=request.user).select_related('user').prefetch_related('skills')[:20]
+        serializer = ArtisanProfileSerializer(qs, many=True, context={'request': request})
+        return Response(serializer.data)

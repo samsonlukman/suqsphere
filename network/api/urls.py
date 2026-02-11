@@ -5,6 +5,7 @@ from network.api.market_views import *
 from network.api import market_views
 from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views, bug_report_views
 from network.api import location_views
+from network.api import artisan_views
 from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()
@@ -146,6 +147,20 @@ urlpatterns = [
     path('service-reviews/', services_views.ServiceReviewListView.as_view(), name='service-reviews'),
     path('service-reviews/<int:user_id>/', services_views.ServiceReviewListView.as_view(), name='service-reviews-user'),
     path('service-reviews/create/', services_views.ServiceReviewListView.as_view(), name='service-reviews-create'),
+    
+    # Artisans URLs (artisan profiles, client requests, match & notify)
+    path('artisan-skills/', artisan_views.ArtisanSkillListView.as_view(), name='artisan-skills'),
+    path('artisan-profile/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile'),
+    path('artisan-profile/<int:user_id>/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile-user'),
+    path('artisan-work-photos/', artisan_views.ArtisanWorkPhotoListCreateView.as_view(), name='artisan-work-photos'),
+    path('artisan-work-photos/<int:pk>/', artisan_views.ArtisanWorkPhotoDeleteView.as_view(), name='artisan-work-photo-delete'),
+    path('artisan-work-videos/', artisan_views.ArtisanWorkVideoListCreateView.as_view(), name='artisan-work-videos'),
+    path('artisan-work-videos/<int:pk>/', artisan_views.ArtisanWorkVideoDeleteView.as_view(), name='artisan-work-video-delete'),
+    path('client-requests/', artisan_views.ClientRequestListView.as_view(), name='client-requests'),
+    path('client-requests/create/', artisan_views.ClientRequestCreateView.as_view(), name='client-request-create'),
+    path('client-requests/<int:pk>/', artisan_views.ClientRequestDetailView.as_view(), name='client-request-detail'),
+    path('client-requests/<int:pk>/apply/', artisan_views.ClientRequestApplyView.as_view(), name='client-request-apply'),
+    path('artisan-match/', artisan_views.MatchArtisansView.as_view(), name='artisan-match'),
     
     # Job Board URLs
     path('job-categories/', jobs_views.JobCategoryListView.as_view(), name='job-categories'),
