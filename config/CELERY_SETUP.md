@@ -1,6 +1,50 @@
-# Celery Setup Guide for EC2
+# Celery Setup Guide for EC2 (and local development)
 
-This guide will help you set up Celery Worker and Celery Beat services on your EC2 instance.
+## Local development: run everything with one command
+
+**Problem:** Celery tasks (scheduled notifications, etc.) don't run unless you start Beat and Worker manually.
+
+**Solution (choose one):**
+
+1. **Single command (recommended)** – run Django + Celery Beat + Celery Worker together:
+   ```bash
+   # Ensure Redis is running first (e.g. redis-server)
+   python manage.py runserver_beat
+   # Optional: python manage.py runserver_beat 192.168.0.202:8000
+   ```
+   Scheduled tasks will run automatically and real-time notifications (from API) still go out via `NotificationService.create()` in the same process.
+
+2. **With plain runserver** – set env and run server; Beat + Worker auto-start (when DEBUG=True or RUN_CELERY_WITH_SERVER=1):
+   ```bash
+   set RUN_CELERY_WITH_SERVER=1   # Windows
+   # export RUN_CELERY_WITH_SERVER=1   # Linux/Mac
+   python manage.py runserver 192.168.0.202:8000
+   ```
+
+3. **Manual (three terminals)** – for debugging:
+   ```bash
+   # Terminal 1
+   python manage.py runserver 192.168.0.202:8000
+   # Terminal 2
+   celery -A project4 beat -l info
+   # Terminal 3 (Windows use -P solo)
+   celery -A project4 worker -l info -P solo
+   ```
+
+---
+
+## Notifications (push + top popup)
+
+- **When someone likes/comments/etc.,** the API calls `NotificationService.create()`, which saves the notification and **sends an Expo push** in the same request (no Celery). The user’s device must have registered a push token (done on login via `/api/save-token/`).
+- **Notification tray:** When the app is in background, the OS shows the push in the system notification tray.
+- **Top popup:** When the app is in foreground, the app shows its own in-app banner (see `InAppNotificationBanner` and `addNotificationReceivedListener` in the mobile app).
+- **Scheduled tasks** (e.g. daily AI, market update, Ramadan reminder) need Celery Beat + Worker running (see above).
+
+---
+
+# EC2 / Production setup
+
+This section will help you set up Celery Worker and Celery Beat services on your EC2 instance.
 
 ---
 

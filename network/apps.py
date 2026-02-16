@@ -5,37 +5,61 @@ import subprocess
 import sys
 
 
+def _is_windows():
+    return sys.platform == 'win32'
+
+
+def _run_celery_process(cmd, label):
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            universal_newlines=True,
+            bufsize=1,
+            shell=False,
+        )
+        for line in iter(proc.stdout.readline, ''):
+            if line:
+                print(f'[CELERY {label}] {line.rstrip()}')
+        proc.wait()
+    except Exception as e:
+        print(f'❌ [CELERY {label}] Error: {e}')
+
+
 class NetworkConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'network'
 
     def ready(self):
-        # Only start Celery Beat automatically in development (DEBUG=True)
+        # Auto-start Celery Beat + Worker when running runserver and (DEBUG or RUN_CELERY_WITH_SERVER=1)
         # Use RUN_MAIN to prevent duplicate starts in reloader
-        if os.environ.get('RUN_MAIN') == 'true':
-            from django.conf import settings
-            if settings.DEBUG and not os.environ.get('CELERY_BEAT_STARTED'):
-                # Set environment variable to prevent multiple starts
-                os.environ['CELERY_BEAT_STARTED'] = 'true'
-                
-                def start_celery_beat():
-                    """Start Celery Beat in background thread"""
-                    try:
-                        print('🔄 [AUTO-START] Starting Celery Beat for development...')
-                        process = subprocess.Popen(
-                            [sys.executable, '-m', 'celery', '-A', 'project4', 'beat', '-l', 'info'],
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT,
-                            universal_newlines=True,
-                            bufsize=1
-                        )
-                        # Stream output
-                        for line in iter(process.stdout.readline, ''):
-                            if line:
-                                print(f'[CELERY BEAT] {line.strip()}')
-                    except Exception as e:
-                        print(f'❌ [AUTO-START] Failed to start Celery Beat: {e}')
-                
-                # Start in daemon thread (will stop when main process stops)
-                beat_thread = threading.Thread(target=start_celery_beat, daemon=True)
-                beat_thread.start()
+        if os.environ.get('RUN_MAIN') != 'true':
+            return
+        if os.environ.get('CELERY_AUTO_STARTED'):
+            return
+        import sys
+        if 'runserver' not in sys.argv and 'runserver_beat' not in sys.argv:
+            return
+        from django.conf import settings
+        run_celery = settings.DEBUG or os.environ.get('RUN_CELERY_WITH_SERVER') == '1'
+        if not run_celery:
+            return
+
+        os.environ['CELERY_AUTO_STARTED'] = 'true'
+
+        def start_beat():
+            print('🔄 [AUTO-START] Starting Celery Beat...')
+            cmd = [sys.executable, '-m', 'celery', '-A', 'project4', 'beat', '-l', 'info']
+            _run_celery_process(cmd, 'BEAT')
+
+        def start_worker():
+            print('🔄 [AUTO-START] Starting Celery Worker...')
+            cmd = [sys.executable, '-m', 'celery', '-A', 'project4', 'worker', '-l', 'info']
+            if _is_windows():
+                cmd.extend(['-P', 'solo'])
+            _run_celery_process(cmd, 'WORKER')
+
+        threading.Thread(target=start_beat, daemon=True).start()
+        threading.Thread(target=start_worker, daemon=True).start()
+        print('✅ [AUTO-START] Celery Beat and Worker starting in background (notifications/tasks will run)')

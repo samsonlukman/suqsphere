@@ -28,7 +28,7 @@ TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
 
 ALLOWED_HOSTS = [
     'suqsphere.com', '10.202.37.66', '10.51.149.66', '10.32.97.66', '127.0.0.1', 
-    'www.suqsphere.com', '10.124.104.66', '10.168.29.66',
+    'www.suqsphere.com', '10.124.104.66', '10.168.29.66', '172.20.10.3',
       '192.168.0.202', '10.219.198.66', '10.219.198.66', 'localhost', '*'
 ]
 
