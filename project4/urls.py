@@ -20,6 +20,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from network.api.assetlinks_views import assetlinks_json
 from network.api.apple_app_site_association_views import apple_app_site_association
+from network.api.app_ads_views import app_ads_txt
 
 urlpatterns = [
     # Favicon / app icons (served from static; users can replace the files)
@@ -32,6 +33,9 @@ urlpatterns = [
     # iOS Universal Links verification
     path('.well-known/apple-app-site-association', apple_app_site_association, name='apple_app_site_association'),
     path('apple-app-site-association', apple_app_site_association, name='apple_app_site_association_root'),
+    # IAB app-ads.txt for ad inventory (e.g. AdMob) – must be at domain root
+    path('app-ads.txt', app_ads_txt, name='app_ads_txt'),
+    path('app-ads.txt/', app_ads_txt, name='app_ads_txt_slash'),
     path("", include("network.urls")),
     path('', include('network.routing')),
 ]

@@ -430,12 +430,13 @@ class FollowUnfollowView(APIView):
         else:
             action = "followed"
 
-            # 🔔 Send notification for new follow
+            # 🔔 Send notification for new follow (with user_id for deep link to follower's profile)
             NotificationService.create(
-                recipient=user_to_follow,   # The user being followed
-                sender=request.user,        # The follower
+                recipient=user_to_follow,
+                sender=request.user,
                 notification_type='follow',
-                message=f"{request.user.username} started following you."
+                message=f"{request.user.username} started following you.",
+                metadata={'user_id': request.user.id}
             )
 
         return Response({
@@ -547,11 +548,20 @@ class CreatePostAPIView(APIView):
                         metadata={'post_id': post.id}
                     )
             else:
-                # 🔔 Notify friends only (mutual follow)
+                # 🔔 Notify friends: Friend model + mutual follow (so "new post from a friend")
+                friend_ids_from_model = set(
+                    Friend.objects.filter(follower=request.user).values_list('following_id', flat=True)
+                ) | set(
+                    Friend.objects.filter(following=request.user).values_list('follower_id', flat=True)
+                )
                 following_ids = Follow.objects.filter(follower=request.user).values_list('following_id', flat=True)
                 followers_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
-                friends_ids = set(following_ids).intersection(set(followers_ids))
-                recipients = User.objects.filter(id__in=friends_ids).exclude(id=request.user.id)
+                mutual_follow_ids = set(following_ids).intersection(set(followers_ids))
+                friends_ids = friend_ids_from_model | mutual_follow_ids
+                already_notified = tagged_user_ids_set | mentioned_users_set
+                friends_ids -= already_notified
+                friends_ids.discard(request.user.id)
+                recipients = User.objects.filter(id__in=friends_ids)
 
                 for recipient in recipients:
                     NotificationService.create(
@@ -714,14 +724,14 @@ class CommentLikeToggleView(APIView):
             CommentLike.objects.create(user=user, comment=comment)
             liked = True
 
-            # Notify the comment author (avoid notifying self)
+            # Notify the comment author (avoid notifying self); include post_id for deep link to post
             if comment.author != user:
                 NotificationService.create(
                     recipient=comment.author,
                     sender=user,
                     notification_type='comment',
                     message=f"{user.username} liked your comment.",
-                    metadata={'comment_id': comment.id}
+                    metadata={'comment_id': comment.id, 'post_id': comment.post.id}
                 )
 
         # Update likes count

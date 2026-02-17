@@ -19,6 +19,7 @@ from network.models import (
     Conversation, ServiceProfile, ServiceSkill, ServicePortfolio, ServicePortfolioImage,
     ServiceReview
 )
+from network.notifications.service import NotificationService
 from network.api.serializers import (
     ServiceCategorySerializer, GigSerializer, GigCreateSerializer,
     GigApplicationSerializer, GigApplicationCreateSerializer,
@@ -250,13 +251,12 @@ class GigApplicationCreateView(APIView):
                 warning_message_shown=PLATFORM_POLICY_WARNING
             )
             
-            # Create notification for client
-            Notification.objects.create(
+            # Create notification for client (poster) and send push
+            NotificationService.create(
                 recipient=gig.client,
                 sender=request.user,
                 notification_type='gig_application',
                 message=f"{request.user.username} applied for your gig: {gig.title}",
-                url=f"/gigs/{gig.id}/",
                 metadata={'gig_id': gig.id, 'application_id': application.id}
             )
             
@@ -326,13 +326,12 @@ class GigApplicationAcceptView(APIView):
                 warning_message_shown=PLATFORM_POLICY_WARNING
             )
             
-            # Create notifications
-            Notification.objects.create(
+            # Notify freelancer (applicant) and send push
+            NotificationService.create(
                 recipient=application.freelancer,
                 sender=request.user,
                 notification_type='gig_accepted',
                 message=f"Your application for '{gig.title}' has been accepted!",
-                url=f"/gigs/{gig.id}/",
                 metadata={'gig_id': gig.id, 'application_id': application.id}
             )
             

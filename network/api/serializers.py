@@ -564,9 +564,31 @@ class ReviewSerializer(serializers.ModelSerializer):
         read_only_fields = ['product', 'author']
 
 class NotificationSerializer(serializers.ModelSerializer):
+    sender_username = serializers.SerializerMethodField()
+    sender_profile_pic_url = serializers.SerializerMethodField()
+
     class Meta:
         model = Notification
-        fields = '__all__'  
+        fields = [
+            'id', 'recipient', 'sender', 'sender_username', 'sender_profile_pic_url',
+            'notification_type', 'message', 'url', 'metadata', 'is_read', 'created_at',
+        ]
+
+    def get_sender_username(self, obj):
+        return obj.sender.username if obj.sender else None
+
+    def get_sender_profile_pic_url(self, obj):
+        from django.conf import settings
+        if not obj.sender:
+            return None
+        if obj.sender.profile_pics:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.sender.profile_pics.url)
+            base = getattr(settings, 'FRONTEND_URL', '') or ''
+            url = obj.sender.profile_pics.url
+            return (base.rstrip('/') + (url if url.startswith('/') else '/' + url)) if url else None
+        return getattr(settings, 'DEFAULT_AVATAR_URL', None)  
 
 class FeedbackSerializer(serializers.ModelSerializer):
     class Meta:

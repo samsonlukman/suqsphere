@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Run Django dev server (use this if `python` is not on your PATH)
+cd "$(dirname "$0")"
+exec python3 manage.py runserver "$@"

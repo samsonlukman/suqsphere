@@ -170,30 +170,26 @@ class AddProductView(APIView):
             print(f"Address Line1: {product.address_line1}")
             print("========================\n")
 
-            # Notify seller's friends: "Check out this product" with product name and image
+            # Notify ALL users (except seller): "New product posted" with product name and image
             base_url = getattr(settings, 'FRONTEND_URL', None) or 'https://suqsphere.com'
             first_img = product.images.first()
             product_image_url = None
             if first_img and first_img.image:
                 u = first_img.image.url
                 product_image_url = u if u.startswith('http') else (base_url.rstrip('/') + (u if u.startswith('/') else '/' + u))
-            following_ids = Follow.objects.filter(follower=request.user).values_list('following_id', flat=True)
-            followers_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
-            friends_ids = set(following_ids).intersection(set(followers_ids))
-            for fid in friends_ids:
-                friend = User.objects.filter(id=fid).first()
-                if friend:
-                    NotificationService.create(
-                        recipient=friend,
-                        sender=request.user,
-                        notification_type='new_product',
-                        message=f"Check out this product: {product.title}",
-                        metadata={'product_id': product.id},
-                        push_extra={
-                            'product_name': product.title,
-                            'product_image_url': product_image_url,
-                        }
-                    )
+            all_recipients = User.objects.exclude(id=request.user.id)
+            for recipient in all_recipients:
+                NotificationService.create(
+                    recipient=recipient,
+                    sender=request.user,
+                    notification_type='new_product',
+                    message=f"{request.user.username} posted a new product: {product.title}",
+                    metadata={'product_id': product.id},
+                    push_extra={
+                        'product_name': product.title,
+                        'product_image_url': product_image_url,
+                    }
+                )
 
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         print(f"\n=== SERIALIZER ERRORS ===")

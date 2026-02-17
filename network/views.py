@@ -879,14 +879,33 @@ def like_count(request):
     })
 
 from .custom_context_processors import user_connections
-@login_required
+
+
 def profile(request, user_id):
+    """Profile page; if not logged in, show share/deeplink page with OG (profile pic, name) for Facebook/WhatsApp."""
+    user = get_object_or_404(User, pk=user_id)
     if not request.user.is_authenticated:
-        return render(request, "network/error.html")
+        base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+        canonical_url = f"{base_url}/profile/{user_id}/"
+        app_url = f"suqsphere://profile/{user_id}"
+        display_name = user.get_full_name() or user.username
+        og_image_url = _absolute_media_url(request, user.profile_pics)
+        if not og_image_url:
+            og_image_url = getattr(settings, "DEFAULT_AVATAR_URL", None)
+        return render(
+            request,
+            "network/deeplink_redirect.html",
+            _deeplink_context(
+                canonical_url, app_url,
+                title=f"{display_name} on SuqSphere",
+                description=f"View {display_name}'s profile on SuqSphere.",
+                og_title=display_name,
+                og_description=f"View profile on SuqSphere — @{user.username}",
+                og_image_url=og_image_url,
+            ),
+        )
 
-    user = User.objects.get(pk=user_id)
-
-    # Get the user's own posts
+    # Get the user's own posts (user already loaded above)
 
 
 # Combine original post and shared post timestamps into a single queryset
@@ -985,28 +1004,78 @@ def chat(request, user_id=None):
     
     return render(request, "network/chat.html", context)
 
+def _deeplink_context(canonical_url, app_url, title, description, og_title=None, og_description=None, og_image_url=None):
+    base = {
+        "canonical_url": canonical_url,
+        "app_url": app_url,
+        "title": title,
+        "description": description,
+        "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+        "ios_store_url": "",
+    }
+    if og_title is not None:
+        base["og_title"] = og_title
+    if og_description is not None:
+        base["og_description"] = og_description
+    if og_image_url:
+        base["og_image_url"] = og_image_url
+    return base
+
+
+def post_link(request, post_id):
+    """Public share/deep-link for post (path: /post/<id>). Rich OG: post image + content snippet."""
+    post = get_object_or_404(Post, pk=post_id)
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+    canonical_url = f"{base_url}/post/{post_id}"
+    app_url = f"suqsphere://post/{post_id}"
+    content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
+    first_img = post.post_images.first()
+    og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None)
+    return render(
+        request,
+        "network/deeplink_redirect.html",
+        _deeplink_context(
+            canonical_url, app_url,
+            title="Post on SuqSphere",
+            description=content,
+            og_title="Post on SuqSphere",
+            og_description=content,
+            og_image_url=og_image_url,
+        ),
+    )
+
+
 def post_content(request, post_id):
     """
-    Public share/deep-link entry for a post.
+    Public share/deep-link entry for a post (path: /post_content/<id>).
 
     - If the web session is authenticated, render the legacy web post page.
-    - Otherwise, render a lightweight "Open in app" page so shared links don't show a login error.
+    - Otherwise, render a lightweight "Open in app" page with rich OG for sharing.
     """
-    canonical_url = f"https://suqsphere.com/post_content/{post_id}"
-    app_url = f"suqsphere://post_content/{post_id}"
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+    canonical_url = f"{base_url}/post_content/{post_id}"
+    app_url = f"suqsphere://post/{post_id}"
 
     if not request.user.is_authenticated:
+        try:
+            post = Post.objects.get(pk=post_id)
+            content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
+            first_img = post.post_images.first()
+            og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None)
+        except Post.DoesNotExist:
+            content = "This post opens in the SuqSphere app."
+            og_image_url = None
         return render(
             request,
             "network/deeplink_redirect.html",
-            {
-                "title": "Open Post in SuqSphere",
-                "description": "This post opens in the SuqSphere app.",
-                "canonical_url": canonical_url,
-                "app_url": app_url,
-                "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
-                "ios_store_url": "",
-            },
+            _deeplink_context(
+                canonical_url, app_url,
+                title="Open Post in SuqSphere",
+                description=content,
+                og_title="Post on SuqSphere",
+                og_description=content,
+                og_image_url=og_image_url,
+            ),
         )
 
     post = Post.objects.get(pk=post_id)
@@ -1021,16 +1090,35 @@ def post_content(request, post_id):
     )
 
 
+def _absolute_media_url(request, file_field):
+    """Build absolute URL for a FileField/ImageField for OG tags."""
+    if not file_field:
+        return None
+    url = file_field.url
+    if url.startswith("http"):
+        return url
+    base = getattr(settings, "FRONTEND_URL", "") or request.build_absolute_uri("/").rstrip("/")
+    return base + (url if url.startswith("/") else "/" + url)
+
+
 def product_link(request, product_id):
-    """Public share/deep-link entry for a marketplace product."""
-    canonical_url = f"https://suqsphere.com/product/{product_id}"
+    """Public share/deep-link entry for a marketplace product. Rich OG: image, title, description."""
+    product = get_object_or_404(Product, pk=product_id)
+    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/product/{product_id}"
     app_url = f"suqsphere://product/{product_id}"
+    first_img = product.images.first()
+    og_image_url = _absolute_media_url(request, first_img.image if first_img else None)
+    title = product.title[:70] + "…" if len(product.title) > 70 else product.title
+    desc = (product.description[:160] + "…") if product.description and len(product.description) > 160 else (product.description or "View on SuqSphere")
     return render(
         request,
         "network/deeplink_redirect.html",
         {
-            "title": "Open Product in SuqSphere",
-            "description": "This product opens in the SuqSphere app.",
+            "title": f"Open in SuqSphere — {title}",
+            "description": desc,
+            "og_title": title,
+            "og_description": desc,
+            "og_image_url": og_image_url,
             "canonical_url": canonical_url,
             "app_url": app_url,
             "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
@@ -1040,20 +1128,53 @@ def product_link(request, product_id):
 
 
 def reel_link(request, reel_id):
-    """Public share/deep-link entry for a reel."""
-    canonical_url = f"https://suqsphere.com/reels/{reel_id}"
+    """Public share/deep-link entry for a reel. Rich OG: caption; image from default (reels have video, no thumb)."""
+    reel = get_object_or_404(Reel, pk=reel_id)
+    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/reels/{reel_id}/"
     app_url = f"suqsphere://reel/{reel_id}"
+    caption = (reel.caption[:160] + "…") if reel.caption and len(reel.caption) > 160 else (reel.caption or "Watch on SuqSphere")
+    og_image_url = getattr(settings, "DEFAULT_AVATAR_URL", None)  # Reel has video, no thumbnail; use app logo
     return render(
         request,
         "network/deeplink_redirect.html",
         {
-            "title": "Open Reel in SuqSphere",
-            "description": "This reel opens in the SuqSphere app.",
+            "title": "Reel on SuqSphere",
+            "description": caption,
+            "og_title": "Reel on SuqSphere",
+            "og_description": caption,
+            "og_image_url": og_image_url,
             "canonical_url": canonical_url,
             "app_url": app_url,
             "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
             "ios_store_url": "",
         },
+    )
+
+
+def gig_link(request, gig_id):
+    """Public share/deep-link entry for a gig. Rich OG: title, description, budget."""
+    gig = get_object_or_404(Gig, pk=gig_id)
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+    canonical_url = f"{base_url}/gig/{gig_id}"
+    app_url = f"suqsphere://gig/{gig_id}"
+    title = gig.title[:70] + "…" if len(gig.title) > 70 else gig.title
+    desc = (gig.description[:160] + "…") if gig.description and len(gig.description) > 160 else (gig.description or "Gig on SuqSphere")
+    price_str = ""
+    if gig.currency:
+        price_str = f" — {gig.currency.currencyName} {gig.budget:,.0f}"
+    og_description = desc + price_str
+    og_image_url = getattr(settings, "DEFAULT_AVATAR_URL", None)
+    return render(
+        request,
+        "network/deeplink_redirect.html",
+        _deeplink_context(
+            canonical_url, app_url,
+            title=f"Gig on SuqSphere — {title}",
+            description=og_description,
+            og_title=title,
+            og_description=og_description,
+            og_image_url=og_image_url,
+        ),
     )
 
 

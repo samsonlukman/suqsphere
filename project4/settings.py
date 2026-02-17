@@ -18,6 +18,8 @@ DEBUG =  False# 🚀 Set to False in production
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
+# Default avatar for notifications when user has no profile picture (SuqSphere logo)
+DEFAULT_AVATAR_URL = f"{FRONTEND_URL}/static/landing/favicon.png"
 
 # Terminal Africa API Keys (TShip API)
 # Test keys use sandbox endpoint, live keys use api.terminal.africa
@@ -27,8 +29,8 @@ TERMINAL_AFRICA_SECRET_KEY = "sk_test_LHXN2QhwVg633t4sz5Vg2UPaYsrPTe7y"
 TERMINAL_AFRICA_BASE_URL = "https://sandbox.terminal.africa/v1"
 
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.202.37.66', '10.51.149.66', '10.32.97.66', '127.0.0.1', 
-    'www.suqsphere.com', '10.124.104.66', '10.168.29.66', '172.20.10.3',
+    'suqsphere.com', '10.47.124.38', '10.51.149.66', '10.32.97.66', '127.0.0.1', 
+    'www.suqsphere.com', '10.124.104.66', '10.168.29.66', '172.20.10.12',
       '192.168.0.202', '10.219.198.66', '10.219.198.66', 'localhost', '*'
 ]
 
