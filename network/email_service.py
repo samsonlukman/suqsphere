@@ -148,6 +148,68 @@ class EmailService:
             context=template_context,
             recipient_list=superuser_emails,
         )
+
+    @staticmethod
+    def send_payment_success_admin_notification(order):
+        """
+        Send email to all admin users (is_staff or is_superuser) when a payment is successful.
+        Includes seller name(s), buyer name, product name(s), product URL(s), price(s), location, etc.
+        """
+        from network.models import User
+
+        admin_users = User.objects.filter(
+            Q(is_staff=True) | Q(is_superuser=True),
+            is_active=True,
+        ).exclude(email__isnull=True).exclude(email='').distinct()
+        admin_emails = [u.email for u in admin_users]
+        if not admin_emails:
+            return 0
+
+        buyer = order.buyer
+        buyer_name = (buyer.get_full_name() or buyer.username) if buyer else 'Unknown'
+        buyer_email = getattr(buyer, 'email', None) or 'N/A'
+        buyer_phone = getattr(buyer, 'phone_number', None) or 'N/A'
+
+        lines = [
+            ('Order ID', str(order.id)),
+            ('Buyer', buyer_name),
+            ('Buyer Email', buyer_email),
+            ('Buyer Phone', buyer_phone),
+            ('Total Amount', f"₦{order.total_amount:,.2f}" if order.total_amount else 'N/A'),
+            ('Transaction ID', order.transaction_id or 'N/A'),
+            ('Tx Ref', order.flutterwave_tx_ref or 'N/A'),
+        ]
+
+        items = order.items.select_related('product', 'seller').all()
+        for i, oi in enumerate(items, 1):
+            prod = oi.product
+            seller = oi.seller
+            seller_name = (seller.get_full_name() or getattr(seller, 'username', 'Unknown')) if seller else 'Unknown'
+            prod_name = prod.title if prod else 'Deleted Product'
+            prod_id = prod.id if prod else 'N/A'
+            location = 'N/A'
+            if prod:
+                loc_parts = [x for x in [getattr(prod, 'city', None), getattr(prod, 'state', None), getattr(prod, 'country', None)] if x]
+                location = ', '.join(loc_parts) if loc_parts else 'N/A'
+            product_url = f"Product ID: {prod_id}"  # App deep link could be added if you have a base URL
+            lines.append((f'Item {i} - Product', prod_name))
+            lines.append((f'Item {i} - Product URL/ID', product_url))
+            lines.append((f'Item {i} - Seller', seller_name))
+            lines.append((f'Item {i} - Price', f"₦{oi.price_at_purchase * oi.quantity:,.2f} (qty {oi.quantity})"))
+            lines.append((f'Item {i} - Location', location))
+
+        additional_details = dict(lines)
+        template_context = {
+            'message': 'A payment was successfully completed. Please contact the buyer for delivery arrangement.',
+            'additional_details': additional_details,
+            'site_name': 'Suqsphere',
+        }
+        return EmailService.send_html_email(
+            subject=f"Payment Successful – Order #{order.id} – {buyer_name}",
+            template_name='emails/admin_notification.html',
+            context=template_context,
+            recipient_list=admin_emails,
+        )
     
     @staticmethod
     def send_gig_completion_admin_notification(gig):

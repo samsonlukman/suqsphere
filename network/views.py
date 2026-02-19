@@ -889,9 +889,7 @@ def profile(request, user_id):
         canonical_url = f"{base_url}/profile/{user_id}/"
         app_url = f"suqsphere://profile/{user_id}"
         display_name = user.get_full_name() or user.username
-        og_image_url = _absolute_media_url(request, user.profile_pics)
-        if not og_image_url:
-            og_image_url = getattr(settings, "DEFAULT_AVATAR_URL", None)
+        og_image_url = _absolute_media_url(request, user.profile_pics) or _default_og_image_url(request)
         return render(
             request,
             "network/deeplink_redirect.html",
@@ -1030,7 +1028,7 @@ def post_link(request, post_id):
     app_url = f"suqsphere://post/{post_id}"
     content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
     first_img = post.post_images.first()
-    og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None)
+    og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None) or _default_og_image_url(request)
     return render(
         request,
         "network/deeplink_redirect.html",
@@ -1061,10 +1059,10 @@ def post_content(request, post_id):
             post = Post.objects.get(pk=post_id)
             content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
             first_img = post.post_images.first()
-            og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None)
+            og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None) or _default_og_image_url(request)
         except Post.DoesNotExist:
             content = "This post opens in the SuqSphere app."
-            og_image_url = None
+            og_image_url = _default_og_image_url(request)
         return render(
             request,
             "network/deeplink_redirect.html",
@@ -1091,14 +1089,20 @@ def post_content(request, post_id):
 
 
 def _absolute_media_url(request, file_field):
-    """Build absolute URL for a FileField/ImageField for OG tags."""
+    """Build absolute URL for a FileField/ImageField for OG tags. Uses request host so Facebook/WhatsApp can fetch the image from the same origin as the page."""
     if not file_field:
         return None
     url = file_field.url
     if url.startswith("http"):
         return url
-    base = getattr(settings, "FRONTEND_URL", "") or request.build_absolute_uri("/").rstrip("/")
+    base = request.build_absolute_uri("/").rstrip("/")
     return base + (url if url.startswith("/") else "/" + url)
+
+
+def _default_og_image_url(request):
+    """Fallback OG image (e.g. for reels/gigs or when content has no image). Same-origin so crawlers can fetch it."""
+    base = request.build_absolute_uri("/").rstrip("/")
+    return base + "/static/landing/favicon.png"
 
 
 def product_link(request, product_id):
@@ -1107,7 +1111,7 @@ def product_link(request, product_id):
     canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/product/{product_id}"
     app_url = f"suqsphere://product/{product_id}"
     first_img = product.images.first()
-    og_image_url = _absolute_media_url(request, first_img.image if first_img else None)
+    og_image_url = _absolute_media_url(request, first_img.image if first_img else None) or _default_og_image_url(request)
     title = product.title[:70] + "…" if len(product.title) > 70 else product.title
     desc = (product.description[:160] + "…") if product.description and len(product.description) > 160 else (product.description or "View on SuqSphere")
     return render(
@@ -1133,7 +1137,7 @@ def reel_link(request, reel_id):
     canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/reels/{reel_id}/"
     app_url = f"suqsphere://reel/{reel_id}"
     caption = (reel.caption[:160] + "…") if reel.caption and len(reel.caption) > 160 else (reel.caption or "Watch on SuqSphere")
-    og_image_url = getattr(settings, "DEFAULT_AVATAR_URL", None)  # Reel has video, no thumbnail; use app logo
+    og_image_url = _default_og_image_url(request)
     return render(
         request,
         "network/deeplink_redirect.html",
@@ -1163,7 +1167,7 @@ def gig_link(request, gig_id):
     if gig.currency:
         price_str = f" — {gig.currency.currencyName} {gig.budget:,.0f}"
     og_description = desc + price_str
-    og_image_url = getattr(settings, "DEFAULT_AVATAR_URL", None)
+    og_image_url = _default_og_image_url(request)
     return render(
         request,
         "network/deeplink_redirect.html",
