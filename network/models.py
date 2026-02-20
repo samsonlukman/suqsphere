@@ -243,7 +243,9 @@ class Reel(models.Model):
     caption = models.TextField(blank=True, max_length=5000)
     timestamp = models.DateTimeField(auto_now_add=True)
     duration = models.FloatField(help_text="Video duration in seconds", null=True, blank=True)
-    
+    view_count = models.PositiveIntegerField(default=0)
+    share_count = models.PositiveIntegerField(default=0)
+
     class Meta:
         ordering = ['-timestamp']
     

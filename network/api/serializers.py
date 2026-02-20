@@ -241,9 +241,10 @@ class ReelSerializer(serializers.ModelSerializer):
         model = Reel
         fields = [
             'id', 'user', 'video', 'caption', 'timestamp', 'duration',
-            'total_likes', 'total_comments', 'liked_by_me', 'comments'
+            'total_likes', 'total_comments', 'liked_by_me', 'comments',
+            'view_count', 'share_count',
         ]
-        read_only_fields = ['user', 'timestamp', 'total_likes', 'total_comments', 'liked_by_me']
+        read_only_fields = ['user', 'timestamp', 'total_likes', 'total_comments', 'liked_by_me', 'view_count', 'share_count']
 
     def get_video(self, obj):
         if obj.video:

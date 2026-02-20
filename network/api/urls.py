@@ -62,6 +62,8 @@ urlpatterns = [
     path('reels/', ReelListCreateView.as_view(), name='api_reels-list-create'),
     path('reels/<int:pk>/', ReelDetailView.as_view(), name='api_reel-detail'),
     path('reels/<int:reel_id>/like/', ReelLikeToggleView.as_view(), name='api_reel-like-toggle'),
+    path('reels/<int:reel_id>/record-view/', ReelRecordViewView.as_view(), name='api_reel-record-view'),
+    path('reels/<int:reel_id>/record-share/', ReelRecordShareView.as_view(), name='api_reel-record-share'),
     path('reels/comments/', ReelCommentListCreateView.as_view(), name='api_reel-comments-list-create'),
     path('users/<int:user_id>/reels/', UserReelsView.as_view(), name='api_user-reels'),
 

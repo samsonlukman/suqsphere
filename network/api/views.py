@@ -1136,6 +1136,30 @@ class ReelDetailView(RetrieveAPIView):
         return Response(serializer.data)
 
 
+class ReelRecordViewView(APIView):
+    """Record one view when a user sees a reel. No auth required."""
+    permission_classes = [AllowAny]
+
+    def post(self, request, reel_id):
+        updated = Reel.objects.filter(pk=reel_id).update(view_count=F('view_count') + 1)
+        if not updated:
+            return Response({"error": "Reel not found."}, status=status.HTTP_404_NOT_FOUND)
+        reel = Reel.objects.get(pk=reel_id)
+        return Response({"view_count": reel.view_count}, status=status.HTTP_200_OK)
+
+
+class ReelRecordShareView(APIView):
+    """Record one share when a user taps share. No auth required."""
+    permission_classes = [AllowAny]
+
+    def post(self, request, reel_id):
+        updated = Reel.objects.filter(pk=reel_id).update(share_count=F('share_count') + 1)
+        if not updated:
+            return Response({"error": "Reel not found."}, status=status.HTTP_404_NOT_FOUND)
+        reel = Reel.objects.get(pk=reel_id)
+        return Response({"share_count": reel.share_count}, status=status.HTTP_200_OK)
+
+
 class ReelLikeToggleView(APIView):
     permission_classes = [IsAuthenticated]
 

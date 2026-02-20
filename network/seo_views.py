@@ -6,14 +6,23 @@ from django.http import HttpResponse
 
 def robots_txt(_request):
     """
-    Allow indexing of the homepage only.
-    Everything else is disallowed (web app is locked down).
+    Allow indexing of the homepage only for general crawlers.
+    Allow AdMob/Google crawlers to access app-ads.txt for verification.
     """
     content = "\n".join(
         [
+            "# Allow Google AdMob / app-ads.txt crawlers",
+            "User-agent: Google-adstxt",
+            "Disallow:",
+            "",
+            "User-agent: Mediapartners-Google",
+            "Disallow:",
+            "",
             "User-agent: *",
             "Allow: /$",
+            "Allow: /app-ads.txt",
             "Disallow: /",
+            "",
             "Sitemap: https://suqsphere.com/sitemap.xml",
             "",
         ]
