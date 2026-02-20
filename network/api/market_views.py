@@ -148,27 +148,10 @@ class AddProductView(APIView):
                 {'error': 'Marketplace features are currently only available to users in Nigeria. We are working on expanding to other countries soon.'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
-        # Debug: Log request data
-        print("\n=== ADD PRODUCT REQUEST ===")
-        print(f"Request data keys: {request.data.keys()}")
-        print(f"Country: {request.data.get('country')}")
-        print(f"City: {request.data.get('city')}")
-        print(f"Address Line1: {request.data.get('address_line1')}")
-        print(f"Address Line2: {request.data.get('address_line2')}")
-        print(f"Postal Code: {request.data.get('postal_code')}")
-        print("===========================\n")
-        
-        # The serializer needs the request context to access uploaded files
+
         serializer = ProductSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
-            product = serializer.save()  # The custom create method will be called here
-            print(f"\n=== PRODUCT CREATED ===")
-            print(f"Product ID: {product.id}")
-            print(f"Country: {product.country}")
-            print(f"City: {product.city}")
-            print(f"Address Line1: {product.address_line1}")
-            print("========================\n")
+            product = serializer.save()
 
             # Notify ALL users (except seller): "New product posted" with product name and image
             base_url = getattr(settings, 'FRONTEND_URL', None) or 'https://suqsphere.com'
@@ -192,9 +175,6 @@ class AddProductView(APIView):
                 )
 
             return Response(serializer.data, status=status.HTTP_201_CREATED)
-        print(f"\n=== SERIALIZER ERRORS ===")
-        print(serializer.errors)
-        print("==========================\n")
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
 class ProductDeleteView(generics.DestroyAPIView):

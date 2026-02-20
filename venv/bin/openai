@@ -1,4 +1,4 @@
-#!/home/ubuntu/suqsphere/venv/bin/python3
+#!/Users/apple/suqproject/suqsphere/venv/bin/python3.14
 import sys
 from openai.cli import main
 if __name__ == '__main__':

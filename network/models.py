@@ -240,6 +240,7 @@ class CommentLike(models.Model):
 class Reel(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="user_reels")
     video = models.FileField(upload_to='reels/videos/')
+    thumbnail = models.ImageField(upload_to='reels/thumbnails/', null=True, blank=True, help_text="Auto-generated from video for OG and grids")
     caption = models.TextField(blank=True, max_length=5000)
     timestamp = models.DateTimeField(auto_now_add=True)
     duration = models.FloatField(help_text="Video duration in seconds", null=True, blank=True)

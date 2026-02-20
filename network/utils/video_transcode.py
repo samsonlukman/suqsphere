@@ -128,3 +128,47 @@ def transcode_to_max_720p(path: str) -> bool:
         return False
 
 
+def generate_reel_thumbnail(video_path: str, output_path: str, at_seconds: float = 1.0) -> bool:
+    """
+    Extract a single frame from the video at `at_seconds` and save as JPEG to `output_path`.
+    Uses ffmpeg. Returns True on success, False otherwise (e.g. ffmpeg missing or failure).
+    """
+    if not video_path or not os.path.exists(video_path):
+        return False
+    ffmpeg = _which("ffmpeg")
+    if not ffmpeg:
+        return False
+    out_dir = os.path.dirname(output_path)
+    if out_dir and not os.path.isdir(out_dir):
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+        except OSError:
+            return False
+    try:
+        subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-ss",
+                str(at_seconds),
+                "-i",
+                video_path,
+                "-vframes",
+                "1",
+                "-q:v",
+                "2",
+                "-f",
+                "image2",
+                output_path,
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=30,
+        )
+        return os.path.exists(output_path)
+    except Exception:
+        return False
+
+

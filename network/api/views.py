@@ -1,5 +1,6 @@
-from django.db.models import F, ExpressionWrapper, DateTimeField, Value
+import os
 from datetime import datetime
+from django.db.models import F, ExpressionWrapper, DateTimeField, Value
 from django.db.models.functions import Coalesce
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.db import IntegrityError, transaction
@@ -41,7 +42,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
 from network.models import *
-from network.utils.video_transcode import transcode_to_max_720p
+from network.utils.video_transcode import transcode_to_max_720p, generate_reel_thumbnail
 from .serializers import *
 from django.contrib.auth import get_user_model
 from django.contrib.auth import login, logout
@@ -1100,6 +1101,23 @@ class ReelListCreateView(APIView):
                 # Never fail the upload because of optimization
                 pass
 
+            # Auto-generate thumbnail from video for OG and grids (fail-safe: upload still succeeds if this fails).
+            try:
+                if reel.video and hasattr(reel.video, "path") and os.path.exists(reel.video.path):
+                    import tempfile
+                    from django.core.files import File
+                    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+                        tmp_path = tmp.name
+                    try:
+                        if generate_reel_thumbnail(reel.video.path, tmp_path, at_seconds=1.0):
+                            with open(tmp_path, "rb") as f:
+                                reel.thumbnail.save(f"reel_{reel.id}_thumb.jpg", File(f), save=True)
+                    finally:
+                        if os.path.exists(tmp_path):
+                            os.unlink(tmp_path)
+            except Exception:
+                pass
+
             serializer = ReelSerializer(reel, context={'request': request})
             return Response(serializer.data, status=status.HTTP_201_CREATED)
 
@@ -1136,9 +1154,11 @@ class ReelDetailView(RetrieveAPIView):
         return Response(serializer.data)
 
 
+@method_decorator(csrf_exempt, name='dispatch')
 class ReelRecordViewView(APIView):
     """Record one view when a user sees a reel. No auth required."""
     permission_classes = [AllowAny]
+    authentication_classes = []  # Avoid SessionAuthentication so POST works without CSRF (e.g. from app)
 
     def post(self, request, reel_id):
         updated = Reel.objects.filter(pk=reel_id).update(view_count=F('view_count') + 1)
@@ -1148,9 +1168,11 @@ class ReelRecordViewView(APIView):
         return Response({"view_count": reel.view_count}, status=status.HTTP_200_OK)
 
 
+@method_decorator(csrf_exempt, name='dispatch')
 class ReelRecordShareView(APIView):
     """Record one share when a user taps share. No auth required."""
     permission_classes = [AllowAny]
+    authentication_classes = []  # Avoid SessionAuthentication so POST works without CSRF (e.g. from app)
 
     def post(self, request, reel_id):
         updated = Reel.objects.filter(pk=reel_id).update(share_count=F('share_count') + 1)

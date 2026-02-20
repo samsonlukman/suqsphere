@@ -232,6 +232,7 @@ class ReelCommentSerializer(serializers.ModelSerializer):
 class ReelSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
     video = serializers.SerializerMethodField()
+    thumbnail = serializers.SerializerMethodField()
     total_likes = serializers.SerializerMethodField()
     total_comments = serializers.SerializerMethodField()
     liked_by_me = serializers.SerializerMethodField()
@@ -240,7 +241,7 @@ class ReelSerializer(serializers.ModelSerializer):
     class Meta:
         model = Reel
         fields = [
-            'id', 'user', 'video', 'caption', 'timestamp', 'duration',
+            'id', 'user', 'video', 'thumbnail', 'caption', 'timestamp', 'duration',
             'total_likes', 'total_comments', 'liked_by_me', 'comments',
             'view_count', 'share_count',
         ]
@@ -280,6 +281,26 @@ class ReelSerializer(serializers.ModelSerializer):
                     video_url = video_path
             
             return video_url
+        return None
+
+    def get_thumbnail(self, obj):
+        if obj.thumbnail:
+            request = self.context.get('request')
+            from django.conf import settings
+            url = obj.thumbnail.url
+            if url.startswith(('http://', 'https://')):
+                return url
+            if request:
+                return request.build_absolute_uri(url)
+            if getattr(settings, 'MEDIA_URL_FULL', None):
+                clean_path = url.lstrip('/')
+                if clean_path.startswith('media/'):
+                    clean_path = clean_path[6:]
+                return f"{settings.MEDIA_URL_FULL.rstrip('/')}/{clean_path}"
+            if getattr(settings, 'FRONTEND_URL', None):
+                clean_path = url.lstrip('/')
+                return f"{settings.FRONTEND_URL.rstrip('/')}/{clean_path}"
+            return url
         return None
 
     def get_total_likes(self, obj):
@@ -479,13 +500,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
         for image_file in images_data:
             MarketImage.objects.create(product=product, image=image_file)
-        
-        print(f"\n✅ Product created with address:")
-        print(f"   Country: {product.country}")
-        print(f"   City: {product.city}")
-        print(f"   Address Line1: {product.address_line1}")
-        print(f"   State: {product.state}\n")
-            
+
         return product
 
 class MarketCommentSerializer(serializers.ModelSerializer):

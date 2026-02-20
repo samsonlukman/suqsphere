@@ -1132,12 +1132,12 @@ def product_link(request, product_id):
 
 
 def reel_link(request, reel_id):
-    """Public share/deep-link entry for a reel. Rich OG: caption; image from default (reels have video, no thumb)."""
+    """Public share/deep-link entry for a reel. Rich OG: caption; image from reel thumbnail when available."""
     reel = get_object_or_404(Reel, pk=reel_id)
     canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/reels/{reel_id}/"
     app_url = f"suqsphere://reel/{reel_id}"
     caption = (reel.caption[:160] + "…") if reel.caption and len(reel.caption) > 160 else (reel.caption or "Watch on SuqSphere")
-    og_image_url = _default_og_image_url(request)
+    og_image_url = _absolute_media_url(request, reel.thumbnail) or _default_og_image_url(request)
     return render(
         request,
         "network/deeplink_redirect.html",
