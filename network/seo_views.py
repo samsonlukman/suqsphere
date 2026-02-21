@@ -5,28 +5,11 @@ from django.http import HttpResponse
 
 
 def robots_txt(_request):
-    """
-    Allow indexing of the homepage only for general crawlers.
-    Do NOT use Disallow: / so that app-ads.txt can be crawled (required by AdMob).
-    """
+    """Serve robots.txt: allow all crawlers, include sitemap."""
     content = "\n".join(
         [
-            "# AdMob/app-ads.txt: these user-agents must be able to crawl /app-ads.txt",
-            "User-agent: Google-adstxt",
-            "Allow: /app-ads.txt",
-            "Disallow:",
-            "",
-            "User-agent: Mediapartners-Google",
-            "Allow: /app-ads.txt",
-            "Disallow:",
-            "",
-            "# General crawlers: allow homepage and app-ads.txt; disallow app/api/admin",
             "User-agent: *",
-            "Allow: /app-ads.txt",
-            "Allow: /$",
-            "Disallow: /app/",
-            "Disallow: /admin/",
-            "Disallow: /api/",
+            "Allow: /",
             "",
             "Sitemap: https://suqsphere.com/sitemap.xml",
             "",
