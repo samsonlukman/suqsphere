@@ -1,5 +1,8 @@
+import logging
 import os
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 from django.db.models import F, ExpressionWrapper, DateTimeField, Value
 from django.db.models.functions import Coalesce
 from django.contrib.auth import authenticate, login, logout, get_user_model
@@ -1049,6 +1052,13 @@ class ReelListCreateView(APIView):
     @transaction.atomic
     def post(self, request):
         """Create a new reel (authenticated only)."""
+        # Log request URL so you can see whether frontend is hitting dev or production
+        try:
+            url = request.build_absolute_uri()
+        except Exception:
+            url = request.get_raw_uri() if hasattr(request, 'get_raw_uri') else str(request.path)
+        logger.info("Reel upload request URL: %s", url)
+
         if not request.user.is_authenticated:
             return Response({"error": "Authentication required to create a reel."}, status=status.HTTP_401_UNAUTHORIZED)
         try:
@@ -2049,15 +2059,22 @@ def get_csrf_token(request):
     return JsonResponse({'csrf_token': csrf_token})
 
 class LoginView(ObtainAuthToken):
+    """Allow login with username or email; resolve email to username before auth."""
+
     def post(self, request, *args, **kwargs):
-        serializer = self.serializer_class(data=request.data, context={'request': request})
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        login_value = (data.get('username') or '').strip()
+        if login_value and '@' in login_value:
+            try:
+                user_by_email = User.objects.get(email__iexact=login_value)
+                data['username'] = user_by_email.username
+            except User.DoesNotExist:
+                pass  # Let the serializer fail with invalid credentials
+        serializer = self.serializer_class(data=data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data['user']
-        
-        # Use Django's built-in login function to set the session
-        login(request, user)
 
-        # We can still get or create a token for future requests, if needed
+        login(request, user)
         token, created = Token.objects.get_or_create(user=user)
         user_serializer = UserSerializer(user)
 

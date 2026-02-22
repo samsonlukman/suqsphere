@@ -23,6 +23,7 @@ from rest_framework.permissions import AllowAny
 from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
+from django.utils import timezone
 # Ensure Product, ProductSerializer are imported from their respective locations
 from django.db.models import Q
 from rest_framework import generics
@@ -538,6 +539,7 @@ def manual_checkout(request):
     finally:
         print("=== MANUAL CHECKOUT ENDED ===\n")
 
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def initialize_payment(request):
@@ -553,9 +555,10 @@ def initialize_payment(request):
         user = request.user
         data = request.data
         total = Decimal(data.get('total', '0'))
-        # Optional: update buyer contact if missing and provided
-        buyer_email = (data.get('buyer_email') or '').strip()
-        buyer_phone = (data.get('buyer_phone') or '').strip()
+
+        # Use submitted email/phone or fall back to user's stored values
+        buyer_email = (data.get('buyer_email') or data.get('email') or getattr(user, 'email', '') or '').strip()
+        buyer_phone = (data.get('buyer_phone') or data.get('phone') or getattr(user, 'phone_number', '') or '').strip()
         if buyer_email and (not getattr(user, 'email', None) or not user.email):
             user.email = buyer_email
             user.save(update_fields=['email'])
@@ -576,9 +579,9 @@ def initialize_payment(request):
             "currency": "NGN",
             "redirect_url": "suqsphere://payment-success",
             "customer": {
-                "email": user.email or "buyer@suqsphere.com",
+                "email": buyer_email or user.email or "buyer@suqsphere.com",
                 "name": user.get_full_name() or user.username,
-                "phone_number": getattr(user, "phone_number", None) or "",
+                "phone_number": buyer_phone or getattr(user, "phone_number", None) or "",
             },
             "customizations": {
                 "title": "Suqsphere Purchase",

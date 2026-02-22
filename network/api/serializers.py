@@ -1,8 +1,20 @@
 from rest_framework import serializers
 from network.models import *
+from django.conf import settings as django_settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+
+
+def _ensure_media_https(url):
+    """Force https for media URLs on production domain (e.g. suqsphere.com)."""
+    if not url or not isinstance(url, str) or not url.startswith('http://'):
+        return url
+    host = getattr(django_settings, 'FRONTEND_URL', '') or 'https://suqsphere.com'
+    domain = host.replace('https://', '').replace('http://', '').rstrip('/').split('/')[0]
+    if domain and domain in url:
+        return 'https://' + url[7:]
+    return url
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -13,18 +25,17 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
-            'id', 'first_name', 'last_name', 'username', 'profile_pics', 'about', 
+            'id', 'first_name', 'last_name', 'username', 'email', 'profile_pics', 'about',
             'phone_number', 'date_joined', 'state', 'state_display', 'country',
-            'verified', 'verified_at', 'verification_level', 'verification_level_display'
+            'verified', 'verified_at', 'verification_level', 'verification_level_display',
         ]
     
     def get_profile_pics(self, obj):
         if obj.profile_pics:
             request = self.context.get('request')
             if request:
-                # Return absolute URL if request context is available
-                return request.build_absolute_uri(obj.profile_pics.url)
-            # Otherwise return relative URL
+                url = request.build_absolute_uri(obj.profile_pics.url)
+                return _ensure_media_https(url)
             return obj.profile_pics.url
         return None
 
@@ -255,15 +266,14 @@ class ReelSerializer(serializers.ModelSerializer):
             # Get the video file URL (relative path like /media/reels/videos/file.mp4)
             video_path = obj.video.url
             
-            # If it's already an absolute URL, return it
+            # If it's already an absolute URL, return it (force https for production domain)
             if video_path.startswith(('http://', 'https://')):
-                return video_path
+                return _ensure_media_https(video_path)
             
             # Build absolute URL
             if request:
-                # Use request to build absolute URI (works in both dev and prod)
-                # This handles proxies and different domains correctly
                 video_url = request.build_absolute_uri(video_path)
+                video_url = _ensure_media_https(video_url)
             elif settings.MEDIA_URL_FULL:
                 # Fallback: use settings in production when request is not available
                 # Remove leading slash and MEDIA_URL prefix if present
@@ -277,10 +287,9 @@ class ReelSerializer(serializers.ModelSerializer):
                     clean_path = video_path.lstrip('/')
                     video_url = f"{settings.FRONTEND_URL.rstrip('/')}/{clean_path}"
                 else:
-                    # Return relative URL as fallback
                     video_url = video_path
             
-            return video_url
+            return _ensure_media_https(video_url)
         return None
 
     def get_thumbnail(self, obj):
@@ -289,17 +298,17 @@ class ReelSerializer(serializers.ModelSerializer):
             from django.conf import settings
             url = obj.thumbnail.url
             if url.startswith(('http://', 'https://')):
-                return url
+                return _ensure_media_https(url)
             if request:
-                return request.build_absolute_uri(url)
+                return _ensure_media_https(request.build_absolute_uri(url))
             if getattr(settings, 'MEDIA_URL_FULL', None):
                 clean_path = url.lstrip('/')
                 if clean_path.startswith('media/'):
                     clean_path = clean_path[6:]
-                return f"{settings.MEDIA_URL_FULL.rstrip('/')}/{clean_path}"
+                return _ensure_media_https(f"{settings.MEDIA_URL_FULL.rstrip('/')}/{clean_path}")
             if getattr(settings, 'FRONTEND_URL', None):
                 clean_path = url.lstrip('/')
-                return f"{settings.FRONTEND_URL.rstrip('/')}/{clean_path}"
+                return _ensure_media_https(f"{settings.FRONTEND_URL.rstrip('/')}/{clean_path}")
             return url
         return None
 
