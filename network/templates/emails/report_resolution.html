@@ -1,0 +1,9 @@
+{% extends "emails/base.html" %}
+{% block title %}Report update — Suqsphere{% endblock %}
+{% block content %}
+<h2 style="color:#654321;">Update on your report</h2>
+<p>Thank you for helping keep Suqsphere safe.</p>
+<p><strong>Our decision:</strong></p>
+<p>{{ message }}</p>
+<p style="color:#666;font-size:14px;">Report reference #{{ report.id }}</p>
+{% endblock %}

@@ -92,6 +92,7 @@ class ReelAdmin(admin.ModelAdmin):
     total_comments.short_description = 'Comments'
 
 admin.site.register(ReelLike)
+admin.site.register(ReelView)
 admin.site.register(ReelComment)
 
 admin.site.register(Group)
@@ -157,14 +158,14 @@ class OrderItemInline(admin.TabularInline):
 # These classes customize the list view and detail view of each model.
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ('id', 'buyer', 'status', 'total_amount', 'created_at', 'delivery_type')
+    list_display = ('id', 'buyer', 'state', 'status', 'total_amount', 'created_at', 'delivery_type')
     list_filter = ('status', 'created_at', 'order_currency')
     search_fields = ('buyer__username', 'flutterwave_tx_ref', 'delivery_type')
     inlines = [OrderItemInline]
     readonly_fields = ('created_at',)
     fieldsets = (
         ('Order Details', {
-            'fields': ('buyer', 'status', 'total_amount', 'order_currency', 'flutterwave_tx_ref', 'delivery_type')
+            'fields': ('buyer', 'state', 'status', 'total_amount', 'order_currency', 'flutterwave_tx_ref', 'delivery_type')
         }),
         ('Timestamps', {
             'fields': ('created_at',)
@@ -329,6 +330,122 @@ admin.site.register(CampaignUpdateImage)
 admin.site.register(CampaignComment)
 admin.site.register(CampaignReport)
 admin.site.register(CampaignAdminAction)
+
+def _soft_remove_reported_content(report):
+    from network.models import Post, Reel, Product, Review, ServiceReview
+    if report.post_id:
+        Post.objects.filter(pk=report.post_id).update(moderation_removed=True)
+    if report.reel_id:
+        Reel.objects.filter(pk=report.reel_id).update(moderation_removed=True)
+    if report.product_id:
+        Product.objects.filter(pk=report.product_id).update(moderation_removed=True)
+    if report.product_review_id:
+        Review.objects.filter(pk=report.product_review_id).update(moderation_removed=True)
+    if report.service_review_id:
+        ServiceReview.objects.filter(pk=report.service_review_id).update(moderation_removed=True)
+
+
+@admin.register(ContentReport)
+class ContentReportAdmin(admin.ModelAdmin):
+    list_display = ('id', 'reporter', 'reported_user', 'category', 'status', 'created_at')
+    list_filter = ('status', 'category', 'created_at')
+    search_fields = ('reporter__username', 'reported_user__username', 'description')
+    readonly_fields = ('created_at', 'updated_at', 'reporter', 'reported_user')
+    fieldsets = (
+        (None, {
+            'fields': ('reporter', 'reported_user', 'category', 'description'),
+        }),
+        ('Resolution (shown to reporter in app + email)', {
+            'fields': ('status', 'resolution_message', 'resolved_at'),
+            'description': (
+                'When you set a resolution message and move status away from “Pending review”, '
+                'the reporter is notified (in-app + email) if this is the first resolution for this report.'
+            ),
+        }),
+        ('Timestamps', {'fields': ('created_at', 'updated_at')}),
+    )
+
+    actions = ['action_remove_content', 'action_no_violation', 'action_deactivate_author']
+
+    def save_model(self, request, obj, form, change):
+        prev = None
+        if change:
+            try:
+                prev = ContentReport.objects.get(pk=obj.pk)
+            except ContentReport.DoesNotExist:
+                prev = None
+        super().save_model(request, obj, form, change)
+        if not change or prev is None:
+            return
+        # First time moving out of pending with a message (manual save on change form — bulk actions call notify themselves).
+        became_resolved = (
+            obj.status != 'pending'
+            and (obj.resolution_message or '').strip()
+            and (
+                prev.status == 'pending'
+                or not (prev.resolution_message or '').strip()
+            )
+        )
+        if became_resolved:
+            from network.api.moderation_views import notify_report_resolution
+
+            notify_report_resolution(obj)
+
+    @admin.action(description='Remove reported content + mark resolved (email reporter)')
+    def action_remove_content(self, request, queryset):
+        from django.utils import timezone
+        from network.api.moderation_views import notify_report_resolution
+
+        for r in queryset:
+            _soft_remove_reported_content(r)
+            r.status = 'removed'
+            r.resolution_message = r.resolution_message or (
+                'We reviewed your report and removed the content for violating our policies.'
+            )
+            r.resolved_at = timezone.now()
+            r.save(update_fields=['status', 'resolution_message', 'resolved_at', 'updated_at'])
+            notify_report_resolution(r)
+
+    @admin.action(description='Mark no violation + notify reporter')
+    def action_no_violation(self, request, queryset):
+        from django.utils import timezone
+        from network.api.moderation_views import notify_report_resolution
+
+        for r in queryset:
+            r.status = 'no_violation'
+            r.resolution_message = r.resolution_message or (
+                'We reviewed your report and did not find a policy violation.'
+            )
+            r.resolved_at = timezone.now()
+            r.save(update_fields=['status', 'resolution_message', 'resolved_at', 'updated_at'])
+            notify_report_resolution(r)
+
+    @admin.action(description='Deactivate reported user account (eject)')
+    def action_deactivate_author(self, request, queryset):
+        from django.utils import timezone
+        from network.api.moderation_views import notify_report_resolution
+
+        for r in queryset:
+            u = r.reported_user
+            if u and u.is_superuser:
+                continue
+            if u:
+                u.is_active = False
+                u.save(update_fields=['is_active'])
+            r.status = 'user_removed'
+            r.resolution_message = r.resolution_message or (
+                'We took action on the account you reported.'
+            )
+            r.resolved_at = timezone.now()
+            r.save(update_fields=['status', 'resolution_message', 'resolved_at', 'updated_at'])
+            notify_report_resolution(r)
+
+
+@admin.register(UserBlock)
+class UserBlockAdmin(admin.ModelAdmin):
+    list_display = ('id', 'blocker', 'blocked', 'created_at')
+    search_fields = ('blocker__username', 'blocked__username')
+
 
 #AIFEEDBACK
 @admin.register(Feedback)

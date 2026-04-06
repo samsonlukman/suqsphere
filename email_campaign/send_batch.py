@@ -7,6 +7,9 @@ CSV must have a header row with column: email
 Usage (from suqsphere-backend/):
   python email_campaign/send_batch.py --batch 1 --subject "We miss you on SuqSphere"
   python email_campaign/send_batch.py --batch 1 --subject "We miss you on SuqSphere" --confirm
+
+  Downtime notice (AWS / service issue):
+  python email_campaign/send_batch.py --batch 1 --downtime --subject "SuqSphere: Service update – we're on it" --confirm
 """
 
 import argparse
@@ -20,6 +23,17 @@ from typing import List, Optional
 PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
 SCRIPT_DIR = Path(__file__).resolve().parent
 SENDER_DISPLAY_NAME = "Suqsphere"
+
+# Preset message for AWS/service downtime notice
+DOWNTIME_MESSAGE = """Hello,
+
+We're currently experiencing downtime due to an issue on AWS's side.
+
+We're working on it and monitoring the situation. Service will be restored once AWS resolves the issue.
+
+We apologize for the inconvenience and thank you for your patience.
+
+SuqSphere Team"""
 
 
 def setup_django() -> None:
@@ -37,18 +51,30 @@ def _find_project_root() -> Path:
 
 def find_batch_file(batch_number: int) -> Path:
     """
-    Supports:
-      - batches/batch_1.csv
-      - batches/batch_001.csv
+    Looks for batch_1.csv or batch_001.csv in (first that exists):
+      - email_campaign/batches/
+      - email_campaign/out/batches/
+      - project_root/batches/   (where split_into_batches.py writes when run from project root)
     """
-    base = SCRIPT_DIR / "batches"
-    p1 = base / f"batch_{batch_number}.csv"
-    p2 = base / f"batch_{batch_number:03d}.csv"
-    if p1.exists():
-        return p1
-    if p2.exists():
-        return p2
-    raise FileNotFoundError(f"Batch file not found. Tried: {p1} and {p2}")
+    candidates = [
+        SCRIPT_DIR / "batches",
+        SCRIPT_DIR / "out" / "batches",
+        _find_project_root() / "batches",
+    ]
+    for base in candidates:
+        p1 = base / f"batch_{batch_number}.csv"
+        p2 = base / f"batch_{batch_number:03d}.csv"
+        if p1.exists():
+            return p1
+        if p2.exists():
+            return p2
+    raise FileNotFoundError(
+        f"Batch file not found for batch {batch_number}. Tried in:\n"
+        f"  - {SCRIPT_DIR / 'batches'}\n"
+        f"  - {SCRIPT_DIR / 'out' / 'batches'}\n"
+        f"  - {_find_project_root() / 'batches'}\n"
+        "Create a CSV with header 'email' and name it batch_1.csv (or run split_into_batches.py first)."
+    )
 
 
 def load_recipients(batch_file: Path) -> List[str]:
@@ -158,11 +184,19 @@ def main() -> None:
         help="Message body (plain text).",
     )
     parser.add_argument(
+        "--downtime",
+        action="store_true",
+        help="Use preset message: downtime due to AWS, we're working on it, service restored when AWS is fixed.",
+    )
+    parser.add_argument(
         "--confirm",
         action="store_true",
         help="Actually send the email. If omitted, runs dry-run (no email sent).",
     )
     args = parser.parse_args()
+
+    if args.downtime:
+        args.message = DOWNTIME_MESSAGE
 
     batch_file = find_batch_file(args.batch)
     recipients = load_recipients(batch_file)

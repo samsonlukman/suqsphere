@@ -255,42 +255,40 @@ class EmailService:
         )
     
     @staticmethod
-    def send_html_email_with_reply_to(subject, template_name, context, recipient_list, reply_to_email, from_email=None):
+    def send_html_email_with_reply_to(
+        subject,
+        template_name,
+        context,
+        recipient_list,
+        reply_to_email,
+        from_email=None,
+        *,
+        bcc_extra=None,
+    ):
         """
-        Send an HTML email with Reply-To header set
-        
-        Args:
-            subject: Email subject line
-            template_name: Path to the HTML template
-            context: Dictionary of context variables for the template
-            recipient_list: List of recipient email addresses
-            reply_to_email: Email address to set as Reply-To
-            from_email: Sender email (defaults to settings.DEFAULT_FROM_EMAIL)
-        
-        Returns:
-            Number of emails sent
+        Send an HTML email with Reply-To header set.
+
+        recipient_list: primary To recipients.
+        bcc_extra: optional extra addresses (e.g. more admins) sent as BCC so Reply-To stays clean.
         """
         from_email = from_email or settings.DEFAULT_FROM_EMAIL
-        
-        # Render HTML template
+
         html_content = render_to_string(template_name, context)
-        
-        # Create plain text version (strip HTML tags)
         text_content = strip_tags(html_content)
-        
-        # Create email message
+
+        to_list = list(recipient_list or [])
+        bcc_list = list(bcc_extra or [])
+
         msg = EmailMultiAlternatives(
             subject=subject,
             body=text_content,
             from_email=from_email,
-            to=recipient_list,
-            reply_to=[reply_to_email],  # Set Reply-To header
+            to=to_list,
+            bcc=bcc_list,
+            reply_to=[reply_to_email] if reply_to_email else [],
         )
-        
-        # Attach HTML version
+
         msg.attach_alternative(html_content, "text/html")
-        
-        # Send email
         return msg.send()
     
     @staticmethod
@@ -318,7 +316,7 @@ class EmailService:
             template_name='emails/gig_report.html',
             context=template_context,
             recipient_list=[recipient_email],
-            reply_to_email=reporter.email,
+            reply_to_email=reporter.email or None,
         )
     
     @staticmethod
@@ -345,7 +343,7 @@ class EmailService:
             template_name='emails/gig_dispute.html',
             context=template_context,
             recipient_list=[recipient_email],
-            reply_to_email=dispute.complainant.email,
+            reply_to_email=dispute.complainant.email or None,
         )
     
     @staticmethod
@@ -413,6 +411,124 @@ class EmailService:
         
         # Send email
         return msg.send()
+
+    @staticmethod
+    def send_user_block_notification(blocker, blocked, reason_text="", recipient_email=None):
+        """Notify support when a user blocks another (UGC safety)."""
+        recipients = EmailService._get_moderation_recipients(recipient_email)
+        primary_to = recipients[0]
+        ctx = {
+            "blocker": blocker,
+            "blocked": blocked,
+            "reason": reason_text or "",
+            "site_name": "Suqsphere",
+        }
+        subject = f"User block: {blocker.username} blocked {blocked.username}"
+        return EmailService.send_html_email_with_reply_to(
+            subject=subject,
+            template_name="emails/user_block.html",
+            context=ctx,
+            recipient_list=[primary_to],
+            reply_to_email=blocker.email or None,
+            bcc_extra=recipients[1:] if len(recipients) > 1 else None,
+        )
+
+    @staticmethod
+    def send_content_report_notification(report, recipient_email=None):
+        """Notify support of a content report."""
+        recipients = EmailService._get_moderation_recipients(recipient_email)
+        primary_to = recipients[0] if recipients else getattr(
+            settings, "SUPPORT_EMAIL", "support@suqsphere.com"
+        )
+        ct, oid = None, None
+        if report.post_id:
+            ct, oid = "post", report.post_id
+        elif report.reel_id:
+            ct, oid = "reel", report.reel_id
+        elif report.product_id:
+            ct, oid = "product", report.product_id
+        elif report.product_review_id:
+            ct, oid = "product_review", report.product_review_id
+        elif report.service_review_id:
+            ct, oid = "service_review", report.service_review_id
+        rep = report.reporter
+        reporter_display_name = (rep.get_full_name() or "").strip() or rep.username
+        ctx = {
+            "report": report,
+            "reporter": rep,
+            "reporter_display_name": reporter_display_name,
+            "reported_user": report.reported_user,
+            "content_type": ct,
+            "object_id": oid,
+            "site_name": "Suqsphere",
+        }
+        subject = f"Content report #{report.id} ({ctx['content_type']})"
+        # First address in To; remaining moderation recipients get BCC (everyone still receives it).
+        reply_to = rep.email or None
+        return EmailService.send_html_email_with_reply_to(
+            subject=subject,
+            template_name="emails/content_report_moderation.html",
+            context=ctx,
+            recipient_list=[primary_to],
+            reply_to_email=reply_to,
+            bcc_extra=recipients[1:] if len(recipients) > 1 else None,
+        )
+
+    @staticmethod
+    def _get_moderation_recipients(recipient_email=None):
+        """
+        Return moderation recipients:
+        explicit recipient -> SUPPORT_EMAIL -> ADMINS -> MODERATION_EMAILS ->
+        all active is_staff / is_superuser user emails (same pattern as payment alerts).
+        """
+        from network.models import User
+
+        recipients = []
+        support_email = recipient_email or getattr(settings, "SUPPORT_EMAIL", "support@suqsphere.com")
+        if support_email:
+            recipients.append(support_email)
+
+        for _, admin_email in getattr(settings, "ADMINS", []):
+            if admin_email:
+                recipients.append(admin_email)
+
+        for addr in getattr(settings, "MODERATION_EMAILS", []):
+            if addr:
+                recipients.append(addr)
+
+        staff_emails = (
+            User.objects.filter(
+                Q(is_staff=True) | Q(is_superuser=True),
+                is_active=True,
+            )
+            .exclude(email__isnull=True)
+            .exclude(email="")
+            .values_list("email", flat=True)
+            .distinct()
+        )
+        for addr in staff_emails:
+            if addr:
+                recipients.append(addr)
+
+        unique_recipients = list(dict.fromkeys(recipients))
+        return unique_recipients or ["support@suqsphere.com"]
+
+    @staticmethod
+    def send_report_resolution_email(report):
+        """Email reporter when moderation resolves their report."""
+        if not report.reporter.email:
+            return 0
+        ctx = {
+            "report": report,
+            "message": report.resolution_message,
+            "site_name": "Suqsphere",
+        }
+        return EmailService.send_html_email(
+            subject=f"Update on your Suqsphere report (#{report.id})",
+            template_name="emails/report_resolution.html",
+            context=ctx,
+            recipient_list=[report.reporter.email],
+        )
 
 
 def send_artisan_request_email(artisan_email, client_name, client_phone, client_email, skill_name, state, city, request_id):

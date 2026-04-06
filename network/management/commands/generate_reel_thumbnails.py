@@ -6,6 +6,7 @@ import os
 import tempfile
 from django.core.files import File
 from django.core.management.base import BaseCommand
+from django.db.models import Q
 from network.models import Reel
 from network.utils.video_transcode import generate_reel_thumbnail
 
@@ -22,7 +23,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
-        reels = Reel.objects.filter(thumbnail__isnull=True).exclude(video="").order_by("id")
+        reels = Reel.objects.filter(Q(thumbnail__isnull=True) | Q(thumbnail="")).exclude(video="").order_by("id")
         count = reels.count()
         if count == 0:
             self.stdout.write(self.style.SUCCESS("No reels need thumbnails. All reels already have thumbnails or no video."))
@@ -41,7 +42,12 @@ class Command(BaseCommand):
             with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
                 tmp_path = tmp.name
             try:
-                if generate_reel_thumbnail(path, tmp_path, at_seconds=1.0):
+                generated = False
+                for at_sec in (1.0, 0.5, 0.0):
+                    if generate_reel_thumbnail(path, tmp_path, at_seconds=at_sec):
+                        generated = True
+                        break
+                if generated:
                     with open(tmp_path, "rb") as f:
                         reel.thumbnail.save(f"reel_{reel.id}_thumb.jpg", File(f), save=True)
                     ok += 1

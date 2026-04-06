@@ -190,8 +190,12 @@ function addToCart(productId) {
         url: `${API_BASE_URL}/api/cart/`,
         method: 'POST',
         data: { product_id: productId, quantity: quantity },
-        success: function() {
-            alert('Product added to cart!');
+        success: function(data) {
+            if (data && data.different_state_notice) {
+                alert(data.different_state_notice);
+            } else {
+                alert('Product added to cart!');
+            }
         },
         error: function() {
             alert('Failed to add product to cart');

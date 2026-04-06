@@ -1002,10 +1002,22 @@ def chat(request, user_id=None):
     
     return render(request, "network/chat.html", context)
 
+def _ensure_app_url_scheme(url):
+    """Ensure app deep link URL always has full scheme suqsphere:// so clients never get protocol-relative //path."""
+    if not url or not isinstance(url, str):
+        return url
+    url = url.strip()
+    if url.startswith("suqsphere://"):
+        return url
+    if url.startswith("//"):
+        return "suqsphere:" + url
+    return "suqsphere://" + url.lstrip("/")
+
+
 def _deeplink_context(canonical_url, app_url, title, description, og_title=None, og_description=None, og_image_url=None):
     base = {
         "canonical_url": canonical_url,
-        "app_url": app_url,
+        "app_url": _ensure_app_url_scheme(app_url),
         "title": title,
         "description": description,
         "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
@@ -1025,7 +1037,7 @@ def post_link(request, post_id):
     post = get_object_or_404(Post, pk=post_id)
     base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
     canonical_url = f"{base_url}/post/{post_id}"
-    app_url = f"suqsphere://post/{post_id}"
+    app_url = f"suqsphere://post_content/{post_id}"
     content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
     first_img = post.post_images.first()
     og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None) or _default_og_image_url(request)
@@ -1051,8 +1063,9 @@ def post_content(request, post_id):
     - Otherwise, render a lightweight "Open in app" page with rich OG for sharing.
     """
     base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
-    canonical_url = f"{base_url}/post_content/{post_id}"
-    app_url = f"suqsphere://post/{post_id}"
+    comment_id = request.GET.get("comment", "").strip()
+    canonical_url = f"{base_url}/post_content/{post_id}" + (f"?comment={comment_id}" if comment_id else "")
+    app_url = f"suqsphere://post_content/{post_id}" + (f"?comment={comment_id}" if comment_id else "")
 
     if not request.user.is_authenticated:
         try:
@@ -1089,27 +1102,27 @@ def post_content(request, post_id):
 
 
 def _absolute_media_url(request, file_field):
-    """Build absolute URL for a FileField/ImageField for OG tags. Uses request host so Facebook/WhatsApp can fetch the image from the same origin as the page."""
+    """Build absolute URL for a FileField/ImageField for OG tags. Uses fixed FRONTEND_URL so Facebook's crawler always gets a canonical, fetchable URL."""
     if not file_field:
         return None
     url = file_field.url
     if url.startswith("http"):
         return url
-    base = request.build_absolute_uri("/").rstrip("/")
+    base = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
     return base + (url if url.startswith("/") else "/" + url)
 
 
 def _default_og_image_url(request):
-    """Fallback OG image (e.g. for reels/gigs or when content has no image). Same-origin so crawlers can fetch it."""
-    base = request.build_absolute_uri("/").rstrip("/")
-    return base + "/static/landing/favicon.png"
+    """Fallback OG image (e.g. for reels/gigs or when content has no image). Uses fixed domain so crawlers can fetch it."""
+    base = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    return base + "/static/landing/og-image.png"
 
 
 def product_link(request, product_id):
     """Public share/deep-link entry for a marketplace product. Rich OG: image, title, description."""
     product = get_object_or_404(Product, pk=product_id)
     canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/product/{product_id}"
-    app_url = f"suqsphere://product/{product_id}"
+    app_url = _ensure_app_url_scheme(f"suqsphere://product/{product_id}")
     first_img = product.images.first()
     og_image_url = _absolute_media_url(request, first_img.image if first_img else None) or _default_og_image_url(request)
     title = product.title[:70] + "…" if len(product.title) > 70 else product.title
@@ -1134,8 +1147,9 @@ def product_link(request, product_id):
 def reel_link(request, reel_id):
     """Public share/deep-link entry for a reel. Rich OG: caption; image from reel thumbnail when available."""
     reel = get_object_or_404(Reel, pk=reel_id)
-    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/reels/{reel_id}/"
-    app_url = f"suqsphere://reel/{reel_id}"
+    comment_id = request.GET.get("comment", "").strip()
+    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/reels/{reel_id}/" + (f"?comment={comment_id}" if comment_id else "")
+    app_url = _ensure_app_url_scheme(f"suqsphere://reel/{reel_id}" + (f"?comment={comment_id}" if comment_id else ""))
     caption = (reel.caption[:160] + "…") if reel.caption and len(reel.caption) > 160 else (reel.caption or "Watch on SuqSphere")
     og_image_url = _absolute_media_url(request, reel.thumbnail) or _default_og_image_url(request)
     return render(

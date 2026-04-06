@@ -113,6 +113,7 @@ class Command(BaseCommand):
                 title=gig_data['title'],
                 client=user1,
                 defaults={
+                    'listing_type': 'hire',
                     'description': gig_data['description'],
                     'category': gig_data['category'],
                     'required_skills': gig_data['required_skills'],

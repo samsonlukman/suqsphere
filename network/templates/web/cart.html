@@ -53,8 +53,13 @@ function renderCart(cart) {
     if (cart.items && cart.items.length > 0) {
         let html = '';
         let total = 0;
-        
-        cart.items.forEach(item => {
+        const groups = (cart.groups && cart.groups.length > 0)
+            ? cart.groups
+            : [{ state: 'Items', items: cart.items, subtotal: null }];
+
+        groups.forEach(function(group) {
+            html += `<h5 class="mt-3 mb-2" style="color: var(--brand-dark-green);">${group.state} items</h5>`;
+            (group.items || []).forEach(function(item) {
             const product = item.product;
             const image = product.images && product.images.length > 0 
                 ? ensureHttps(product.images[0].image) 
@@ -62,6 +67,7 @@ function renderCart(cart) {
             const price = parseFloat(product.price);
             const itemTotal = price * item.quantity;
             total += itemTotal;
+            const pid = product.id;
             
             html += `
                 <div class="card mb-3" id="cart-item-${item.id}">
@@ -76,16 +82,16 @@ function renderCart(cart) {
                             </div>
                             <div class="col-md-3">
                                 <div class="input-group">
-                                    <button class="btn btn-outline-secondary" onclick="updateQuantity(${item.id}, ${item.quantity - 1})">-</button>
+                                    <button class="btn btn-outline-secondary" onclick="updateQuantity(${pid}, ${item.quantity - 1})">-</button>
                                     <input type="number" class="form-control text-center" value="${item.quantity}" min="1" max="${product.stock_quantity}" id="qty-${item.id}">
-                                    <button class="btn btn-outline-secondary" onclick="updateQuantity(${item.id}, ${item.quantity + 1})">+</button>
+                                    <button class="btn btn-outline-secondary" onclick="updateQuantity(${pid}, ${item.quantity + 1})">+</button>
                                 </div>
                             </div>
                             <div class="col-md-2">
                                 <strong>₦${itemTotal.toLocaleString()}</strong>
                             </div>
                             <div class="col-md-1">
-                                <button class="btn btn-danger btn-sm" onclick="removeFromCart(${item.id})">
+                                <button class="btn btn-danger btn-sm" onclick="removeFromCart(${pid})">
                                     <i class="fas fa-trash"></i>
                                 </button>
                             </div>
@@ -93,6 +99,7 @@ function renderCart(cart) {
                     </div>
                 </div>
             `;
+            });
         });
         
         container.html(html);

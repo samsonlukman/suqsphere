@@ -3,10 +3,11 @@ from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.shortcuts import render, get_object_or_404, redirect
 from decimal import Decimal
 from network.models import *
+from network.moderation_utils import filter_product_reviews_for_viewer, filter_products_for_viewer
 from django.core.mail import send_mail
 from network.email_service import EmailService
 import traceback
@@ -24,6 +25,11 @@ from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
+from network.cart_utils import (
+    cart_has_other_states_than,
+    compute_cart_pricing,
+    group_cart_items_by_state,
+)
 # Ensure Product, ProductSerializer are imported from their respective locations
 from django.db.models import Q
 from rest_framework import generics
@@ -116,13 +122,25 @@ class ProductListView(generics.ListAPIView):
                 pass 
                 
         # IMPORTANT: You must return the filtered queryset
+        queryset = filter_products_for_viewer(queryset, self.request.user if self.request.user.is_authenticated else None)
+        user = self.request.user
+        if user.is_authenticated and getattr(user, 'state', None):
+            st = user.state
+            queryset = queryset.annotate(
+                _same_state=Case(
+                    When(state=st, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                )
+            ).order_by('_same_state', '-created_at')
         return queryset
     
+
 class ProductDetailView(generics.RetrieveAPIView):
     """
     API view for a single product.
     """
-    queryset = Product.objects.all()
+    queryset = Product.objects.filter(moderation_removed=False)
     serializer_class = ProductSerializer
 
     def retrieve(self, request, *args, **kwargs):
@@ -245,7 +263,7 @@ class CartView(APIView):
 
     def get(self, request):
         cart, created = Cart.objects.get_or_create(user=request.user)
-        serializer = CartSerializer(cart)
+        serializer = CartSerializer(cart, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
@@ -256,7 +274,15 @@ class CartView(APIView):
                 {'error': 'Adding items to cart is currently only available to users in Nigeria. We are working on expanding to other countries soon.'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
+        if user_country.lower() == 'nigeria' and not getattr(request.user, 'state', None):
+            return Response(
+                {
+                    'error': 'Please set your state in your profile before adding items to the cart.',
+                    'code': 'profile_state_required',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         product_id = request.data.get('product_id')
         quantity = request.data.get('quantity', 1)
 
@@ -266,13 +292,22 @@ class CartView(APIView):
             return Response({'error': 'Product not found or unavailable'}, status=status.HTTP_404_NOT_FOUND)
 
         cart, created = Cart.objects.get_or_create(user=request.user)
+        different_state_notice = None
+        if cart.items.exists() and cart_has_other_states_than(cart, product):
+            different_state_notice = (
+                'This item is from a different location. It will be processed as a separate order.'
+            )
+
         cart_item, item_created = CartItem.objects.get_or_create(cart=cart, product=product, defaults={'quantity': quantity})
-        
+
         if not item_created:
             cart_item.quantity += quantity
             cart_item.save()
 
-        return Response(CartSerializer(cart).data, status=status.HTTP_200_OK)
+        payload = CartSerializer(cart, context={'request': request}).data
+        if different_state_notice:
+            payload['different_state_notice'] = different_state_notice
+        return Response(payload, status=status.HTTP_200_OK)
 
     def delete(self, request):
         product_id = request.data.get('product_id')
@@ -315,44 +350,53 @@ class CheckoutView(APIView):
 
     def post(self, request):
         cart = request.user.cart
-        if not cart.items.exists():
+        cart_items = list(
+            cart.items.select_related('product', 'product__seller', 'product__currency').all()
+        )
+        if not cart_items:
             return Response({'error': 'Cart is empty'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Calculate total amount and currency (simplified for now)
-        total_amount = sum(item.product.price * item.quantity for item in cart.items.all())
-        order_currency = cart.items.first().product.currency
-
-        # Create the order
-        order = Order.objects.create(
-            buyer=request.user,
-            total_amount=total_amount,
-            order_currency=order_currency,
-            status='Pending'
-        )
-        
-        # Create order items and clear cart
-        for item in cart.items.all():
-            OrderItem.objects.create(
-                order=order,
-                product=item.product,
-                quantity=item.quantity,
-                price_at_purchase=item.product.price
+        pricing = compute_cart_pricing(request.user, cart_items)
+        orders_created = []
+        for g in pricing['groups']:
+            order_currency = g['items'][0].product.currency
+            order = Order.objects.create(
+                buyer=request.user,
+                total_amount=g['order_total'],
+                shipping_cost=g['delivery_fee'],
+                order_currency=order_currency,
+                status='Pending',
+                state=g['state_code'],
             )
-
-            seller = item.product.seller
-            if seller != request.user:
-                NotificationService.create(
-                    recipient=seller,
-                    sender=request.user,
-                    notification_type='purchase',
-                    message=f"Your product '{item.product.title}' has been purchased.",
-                    metadata={'product_id': item.product.id, 'order_id': order.id}
+            for item in g['items']:
+                OrderItem.objects.create(
+                    order=order,
+                    product=item.product,
+                    seller=item.product.seller,
+                    quantity=item.quantity,
+                    price_at_purchase=item.product.price,
                 )
 
-            item.delete()
+                seller = item.product.seller
+                if seller != request.user:
+                    NotificationService.create(
+                        recipient=seller,
+                        sender=request.user,
+                        notification_type='purchase',
+                        message=f"Your product '{item.product.title}' has been purchased.",
+                        metadata={'product_id': item.product.id, 'order_id': order.id},
+                    )
 
-        serializer = OrderSerializer(order)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+                item.delete()
+            orders_created.append(order)
+
+        return Response(
+            {
+                'orders': OrderSerializer(orders_created, many=True).data,
+                'order': OrderSerializer(orders_created[0]).data if orders_created else None,
+            },
+            status=status.HTTP_201_CREATED,
+        )
     
 class UserOrdersView(generics.ListAPIView):
     """Fetch all orders made by the logged-in user."""
@@ -438,10 +482,11 @@ class ReviewViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         # Filter reviews by product ID
+        qs = self.queryset.filter(moderation_removed=False)
         product_id = self.request.query_params.get('product_id')
         if product_id:
-            return self.queryset.filter(product__id=product_id)
-        return self.queryset
+            qs = qs.filter(product__id=product_id)
+        return filter_product_reviews_for_viewer(qs, self.request.user if self.request.user.is_authenticated else None)
 
     def perform_create(self, serializer):
         # Set the author and product for the new review
@@ -461,52 +506,73 @@ def manual_checkout(request):
     print("\n=== MANUAL CHECKOUT STARTED ===")
     try:
         user = request.user
-        cart_items = CartItem.objects.filter(cart__user=user)
-        if not cart_items.exists():
+        cart_items_qs = CartItem.objects.filter(cart__user=user).select_related(
+            'product', 'product__seller', 'product__currency'
+        )
+        if not cart_items_qs.exists():
             return Response({"error": "Your cart is empty."}, status=400)
 
+        cart_items = list(cart_items_qs)
+        pricing = compute_cart_pricing(user, cart_items)
+        batch_ts = timezone.now().strftime('%Y%m%d%H%M%S')
+        batch_ref = f"MD-{user.id}-{batch_ts}"
+
         total_items = sum(item.quantity for item in cart_items)
-        total_amount = sum(Decimal(item.product.price) * item.quantity for item in cart_items)
+        total_amount = pricing['grand_total']
 
-        reference = f"MD-{user.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
-        print(f"🧾 ManualDelivery Reference: {reference}")
+        orders_payload = []
+        for g in pricing['groups']:
+            group_items = g['items']
+            group_total = g['order_total']
+            group_qty = sum(i.quantity for i in group_items)
+            state_code = g['state_code']
+            ref = f"{batch_ref}-{state_code}"[:100]
 
-        manual_delivery = ManualDelivery.objects.create(
-            user=user,
-            full_name=user.get_full_name() or user.username,
-            email=user.email,
-            phone_number=user.phone_number,
-            total_items=total_items,
-            total_amount=total_amount,
-            reference=reference,
-        )
-
-        # Create order records
-        order = Order.objects.create(
-            buyer=user,
-            total_amount=total_amount,
-            flutterwave_tx_ref=reference,  # no payment ref
-            delivery_type="manual",
-        )
-        for item in cart_items:
-            OrderItem.objects.create(
-                order=order,
-                product=item.product,
-                seller=item.product.seller,
-                quantity=item.quantity,
-                price_at_purchase=item.product.price,
+            order = Order.objects.create(
+                buyer=user,
+                total_amount=group_total,
+                shipping_cost=g['delivery_fee'],
+                flutterwave_tx_ref=ref,
+                delivery_type="manual",
+                order_currency=group_items[0].product.currency,
+                state=state_code,
             )
+            for item in group_items:
+                OrderItem.objects.create(
+                    order=order,
+                    product=item.product,
+                    seller=item.product.seller,
+                    quantity=item.quantity,
+                    price_at_purchase=item.product.price,
+                )
 
-        # Clear cart
+            ManualDelivery.objects.create(
+                user=user,
+                order=order,
+                full_name=user.get_full_name() or user.username,
+                email=user.email,
+                phone_number=user.phone_number,
+                total_items=group_qty,
+                total_amount=group_total,
+                reference=ref,
+            )
+            orders_payload.append({
+                'order_id': order.id,
+                'reference': ref,
+                'state': state_code,
+                'state_label': g['state_label'],
+                'total_amount': str(group_total),
+                'total_items': group_qty,
+            })
+
         deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
         print(f"🧹 Cleared {deleted_count} cart items for user {user.username}")
 
-        # --- Send email to superusers using HTML template (non-blocking) ---
-        # Wrap email sending in try-except so it doesn't fail the checkout if email fails
         try:
             message = "A new manual delivery request has been made. Please process this order accordingly."
             additional_details = {
-                'Reference': reference,
+                'Batch reference': batch_ref,
+                'Order IDs': ', '.join(str(o['order_id']) for o in orders_payload),
                 'Buyer': user.get_full_name() or user.username,
                 'Email': user.email,
                 'Phone': user.phone_number or 'Not provided',
@@ -514,19 +580,19 @@ def manual_checkout(request):
                 'Total Amount': f"₦{total_amount:,.2f}",
             }
             EmailService.send_admin_notification(
-                subject=f"New Manual Checkout: {reference}",
+                subject=f"New Manual Checkout: {batch_ref}",
                 message=message,
                 additional_details=additional_details,
             )
             print(f"📧 HTML email notification sent to superusers")
         except Exception as email_error:
-            # Log email error but don't fail the checkout
             print(f"⚠️ Failed to send email notification (non-critical): {email_error}")
             print(traceback.format_exc())
 
         return Response({
             "message": "Order placed successfully. We will contact you shortly.",
-            "reference": manual_delivery.reference,
+            "reference": batch_ref,
+            "orders": orders_payload,
             "total_items": total_items,
             "total_amount": str(total_amount),
         }, status=201)
@@ -570,6 +636,23 @@ def initialize_payment(request):
             print("❌ Invalid total amount:", total)
             return Response({"error": "Invalid total amount"}, status=400)
 
+        cart_items = list(
+            CartItem.objects.filter(cart__user=user).select_related(
+                'product', 'product__currency', 'product__seller'
+            )
+        )
+        if not cart_items:
+            return Response({"error": "Your cart is empty."}, status=400)
+
+        pricing = compute_cart_pricing(user, cart_items)
+        computed_total = pricing['grand_total']
+        if abs(total - computed_total) > Decimal('0.02'):
+            print("❌ Total mismatch:", total, computed_total)
+            return Response(
+                {"error": "Cart total does not match. Please refresh your cart."},
+                status=400,
+            )
+
         tx_ref = f"TX-{user.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
         print("🧾 Transaction Reference:", tx_ref)
 
@@ -607,37 +690,36 @@ def initialize_payment(request):
         if res_data.get("status") == "success":
             print("✅ Payment initialized successfully!")
 
-            cart_items = CartItem.objects.filter(cart__user=user).select_related('product', 'product__currency')
-            if not cart_items.exists():
-                return Response({"error": "Your cart is empty."}, status=400)
-            first_item = cart_items.first()
-            order_currency = getattr(first_item.product, 'currency', None) if first_item and first_item.product else None
-
-            order = Order.objects.create(
-                buyer=user,
-                total_amount=total,
-                flutterwave_tx_ref=tx_ref,
-                delivery_type="manual",
-                order_currency=order_currency,
-            )
-
-            # Add order items
-            for item in cart_items:
-                OrderItem.objects.create(
-                    order=order,
-                    product=item.product,
-                    seller=item.product.seller,
-                    quantity=item.quantity,
-                    price_at_purchase=item.product.price,
+            order_ids = []
+            for g in pricing['groups']:
+                order_currency = g['items'][0].product.currency
+                order = Order.objects.create(
+                    buyer=user,
+                    total_amount=g['order_total'],
+                    shipping_cost=g['delivery_fee'],
+                    flutterwave_tx_ref=tx_ref,
+                    delivery_type="manual",
+                    order_currency=order_currency,
+                    state=g['state_code'],
                 )
+                for item in g['items']:
+                    OrderItem.objects.create(
+                        order=order,
+                        product=item.product,
+                        seller=item.product.seller,
+                        quantity=item.quantity,
+                        price_at_purchase=item.product.price,
+                    )
+                order_ids.append(order.id)
+                print(f"🛒 Order #{order.id} created ({g['state_label']})")
 
-            print(f"🛒 Order #{order.id} created with {cart_items.count()} items")
-
-            # ✅ Clear the cart AFTER successfully creating the order
             deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
             print(f"🧹 Cleared {deleted_count} items from user's cart after order creation")
 
-            return Response({"payment_link": res_data["data"]["link"]})
+            return Response({
+                "payment_link": res_data["data"]["link"],
+                "order_ids": order_ids,
+            })
 
         else:
             print("❌ Flutterwave responded with error:", res_data)
@@ -706,11 +788,11 @@ def flutterwave_webhook(request):
     if event_type not in ("charge.completed", "completed") and status_val not in ("successful", "success"):
         return Response({"status": "ignored", "message": "Not a successful payment event"}, status=status.HTTP_200_OK)
 
-    order = Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by("-id").first()
-    if not order:
+    orders = list(Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by("id"))
+    if not orders:
         return Response({"status": "ignored", "message": "Order not found"}, status=status.HTTP_200_OK)
 
-    if order.payment_status == "Successful":
+    if all(o.payment_status == "Successful" for o in orders):
         return Response({"status": "ok", "message": "Already paid"}, status=status.HTTP_200_OK)
 
     if transaction_id:
@@ -724,15 +806,25 @@ def flutterwave_webhook(request):
         except Exception:
             return Response({"status": "ignored", "message": "Verification error"}, status=status.HTTP_200_OK)
 
-    order.transaction_id = transaction_id or order.transaction_id
-    order.payment_status = "Successful"
-    order.status = "Paid"
-    order.save(update_fields=["transaction_id", "payment_status", "status"])
-    try:
-        EmailService.send_payment_success_admin_notification(order)
-    except Exception:
-        pass
-    return Response({"status": "ok", "order_id": order.id}, status=status.HTTP_200_OK)
+    for order in orders:
+        if order.payment_status == "Successful":
+            continue
+        order.transaction_id = transaction_id or order.transaction_id
+        order.payment_status = "Successful"
+        order.status = "Paid"
+        order.save(update_fields=["transaction_id", "payment_status", "status"])
+        try:
+            EmailService.send_payment_success_admin_notification(order)
+        except Exception:
+            pass
+    return Response(
+        {
+            "status": "ok",
+            "order_ids": [o.id for o in orders],
+            "order_id": orders[0].id if orders else None,
+        },
+        status=status.HTTP_200_OK,
+    )
 
 
 @api_view(['POST'])
@@ -756,44 +848,31 @@ def complete_checkout(request):
         if data.get('data', {}).get('tx_ref') != tx_ref:
             return Response({'detail': 'Payment verification tx_ref mismatch.'}, status=400)
 
-        # Find the pre-created order (created in initialize_payment)
-        order = Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('-id').first()
-        if not order:
+        orders = list(
+            Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('id')
+        )
+        if not orders:
             return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
 
-        # Mark paid
-        order.transaction_id = str(transaction_id)
-        order.payment_status = 'Successful'
-        order.status = 'Paid'
-        order.save(update_fields=['transaction_id', 'payment_status', 'status'])
+        for order in orders:
+            order.transaction_id = str(transaction_id)
+            order.payment_status = 'Successful'
+            order.status = 'Paid'
+            order.save(update_fields=['transaction_id', 'payment_status', 'status'])
 
-        # Notify admins of successful payment (non-blocking)
         try:
-            EmailService.send_payment_success_admin_notification(order)
+            for order in orders:
+                EmailService.send_payment_success_admin_notification(order)
         except Exception as e:
             print("⚠️ Failed to send admin payment email (non-critical):", e)
 
-        return Response({'detail': 'Payment verified. Order marked paid.', 'order_id': order.id})
+        return Response({
+            'detail': 'Payment verified. Order(s) marked paid.',
+            'order_ids': [o.id for o in orders],
+            'order_id': orders[0].id,
+        })
     else:
         return Response({'detail': 'Payment verification failed.'}, status=400)
-    
-
-class UserOrdersView(generics.ListAPIView):
-    """Fetch all orders made by the logged-in user."""
-    serializer_class = OrderSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_queryset(self):
-        return Order.objects.filter(buyer=self.request.user).order_by('-id')
-
-
-class PurchaseHistoryView(generics.ListAPIView):
-    """Fetch all completed purchases by the logged-in user (buyer)."""
-    serializer_class = CompletedPurchaseSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_queryset(self):
-        return CompletedPurchase.objects.filter(buyer=self.request.user).order_by('-id')
 
 
 class SalesHistoryView(generics.ListAPIView):

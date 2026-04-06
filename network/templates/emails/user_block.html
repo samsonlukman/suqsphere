@@ -1,0 +1,10 @@
+{% extends "emails/base.html" %}
+{% block title %}User block — Suqsphere{% endblock %}
+{% block content %}
+<h2 style="color:#654321;">User block</h2>
+<p><strong>{{ blocker.username }}</strong> ({{ blocker.email }}) blocked <strong>{{ blocked.username }}</strong> ({{ blocked.email }}).</p>
+{% if reason %}
+<p><strong>Note from reporter:</strong> {{ reason }}</p>
+{% endif %}
+<p style="color:#666;font-size:14px;">Review in Django admin under User blocks / Content reports if needed.</p>
+{% endblock %}

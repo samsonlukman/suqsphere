@@ -1,5 +1,7 @@
 from django.urls import path, include
 from . import views
+from network.api import account_views
+from network.api import moderation_views
 from network.api.views import *
 from network.api.market_views import *
 from network.api import market_views
@@ -7,8 +9,19 @@ from network.api import services_views, jobs_views, safety_views, escrow_views, 
 from network.api import location_views
 from network.api import artisan_views
 from rest_framework.routers import DefaultRouter
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.routers import APIRootView
 
-router = DefaultRouter()
+
+class AuthenticatedAPIRootView(APIRootView):
+    permission_classes = [IsAuthenticated]
+
+
+class AuthenticatedDefaultRouter(DefaultRouter):
+    APIRootView = AuthenticatedAPIRootView
+
+
+router = AuthenticatedDefaultRouter()
 
 # Register the ReviewViewSet with the router
 router.register(r'reviews', ReviewViewSet, basename='review')
@@ -55,6 +68,20 @@ urlpatterns = [
     path('profile/<int:user_id>/', ProfileView.as_view(), name='api_profile'),
     path('profile/edit/', UserProfileUpdateView.as_view(), name='profile-edit'),
     path('change-password/', ChangePasswordView.as_view(), name='change-password'),
+    path('account/export/', account_views.AccountDataExportView.as_view(), name='account-export'),
+    path('account/export-zip/', account_views.AccountDataExportZipView.as_view(), name='account-export-zip'),
+    path(
+        'account/export-zip/browser-token/',
+        account_views.AccountExportZipBrowserTokenView.as_view(),
+        name='account-export-zip-browser-token',
+    ),
+    path('account/pause/', account_views.AccountPauseView.as_view(), name='account-pause'),
+    path('account/resume/', account_views.AccountResumeView.as_view(), name='account-resume'),
+    path('account/delete/', account_views.AccountPermanentDeleteView.as_view(), name='account-delete'),
+    path('moderation/blocks/', moderation_views.UserBlockView.as_view(), name='moderation-blocks'),
+    path('moderation/blocks/<int:user_id>/', moderation_views.UserBlockDestroyView.as_view(), name='moderation-blocks-delete'),
+    path('moderation/reports/', moderation_views.ContentReportCreateView.as_view(), name='moderation-reports-create'),
+    path('moderation/my-reports/', moderation_views.ContentReportListView.as_view(), name='moderation-my-reports'),
     path('follow/<int:user_id>/', FollowUnfollowView.as_view(), name='api_follow-unfollow'),
     path('posts/create/', CreatePostAPIView.as_view(), name='api_create-post'),
     
@@ -65,6 +92,7 @@ urlpatterns = [
     path('reels/<int:reel_id>/record-view/', ReelRecordViewView.as_view(), name='api_reel-record-view'),
     path('reels/<int:reel_id>/record-share/', ReelRecordShareView.as_view(), name='api_reel-record-share'),
     path('reels/comments/', ReelCommentListCreateView.as_view(), name='api_reel-comments-list-create'),
+    path('reels/comments/<int:pk>/', ReelCommentDetailView.as_view(), name='api_reel-comment-detail'),
     path('users/<int:user_id>/reels/', UserReelsView.as_view(), name='api_user-reels'),
 
     path('friends/', FriendsListView.as_view(), name='api_friends-list'),

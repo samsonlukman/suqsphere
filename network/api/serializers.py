@@ -29,6 +29,47 @@ class UserSerializer(serializers.ModelSerializer):
             'phone_number', 'date_joined', 'state', 'state_display', 'country',
             'verified', 'verified_at', 'verification_level', 'verification_level_display',
         ]
+
+    def to_representation(self, instance):
+        """
+        Default to safe public profile data.
+        Private fields are only returned for:
+        - the same authenticated user, or
+        - staff users, or
+        - explicit serializer context: include_private_user_fields=True
+        """
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        include_private = bool(self.context.get('include_private_user_fields'))
+
+        is_self = bool(
+            request and
+            getattr(request, 'user', None) and
+            request.user.is_authenticated and
+            request.user.id == instance.id
+        )
+        is_staff = bool(
+            request and
+            getattr(request, 'user', None) and
+            request.user.is_authenticated and
+            request.user.is_staff
+        )
+
+        if not (include_private or is_self or is_staff):
+            for field in (
+                'email',
+                'phone_number',
+                'date_joined',
+                'verified_at',
+                'verification_level',
+                'verification_level_display',
+                'state',
+                'state_display',
+                'country',
+            ):
+                data.pop(field, None)
+
+        return data
     
     def get_profile_pics(self, obj):
         if obj.profile_pics:
@@ -99,11 +140,12 @@ class CommentSerializer(serializers.ModelSerializer):
     post = serializers.PrimaryKeyRelatedField(queryset=Post.objects.all(), write_only=True, required=False)
     likes_count = serializers.SerializerMethodField()
     liked_by_me = serializers.SerializerMethodField()
-    replies = RecursiveField(many=True, read_only=True) 
+    replies = RecursiveField(many=True, read_only=True)
+    tagged_users = serializers.SerializerMethodField()
 
     class Meta:
         model = Comment
-        fields = ['id', 'author', 'post', 'message', 'timestamp', 'parent', 'likes_count', 'liked_by_me', 'replies']
+        fields = ['id', 'author', 'post', 'message', 'timestamp', 'parent', 'likes_count', 'liked_by_me', 'replies', 'tagged_users']
         read_only_fields = ['timestamp', 'likes_count', 'liked_by_me', 'replies']
         extra_kwargs = {
             'parent': {'required': False, 'allow_null': True}
@@ -129,6 +171,16 @@ class CommentSerializer(serializers.ModelSerializer):
         if request and request.user.is_authenticated:
             return obj.comment_likes.filter(user=request.user).exists()
         return False
+
+    def get_tagged_users(self, obj):
+        """Return mentioned users so the app can link @username to their profile."""
+        tags = getattr(obj, 'tagged_users', None)
+        if tags is None:
+            return []
+        return [
+            {'id': t.tagged_user.id, 'username': t.tagged_user.username}
+            for t in tags.select_related('tagged_user').all()
+        ]
 
 
 class PostImageSerializer(serializers.ModelSerializer):
@@ -528,10 +580,84 @@ class CartItemSerializer(serializers.ModelSerializer):
 
 class CartSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True)
-    
+    groups = serializers.SerializerMethodField()
+    grand_total = serializers.SerializerMethodField()
+    items_subtotal = serializers.SerializerMethodField()
+    buyer_state = serializers.SerializerMethodField()
+    buyer_state_display = serializers.SerializerMethodField()
+    profile_state_required = serializers.SerializerMethodField()
+
     class Meta:
         model = Cart
-        fields = ['id', 'user', 'items', 'created_at']
+        fields = [
+            'id',
+            'user',
+            'items',
+            'groups',
+            'grand_total',
+            'items_subtotal',
+            'buyer_state',
+            'buyer_state_display',
+            'profile_state_required',
+            'created_at',
+        ]
+
+    def _pricing(self, obj):
+        if not hasattr(self, '_cached_cart_pricing'):
+            from network.cart_utils import compute_cart_pricing
+
+            request = self.context.get('request')
+            user = request.user if request and request.user.is_authenticated else None
+            items = list(
+                obj.items.select_related(
+                    'product', 'product__currency', 'product__seller'
+                ).all()
+            )
+            self._cached_cart_pricing = compute_cart_pricing(user, items)
+        return self._cached_cart_pricing
+
+    def get_groups(self, obj):
+        pricing = self._pricing(obj)
+        out = []
+        for g in pricing['groups']:
+            out.append(
+                {
+                    'state': g['state_label'],
+                    'state_code': g['state_code'],
+                    'items': CartItemSerializer(g['items'], many=True).data,
+                    'subtotal': str(g['subtotal']),
+                    'delivery_fee': str(g['delivery_fee']),
+                    'order_total': str(g['order_total']),
+                    'is_interstate': g['is_interstate'],
+                    'warning': g['warning'],
+                }
+            )
+        return out
+
+    def get_grand_total(self, obj):
+        return str(self._pricing(obj)['grand_total'])
+
+    def get_items_subtotal(self, obj):
+        return str(self._pricing(obj)['items_subtotal'])
+
+    def get_buyer_state(self, obj):
+        u = getattr(self.context.get('request'), 'user', None)
+        return getattr(u, 'state', None) or None
+
+    def get_buyer_state_display(self, obj):
+        u = getattr(self.context.get('request'), 'user', None)
+        if not u or not getattr(u, 'state', None):
+            return None
+        return u.get_state_display() if hasattr(u, 'get_state_display') else u.state
+
+    def get_profile_state_required(self, obj):
+        u = getattr(self.context.get('request'), 'user', None)
+        if not u:
+            return True
+        country = (getattr(u, 'country', None) or 'Nigeria').lower()
+        if country != 'nigeria':
+            return False
+        return not bool(getattr(u, 'state', None))
 
 class OrderItemSerializer(serializers.ModelSerializer):
     product = ProductSerializer(read_only=True)
@@ -553,6 +679,8 @@ class OrderSerializer(serializers.ModelSerializer):
             'buyer',
             'total_amount',
             'order_currency',
+            'state',
+            'shipping_cost',
             'status',
             'transaction_id',
             'items',
@@ -587,6 +715,13 @@ class ReviewSerializer(serializers.ModelSerializer):
         model = Review
         fields = ['id', 'product', 'author', 'rating', 'comment', 'created_at']
         read_only_fields = ['product', 'author']
+
+    def validate_comment(self, value):
+        from network.utils.content_filter import validate_user_text
+        err = validate_user_text(value or '')
+        if err:
+            raise serializers.ValidationError(err.get('detail', 'Invalid content'))
+        return value
 
 class NotificationSerializer(serializers.ModelSerializer):
     sender_username = serializers.SerializerMethodField()
@@ -649,7 +784,7 @@ class GigSerializer(serializers.ModelSerializer):
     class Meta:
         model = Gig
         fields = [
-            'id', 'title', 'description', 'category', 'required_skills',
+            'id', 'listing_type', 'title', 'description', 'category', 'required_skills',
             'client', 'budget', 'currency', 'deadline', 'status', 'status_display',
             'selected_freelancer', 'escrow_amount', 'escrow_status',
             'is_funded', 'funded_at', 'flutterwave_payment_ref', 'flutterwave_transaction_id', 'funded_amount',
@@ -662,15 +797,22 @@ class GigSerializer(serializers.ModelSerializer):
 
 
 class GigCreateSerializer(serializers.ModelSerializer):
+    listing_type = serializers.ChoiceField(
+        choices=[('hire', 'hire'), ('offer', 'offer')],
+        default='hire',
+        required=False,
+    )
+
     class Meta:
         model = Gig
         fields = [
-            'title', 'description', 'category', 'required_skills',
+            'listing_type', 'title', 'description', 'category', 'required_skills',
             'budget', 'currency', 'deadline'
         ]
-    
+
     def create(self, validated_data):
         validated_data['client'] = self.context['request'].user
+        validated_data.setdefault('listing_type', 'hire')
         return super().create(validated_data)
 
 
@@ -921,6 +1063,13 @@ class ServiceReviewCreateSerializer(serializers.ModelSerializer):
                 'reviewed_user': 'You cannot review yourself.'
             })
         return data
+
+    def validate_comment(self, value):
+        from network.utils.content_filter import validate_user_text
+        err = validate_user_text(value or '')
+        if err:
+            raise serializers.ValidationError(err.get('detail', 'Invalid content'))
+        return value
     
     def create(self, validated_data):
         validated_data['reviewer'] = self.context['request'].user

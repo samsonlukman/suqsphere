@@ -179,9 +179,12 @@ function addToCart(productId) {
             'X-CSRFToken': csrftoken
         },
         data: { product_id: productId, quantity: 1 },
-        success: function() {
-            alert('Product added to cart!');
-            // Update cart badge
+        success: function(data) {
+            if (data && data.different_state_notice) {
+                alert(data.different_state_notice);
+            } else {
+                alert('Product added to cart!');
+            }
             updateCartBadge();
         },
         error: function(xhr) {

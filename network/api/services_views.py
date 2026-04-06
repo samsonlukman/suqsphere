@@ -19,6 +19,7 @@ from network.models import (
     Conversation, ServiceProfile, ServiceSkill, ServicePortfolio, ServicePortfolioImage,
     ServiceReview
 )
+from network.moderation_utils import filter_service_reviews_for_viewer
 from network.notifications.service import NotificationService
 from network.api.serializers import (
     ServiceCategorySerializer, GigSerializer, GigCreateSerializer,
@@ -72,7 +73,11 @@ class GigListView(APIView):
         category_id = request.query_params.get('category')
         client_id = request.query_params.get('client')
         search = request.query_params.get('search')
-        
+        listing_type_filter = request.query_params.get('listing_type')
+
+        if listing_type_filter in ('hire', 'offer'):
+            queryset = queryset.filter(listing_type=listing_type_filter)
+
         if status_filter:
             queryset = queryset.filter(status=status_filter)
         if category_id:
@@ -226,7 +231,15 @@ class GigApplicationCreateView(APIView):
         serializer = GigApplicationCreateSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             gig = serializer.validated_data['gig']
-            
+
+            if getattr(gig, 'listing_type', 'hire') != 'hire':
+                return Response(
+                    {
+                        'error': 'This listing is a service offer. Open the provider’s profile and use Messages to contact them.',
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             # Check if user already applied
             if GigApplication.objects.filter(gig=gig, freelancer=request.user).exists():
                 return Response({'error': 'You have already applied for this gig'}, status=status.HTTP_400_BAD_REQUEST)
@@ -696,8 +709,8 @@ class RecommendedGigsView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
-        # Get all open gigs
-        queryset = Gig.objects.filter(status='open').select_related(
+        # Open hire listings only (job board); service offers use profile + messages
+        queryset = Gig.objects.filter(status='open', listing_type='hire').select_related(
             'client', 'category', 'currency'
         ).annotate(
             applications_count=Count('applications')
@@ -990,7 +1003,10 @@ class ServiceReviewListView(APIView):
     def get(self, request, user_id=None):
         """Get reviews for a user (defaults to current user)"""
         target_user_id = user_id if user_id else request.user.id
-        reviews = ServiceReview.objects.filter(reviewed_user_id=target_user_id)
+        reviews = filter_service_reviews_for_viewer(
+            ServiceReview.objects.filter(reviewed_user_id=target_user_id),
+            request.user,
+        )
         serializer = ServiceReviewSerializer(reviews, many=True, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
     

@@ -45,7 +45,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
 from network.models import *
-from network.utils.video_transcode import transcode_to_max_720p, generate_reel_thumbnail
+from network.utils.video_transcode import generate_reel_thumbnail, normalize_reel_video_for_playback
 from .serializers import *
 from django.contrib.auth import get_user_model
 from django.contrib.auth import login, logout
@@ -84,6 +84,14 @@ from django.utils.decorators import method_decorator
 from django.contrib.auth.views import PasswordResetView
 
 User = get_user_model()
+
+from network.moderation_utils import (
+    blocked_user_ids_for_feed,
+    filter_posts_for_viewer,
+    filter_products_for_viewer,
+    filter_reels_for_viewer,
+)
+from network.utils.content_filter import validate_user_text
 
 from django.http import HttpRequest
 from rest_framework.pagination import PageNumberPagination
@@ -142,11 +150,13 @@ class IndexView(APIView):
             total_hahas=Count('postHaha'),
             total_shocks=Count('postShock'),
         ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')  # Prefetch related comments
+        posts = filter_posts_for_viewer(posts, user)
 
         # Reels by friends and users the current user follows
         reels = Reel.objects.filter(user__in=all_users_to_show).select_related('user').prefetch_related(
             'reel_likes', 'reel_comments__author'
         ).order_by('-timestamp')
+        reels = filter_reels_for_viewer(reels, user)
 
         # Paginate posts
         paginator = CustomPagination()
@@ -165,7 +175,12 @@ class IndexView(APIView):
 
         # Get random products for product slider (5 products)
         import random
-        all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
+        all_products = list(
+            filter_products_for_viewer(
+                Product.objects.filter(is_active=True, is_sold_out=False),
+                user,
+            ).prefetch_related('images')
+        )
         random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
 
         # Serialize data
@@ -213,7 +228,11 @@ class GlobalSearchAPIView(APIView):
             Q(first_name__icontains=query) |
             Q(last_name__icontains=query)
         ).distinct().order_by('-last_name') # Order users for better presentation
-        
+        if request.user.is_authenticated:
+            b = blocked_user_ids_for_feed(request.user)
+            if b:
+                users_queryset = users_queryset.exclude(id__in=b)
+
         # 2. --- Search Posts ---
         # Search active posts, including content, user, and comment messages
         # Note: We need to use postComment__message__icontains=query to search comments
@@ -223,6 +242,10 @@ class GlobalSearchAPIView(APIView):
             Q(user__username__icontains=query) |
             Q(postComment__message__icontains=query)
         ).distinct().order_by('-timestamp')
+        posts_queryset = filter_posts_for_viewer(
+            posts_queryset,
+            request.user if request.user.is_authenticated else None,
+        )
 
         # 3. --- Prepare Context for nested serializers ---
         # The context is required for CommentSerializer's get_liked_by_me method
@@ -266,6 +289,7 @@ class RandomPostsView(APIView):
             total_hahas=Count('postHaha'),
             total_shocks=Count('postShock'),
         ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')  # Prefetch comments for optimization
+        posts = filter_posts_for_viewer(posts, user)
 
         # Paginate posts
         paginator = CustomPagination()
@@ -300,7 +324,12 @@ class RandomPostsView(APIView):
         
         # Get random products for product slider (5 products)
         import random
-        all_products = list(Product.objects.filter(is_active=True, is_sold_out=False).prefetch_related('images'))
+        all_products = list(
+            filter_products_for_viewer(
+                Product.objects.filter(is_active=True, is_sold_out=False),
+                user,
+            ).prefetch_related('images')
+        )
         random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
         random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
 
@@ -384,6 +413,8 @@ class ProfileView(APIView):
             total_hahas=Count('postHaha'),
             total_shocks=Count('postShock'),
         ).prefetch_related('postComment__author', 'post_images').order_by('-pinned', '-timestamp')
+        posts = filter_posts_for_viewer(posts, requesting_user)
+        profile_reels_count = Reel.objects.filter(user=profile_user, moderation_removed=False).count()
 
         # Paginate posts (assuming CustomPagination is defined and imported)
         # from .your_pagination_module import CustomPagination 
@@ -405,6 +436,9 @@ class ProfileView(APIView):
             "followers_count": list(profile_user_follower_ids), # Return list of IDs for profile_user's followers
             "following_count": list(profile_user_following_ids),# Return list of IDs for profile_user's following
             "friends": list(profile_user_friends_ids),           # Return list of IDs for profile_user's friends
+            # Keep both keys for compatibility with existing/new clients
+            "reels_count": profile_reels_count,
+            "videos_count": profile_reels_count,
         })
 
     
@@ -467,6 +501,11 @@ class CreatePostAPIView(APIView):
                     {"error": "Post must contain either text or an image."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+
+            if post_content:
+                err = validate_user_text(post_content)
+                if err:
+                    return Response(err, status=status.HTTP_400_BAD_REQUEST)
 
             # Word count validation (5000 words max)
             if post_content:
@@ -616,9 +655,12 @@ class CommentListCreateView(ListCreateAPIView):
         queryset = queryset.select_related('author').prefetch_related(
             'replies__author',
             'replies__replies__author',
+            'replies__tagged_users__tagged_user',
+            'replies__replies__tagged_users__tagged_user',
             'comment_likes',
             'replies__comment_likes',
             'replies__replies__comment_likes',
+            'tagged_users__tagged_user',
         ).order_by('-timestamp')
 
         return queryset.distinct()
@@ -754,12 +796,16 @@ class CommentDetailView(RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
 
     def perform_update(self, serializer):
-        """
-        Ensure only the author can update the comment.
-        """
+        """Ensure only the author can update the comment."""
         if self.get_object().author != self.request.user:
             raise PermissionDenied("You do not have permission to edit this comment.")
         serializer.save()
+
+    def perform_destroy(self, instance):
+        """Ensure only the author can delete the comment."""
+        if instance.author != self.request.user:
+            raise PermissionDenied("You do not have permission to delete this comment.")
+        instance.delete()
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -821,7 +867,10 @@ class PostUpdateDeleteView(APIView):
             if not post_content:
                 return Response({'error': 'Post content cannot be empty'}, 
                               status=status.HTTP_400_BAD_REQUEST)
-            
+            err = validate_user_text(post_content)
+            if err:
+                return Response(err, status=status.HTTP_400_BAD_REQUEST)
+
             post.postContent = post_content
             post.save()
             
@@ -1039,10 +1088,12 @@ class ReelListCreateView(APIView):
 
     def get(self, request):
         """List all reels with pagination (allowed for guests)."""
+        viewer = request.user if request.user.is_authenticated else None
         reels = Reel.objects.select_related('user').prefetch_related(
             'reel_likes', 'reel_comments__author'
         ).order_by('-timestamp')
-        
+        reels = filter_reels_for_viewer(reels, viewer)
+
         paginator = CustomPagination()
         page_reels = paginator.paginate_queryset(reels, request)
         
@@ -1094,6 +1145,11 @@ class ReelListCreateView(APIView):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
+            if caption:
+                cap_err = validate_user_text(caption)
+                if cap_err:
+                    return Response(cap_err, status=status.HTTP_400_BAD_REQUEST)
+
             # Create reel
             reel = Reel.objects.create(
                 user=request.user,
@@ -1102,11 +1158,11 @@ class ReelListCreateView(APIView):
                 duration=duration_float
             )
 
-            # Optimize storage/bandwidth: any uploaded reel higher than 720p is transcoded down to 720p.
+            # HEVC/VP9/etc. -> H.264 for app players; downscale if taller than 720p (see normalize_reel_video_for_playback).
             # Fail-safe: if ffmpeg/ffprobe isn't installed, this is skipped and upload still succeeds.
             try:
                 if reel.video and hasattr(reel.video, "path"):
-                    transcode_to_max_720p(reel.video.path)
+                    normalize_reel_video_for_playback(reel.video.path)
             except Exception:
                 # Never fail the upload because of optimization
                 pass
@@ -1150,10 +1206,12 @@ class ReelDetailView(RetrieveAPIView):
         return super().get_permissions()
 
     def get_queryset(self):
-        return Reel.objects.select_related('user').prefetch_related(
-            'reel_likes', 'reel_comments__author'
+        return (
+            Reel.objects.filter(moderation_removed=False)
+            .select_related('user')
+            .prefetch_related('reel_likes', 'reel_comments__author')
         )
-    
+
     def retrieve(self, request, *args, **kwargs):
         accept = (request.META.get("HTTP_ACCEPT") or "").lower()
         if "text/html" in accept:
@@ -1166,15 +1224,22 @@ class ReelDetailView(RetrieveAPIView):
 
 @method_decorator(csrf_exempt, name='dispatch')
 class ReelRecordViewView(APIView):
-    """Record one view when a user sees a reel. No auth required."""
+    """Record one view when a user sees a reel. Only the first view per user per reel counts (same user on multiple devices = one view)."""
     permission_classes = [AllowAny]
     authentication_classes = []  # Avoid SessionAuthentication so POST works without CSRF (e.g. from app)
 
     def post(self, request, reel_id):
-        updated = Reel.objects.filter(pk=reel_id).update(view_count=F('view_count') + 1)
-        if not updated:
+        try:
+            reel = Reel.objects.get(pk=reel_id)
+        except Reel.DoesNotExist:
             return Response({"error": "Reel not found."}, status=status.HTTP_404_NOT_FOUND)
-        reel = Reel.objects.get(pk=reel_id)
+        # Only count view if user is authenticated and this is their first view of this reel
+        user = getattr(request, 'user', None)
+        if user and user.is_authenticated:
+            view_record, created = ReelView.objects.get_or_create(user=user, reel=reel)
+            if created:
+                Reel.objects.filter(pk=reel_id).update(view_count=F('view_count') + 1)
+                reel.refresh_from_db()
         return Response({"view_count": reel.view_count}, status=status.HTTP_200_OK)
 
 
@@ -1309,6 +1374,23 @@ class ReelCommentListCreateView(ListCreateAPIView):
                 )
 
 
+class ReelCommentDetailView(RetrieveUpdateDestroyAPIView):
+    """Retrieve, update, or delete a reel comment. Only author can update/delete."""
+    serializer_class = ReelCommentSerializer
+    queryset = ReelComment.objects.all()
+    permission_classes = [IsAuthenticated]
+
+    def perform_update(self, serializer):
+        if self.get_object().author != self.request.user:
+            raise PermissionDenied("You do not have permission to edit this comment.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.author != self.request.user:
+            raise PermissionDenied("You do not have permission to delete this comment.")
+        instance.delete()
+
+
 class UserReelsView(APIView):
     """Get reels by a specific user (for profile page)"""
     permission_classes = [IsAuthenticated]
@@ -1325,10 +1407,11 @@ class UserReelsView(APIView):
         reels = Reel.objects.filter(user=user).select_related('user').prefetch_related(
             'reel_likes', 'reel_comments__author'
         ).order_by('-timestamp')
-        
+        reels = filter_reels_for_viewer(reels, request.user)
+
         paginator = CustomPagination()
         page_reels = paginator.paginate_queryset(reels, request)
-        
+
         serializer = ReelSerializer(page_reels, many=True, context={'request': request})
         return paginator.get_paginated_response(serializer.data)
 
@@ -2064,6 +2147,26 @@ class LoginView(ObtainAuthToken):
     def post(self, request, *args, **kwargs):
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         login_value = (data.get('username') or '').strip()
+        password = data.get('password') or ''
+        # Clear message when credentials are correct but account is paused ("take a break")
+        if login_value and password:
+            user_lookup = None
+            if '@' in login_value:
+                user_lookup = User.objects.filter(email__iexact=login_value).first()
+            if user_lookup is None:
+                user_lookup = User.objects.filter(username__iexact=login_value).first()
+            if (
+                user_lookup
+                and user_lookup.check_password(password)
+                and not user_lookup.is_active
+            ):
+                return Response(
+                    {
+                        'detail': 'Your account is on a break. Use Reactivate account on the login screen to return.',
+                        'code': 'account_paused',
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         if login_value and '@' in login_value:
             try:
                 user_by_email = User.objects.get(email__iexact=login_value)

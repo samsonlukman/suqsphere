@@ -1,0 +1,44 @@
+{% extends "emails/base.html" %}
+{% block title %}Content report — Suqsphere{% endblock %}
+{% block content %}
+<h2 style="color:#654321; margin-bottom: 16px;">Content report #{{ report.id }}</h2>
+
+<div style="background-color: #fff8e6; border-left: 4px solid #fee367; padding: 15px; margin-bottom: 20px; border-radius: 4px;">
+    <strong style="color: #654321;">New content report — please review</strong>
+    <p style="margin: 10px 0 0 0; color: #4B3232;">Reply-To is set to the reporter when they have an email on file.</p>
+</div>
+
+<div style="margin-bottom: 24px;">
+    <h3 style="color: #654321; margin-bottom: 12px; border-bottom: 2px solid #fee367; padding-bottom: 8px;">Reporter</h3>
+    <div style="background-color: #f9f9f9; padding: 15px; border-radius: 4px;">
+        <p style="margin: 6px 0;"><strong>Name:</strong> {{ reporter_display_name }}</p>
+        <p style="margin: 6px 0;"><strong>Username:</strong> @{{ reporter.username }}</p>
+        <p style="margin: 6px 0;"><strong>Email:</strong>
+            {% if reporter.email %}
+            <a href="mailto:{{ reporter.email }}" style="color: #2196F3;">{{ reporter.email }}</a>
+            {% else %}
+            <span style="color:#888;">(not on file)</span>
+            {% endif %}
+        </p>
+        {% if reporter.phone_number %}
+        <p style="margin: 6px 0;"><strong>Phone:</strong> {{ reporter.phone_number }}</p>
+        {% endif %}
+    </div>
+</div>
+
+<div style="margin-bottom: 24px;">
+    <h3 style="color: #654321; margin-bottom: 12px; border-bottom: 2px solid #fee367; padding-bottom: 8px;">Reported account / content</h3>
+    <div style="background-color: #f9f9f9; padding: 15px; border-radius: 4px;">
+        <p style="margin: 6px 0;"><strong>Reported user:</strong> @{{ reported_user.username }}
+            {% if reported_user.email %}({{ reported_user.email }}){% endif %}</p>
+        <p style="margin: 6px 0;"><strong>Type:</strong> {{ content_type }} — ID {{ object_id }}</p>
+        <p style="margin: 6px 0;"><strong>Category:</strong> {{ report.get_category_display }}</p>
+        {% if report.description %}
+        <p style="margin: 10px 0 0 0;"><strong>Details:</strong></p>
+        <p style="margin: 6px 0; white-space: pre-wrap; color: #333;">{{ report.description }}</p>
+        {% endif %}
+    </div>
+</div>
+
+<p style="color:#666;font-size:13px;">Moderation reference: report #{{ report.id }}</p>
+{% endblock %}

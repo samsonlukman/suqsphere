@@ -72,6 +72,8 @@ class Post(models.Model):
     postContent = models.TextField(blank=True)
     timestamp = models.DateTimeField(auto_now_add=True)
     pinned = models.BooleanField(default=False)
+    moderation_removed = models.BooleanField(default=False, help_text="Hidden from feeds when True (admin moderation)")
+    moderation_notes = models.TextField(blank=True)
 
     class Meta:
         ordering = ['-pinned', '-timestamp']
@@ -245,6 +247,8 @@ class Reel(models.Model):
     duration = models.FloatField(help_text="Video duration in seconds", null=True, blank=True)
     view_count = models.PositiveIntegerField(default=0)
     share_count = models.PositiveIntegerField(default=0)
+    moderation_removed = models.BooleanField(default=False, help_text="Hidden from feeds when True (admin moderation)")
+    moderation_notes = models.TextField(blank=True)
 
     class Meta:
         ordering = ['-timestamp']
@@ -263,6 +267,20 @@ class ReelLike(models.Model):
     
     def __str__(self):
         return f"{self.user} likes reel {self.reel.id}"
+
+
+class ReelView(models.Model):
+    """Tracks that a user has viewed a reel. One view per user per reel counts toward view_count."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reel_views")
+    reel = models.ForeignKey(Reel, on_delete=models.CASCADE, related_name="view_records")
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'reel')
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"{self.user} viewed reel {self.reel.id}"
 
 
 class ReelComment(models.Model):
@@ -571,6 +589,8 @@ class Product(models.Model):
     is_featured = models.BooleanField(default=False)
     is_sold_out = models.BooleanField(default=False)
     poor = models.BooleanField(default=False, help_text='Mark product as poor to push it to the end of listings')
+    moderation_removed = models.BooleanField(default=False, help_text="Hidden from marketplace when True (admin moderation)")
+    moderation_notes = models.TextField(blank=True)
     
     # Product Rating (average of all reviews)
     average_rating = models.DecimalField(max_digits=3, decimal_places=2, default=0.00)
@@ -643,12 +663,24 @@ class Order(models.Model):
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     order_currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True, related_name="orders", default=18)
 
-    
+    # Origin state for this order (product group); one checkout batch may create multiple orders
+    state = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        help_text='State/region where items in this order ship from (matches product.state group)',
+    )
+
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Pending')
     delivery_type = models.CharField(max_length=50, default='manual')  # e.g., Standard, Express
 
     # Payment / Transaction details
-    transaction_id = models.CharField(max_length=200, unique=True, blank=True, null=True)  # Flutterwave tx_ref
+    transaction_id = models.CharField(
+        max_length=200,
+        blank=True,
+        null=True,
+        help_text='Flutterwave transaction id (may be shared across orders from one payment)',
+    )
     flutterwave_tx_ref = models.CharField(max_length=255, blank=True, null=True)
     payment_status = models.CharField(
         max_length=20,
@@ -770,6 +802,8 @@ class Review(models.Model):
     rating = models.IntegerField(choices=[(i, str(i)) for i in range(1, 6)])
     comment = models.TextField(max_length=500)
     created_at = models.DateTimeField(auto_now_add=True)
+    moderation_removed = models.BooleanField(default=False, help_text="Hidden when True (admin moderation)")
+    moderation_notes = models.TextField(blank=True)
 
     class Meta:
         unique_together = ('product', 'author')  # A user can only review a product once
@@ -940,7 +974,7 @@ class ServiceCategory(models.Model):
 
 
 class Gig(models.Model):
-    """Service request/gig posted by clients"""
+    """Service marketplace listing: hire (client needs work) or offer (provider advertises a service)."""
     STATUS_CHOICES = [
         ('open', 'Open'),
         ('in_progress', 'In Progress'),
@@ -948,7 +982,19 @@ class Gig(models.Model):
         ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
     ]
-    
+    LISTING_TYPE_CHOICES = [
+        ('hire', 'Hire — someone needs work done'),
+        ('offer', 'Offer — provider advertises a service'),
+    ]
+
+    listing_type = models.CharField(
+        max_length=10,
+        choices=LISTING_TYPE_CHOICES,
+        default='hire',
+        db_index=True,
+        help_text="hire = job/request; offer = service provider listing (browse under People).",
+    )
+
     # Basic Information
     title = models.CharField(max_length=200)
     description = models.TextField()
@@ -1019,6 +1065,7 @@ class Gig(models.Model):
             models.Index(fields=['status', '-created_at']),
             models.Index(fields=['client', '-created_at']),
             models.Index(fields=['category', 'status']),
+            models.Index(fields=['listing_type', 'status', '-created_at']),
         ]
     
     def __str__(self):
@@ -1539,6 +1586,8 @@ class ServiceReview(models.Model):
         help_text="Rating from 1 to 5"
     )
     comment = models.TextField(help_text="Review comment")
+    moderation_removed = models.BooleanField(default=False, help_text="Hidden when True (admin moderation)")
+    moderation_notes = models.TextField(blank=True)
     related_gig = models.ForeignKey(
         'Gig',
         on_delete=models.SET_NULL,
@@ -1565,6 +1614,107 @@ class ServiceReview(models.Model):
     
     def __str__(self):
         return f"Review by {self.reviewer.username} for {self.reviewed_user.username}"
+
+
+# ============================================================================
+# UGC MODERATION: BLOCKS, REPORTS, FEED HIDING
+# ============================================================================
+
+
+class UserBlock(models.Model):
+    """A user hides another user from their experience (symmetric feed hiding)."""
+
+    blocker = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocks_initiated')
+    blocked = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocks_received')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('blocker', 'blocked')
+        indexes = [
+            models.Index(fields=['blocker', 'blocked']),
+        ]
+
+    def __str__(self):
+        return f"{self.blocker.username} blocked {self.blocked.username}"
+
+
+class UserHiddenContent(models.Model):
+    """Per-user hide from feed (e.g. after reporting), until content is removed by moderators."""
+
+    CONTENT_TYPES = [
+        ('post', 'Post'),
+        ('reel', 'Reel'),
+        ('product', 'Product'),
+        ('product_review', 'Product Review'),
+        ('service_review', 'Service Review'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='hidden_feed_items')
+    content_type = models.CharField(max_length=32, choices=CONTENT_TYPES)
+    object_id = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'content_type', 'object_id')
+        indexes = [
+            models.Index(fields=['user', 'content_type']),
+        ]
+
+
+class ContentReport(models.Model):
+    """User-submitted report for posts, reels, products, or reviews."""
+
+    CATEGORY_CHOICES = [
+        ('spam', 'Spam'),
+        ('harassment', 'Harassment or bullying'),
+        ('hate', 'Hate speech'),
+        ('violence', 'Violence or threats'),
+        ('sexual', 'Sexual content'),
+        ('illegal', 'Illegal activity'),
+        ('scam', 'Scam or fraud'),
+        ('other', 'Other'),
+    ]
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending review'),
+        ('no_violation', 'No policy violation'),
+        ('removed', 'Content removed'),
+        ('user_warned', 'User warned'),
+        ('user_removed', 'User removed from platform'),
+    ]
+
+    reporter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='content_reports_submitted')
+    reported_user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='content_reports_against',
+        help_text='Author of the reported content',
+    )
+    category = models.CharField(max_length=32, choices=CATEGORY_CHOICES, default='other')
+    description = models.TextField(blank=True)
+
+    post = models.ForeignKey(Post, null=True, blank=True, on_delete=models.CASCADE, related_name='content_reports')
+    reel = models.ForeignKey(Reel, null=True, blank=True, on_delete=models.CASCADE, related_name='content_reports')
+    product = models.ForeignKey('Product', null=True, blank=True, on_delete=models.CASCADE, related_name='content_reports')
+    product_review = models.ForeignKey('Review', null=True, blank=True, on_delete=models.CASCADE, related_name='content_reports')
+    service_review = models.ForeignKey('ServiceReview', null=True, blank=True, on_delete=models.CASCADE, related_name='content_reports')
+
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='pending')
+    resolution_message = models.TextField(blank=True, help_text='Sent to reporter when resolved')
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['reported_user', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"Report #{self.id} by {self.reporter.username} ({self.get_category_display()})"
 
 
 # ============================================================================
