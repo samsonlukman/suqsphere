@@ -45,6 +45,7 @@ if [[ "$DEPLOY_PROJECT4" == "1" ]]; then
 fi
 
 echo "--- migrate · collectstatic · reload services ---"
+echo "(PostgreSQL: forward migrations only — migrate --noinput; no flush/reset)"
 "${SSH_BASE[@]}" "$SSH_HOST" bash -s <<REMOTE
 set -euo pipefail
 cd "$REMOTE_APP_DIR"

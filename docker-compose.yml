@@ -1,0 +1,92 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: suqsphere_db
+      POSTGRES_USER: suqsphere_user
+      POSTGRES_PASSWORD: Boolean@int95
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"  # 5433 on host to avoid conflict with local Postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U suqsphere_user -d suqsphere_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  web:
+    build: .
+    command: daphne -b 0.0.0.0 -p 8000 project4.asgi:application
+    volumes:
+      - .:/app
+      - static_volume:/app/staticfiles
+      - media_volume:/app/media
+    ports:
+      - "8000:8000"
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: suqsphere_db
+      DB_USER: suqsphere_user
+      DB_PASSWORD: Boolean@int95
+      REDIS_HOST: redis
+      REDIS_URL: redis://redis:6379/0
+      DEBUG: "True"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  celery-worker:
+    build: .
+    command: celery -A project4 worker -l info --concurrency=2
+    volumes:
+      - .:/app
+    environment:
+      SKIP_DJANGO_SETUP: "1"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: suqsphere_db
+      DB_USER: suqsphere_user
+      DB_PASSWORD: Boolean@int95
+      REDIS_HOST: redis
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  celery-beat:
+    build: .
+    command: celery -A project4 beat -l info
+    volumes:
+      - .:/app
+    environment:
+      SKIP_DJANGO_SETUP: "1"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: suqsphere_db
+      DB_USER: suqsphere_user
+      DB_PASSWORD: Boolean@int95
+      REDIS_HOST: redis
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      celery-worker:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  static_volume:
+  media_volume:

@@ -2,6 +2,10 @@
 db.sqlite3
 *.sqlite3
 
+# Ignore DB dumps (contain production data)
+*.sql.gz
+suqsphere_dump.sql*
+
 # Ignore migration cache files
 *.pyc
 __pycache__/
@@ -14,3 +18,13 @@ media/
 
 # Virtual environment
 venv/
+
+# Collected static (run collectstatic on the server)
+staticfiles/
+
+# Celery beat local schedules
+celerybeat-schedule.bak
+celerybeat-schedule.dat
+celerybeat-schedule.dir
+
+.DS_Store

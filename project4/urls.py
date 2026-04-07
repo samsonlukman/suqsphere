@@ -21,6 +21,7 @@ from django.conf.urls.static import static
 from network.api.assetlinks_views import assetlinks_json
 from network.api.apple_app_site_association_views import apple_app_site_association
 from network.api.app_ads_views import app_ads_txt
+from ileyaorders.views import WaitlistCreateAPIView, ileya2026_landing
 
 urlpatterns = [
     # Favicon / app icons (served from static; users can replace the files)
@@ -36,6 +37,8 @@ urlpatterns = [
     # IAB app-ads.txt for ad inventory (e.g. AdMob) – must be at domain root
     path('app-ads.txt', app_ads_txt, name='app_ads_txt'),
     path('app-ads.txt/', app_ads_txt, name='app_ads_txt_slash'),
+    path("ileya-order/", ileya2026_landing, name="ileya_order"),
+    path("api/waitlist/", WaitlistCreateAPIView.as_view(), name="api_waitlist"),
     path("", include("network.urls")),
     path('', include('network.routing')),
 ]

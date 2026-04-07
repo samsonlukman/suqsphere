@@ -3,14 +3,20 @@
 # - Ensures venv is not in git (already in .gitignore).
 # - On server: pull, migrate, collectstatic, reload nginx, restart daphne.
 #
-# Usage:
-#   From repo root (suqproject/):  ./suqsphere/scripts/deploy-to-production.sh
-#   Or with explicit SSH:          SSH_HOST=ubuntu@suqsphere.com ./suqsphere/scripts/deploy-to-production.sh
-#   Or with key:                   SSH_KEY=/path/to/your.pem SSH_HOST=ubuntu@suqsphere.com ./suqsphere/scripts/deploy-to-production.sh
+# Usage (git root must be the Django project, i.e. suqsphere/):
+#   cd /path/to/suqsphere && ./scripts/deploy-to-production.sh
+#   SSH_HOST=ubuntu@suqsphere.com ./scripts/deploy-to-production.sh
+#   SSH_KEY=/path/to/key.pem SSH_HOST=ubuntu@suqsphere.com ./scripts/deploy-to-production.sh
+#
+# Production DB (PostgreSQL): this script only runs `migrate --noinput` (forward migrations).
+# It does NOT flush, drop, or reset the database. Never run migrate --fake on production unless you intend to.
+# To preview SQL first: on the server, run `source venv/bin/activate && python manage.py migrate --plan`
+#
+# SKIP_PUSH=1  — only run remote pull / migrate / collectstatic / services (no local git push)
 
 set -e
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 # Defaults; override with env
@@ -45,6 +51,7 @@ $SSH_CMD "set -e
   git pull origin
   source venv/bin/activate
   pip install -r requirements.txt -q
+  echo '--- PostgreSQL: applying forward migrations only (migrate --noinput) ---'
   python manage.py migrate --noinput
   python manage.py collectstatic --noinput
   sudo systemctl reload nginx

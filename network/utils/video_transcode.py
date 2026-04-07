@@ -8,6 +8,19 @@ from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+# Nginx (or any non-Django Unix user) serves MEDIA_ROOT; temp files from mkstemp are 0o600 → 403 Forbidden.
+_MEDIA_FILE_MODE = 0o644
+
+
+def ensure_media_file_world_readable(path: Optional[str]) -> None:
+    """Set owner-read/write + world-read so the front-end web server can serve the file."""
+    if not path or not os.path.isfile(path):
+        return
+    try:
+        os.chmod(path, _MEDIA_FILE_MODE)
+    except OSError:
+        pass
+
 
 def _which(cmd: str) -> Optional[str]:
     return shutil.which(cmd)
@@ -242,6 +255,7 @@ def normalize_reel_video_for_playback(path: str, *, always_reencode: bool = Fals
             raise RuntimeError("transcode output invalid")
 
         os.replace(tmp_path, path)
+        ensure_media_file_world_readable(path)
         logger.info(
             "normalize_reel_video_for_playback: ok %s (codec_in=%s need_scale=%s need_codec=%s)",
             path,

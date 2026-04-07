@@ -46,6 +46,8 @@ def _build_notification_url(notification_type, metadata):
         gid = m.get('gig_id')
         if gid is not None:
             return f"gig/{gid}"
+    if notification_type == 'market_promo':
+        return "market"
     if notification_type == 'purchase':
         oid = m.get('order_id')
         if oid is not None:
@@ -134,7 +136,10 @@ class NotificationService:
         }
 
         # Title without announcement emoji so notification shows app (SuqSphere) logo as icon
-        push_title = f"New {notification_type.replace('_', ' ').title()}!"
+        if notification_type == 'market_promo':
+            push_title = metadata.get('push_title') or 'SuqSphere Market'
+        else:
+            push_title = f"New {notification_type.replace('_', ' ').title()}!"
         print(f"📱 Sending push to {device_tokens.count()} device(s) for {recipient.username}")
         print(f"[Notification payload] title={push_title!r} message={message!r} data={data}")
         for dt in device_tokens:

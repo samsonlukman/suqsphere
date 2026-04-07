@@ -45,7 +45,11 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
 from network.models import *
-from network.utils.video_transcode import generate_reel_thumbnail, normalize_reel_video_for_playback
+from network.utils.video_transcode import (
+    ensure_media_file_world_readable,
+    generate_reel_thumbnail,
+    normalize_reel_video_for_playback,
+)
 from .serializers import *
 from django.contrib.auth import get_user_model
 from django.contrib.auth import login, logout
@@ -1183,6 +1187,12 @@ class ReelListCreateView(APIView):
                             os.unlink(tmp_path)
             except Exception:
                 pass
+
+            # Transcode uses mkstemp (0o600); ensure nginx can still read the final file.
+            if reel.video and getattr(reel.video, "path", None):
+                ensure_media_file_world_readable(reel.video.path)
+            if reel.thumbnail and getattr(reel.thumbnail, "path", None):
+                ensure_media_file_world_readable(reel.thumbnail.path)
 
             serializer = ReelSerializer(reel, context={'request': request})
             return Response(serializer.data, status=status.HTTP_201_CREATED)

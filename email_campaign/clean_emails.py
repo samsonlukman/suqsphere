@@ -1,52 +1,67 @@
+#!/usr/bin/env python3
+"""
+Clean emails.csv:
+  - drop rows without '@'
+  - drop rows containing 'example' (case-insensitive)
+  - dedupe (case-insensitive, keep first casing)
+  - optional: only keep addresses ending in .com (--require-com)
+
+Default: does NOT require .com (all valid TLDs kept).
+"""
+import argparse
 import csv
-import re
-import dns.resolver
+import os
 
-INPUT_FILE = "emails.csv"
-OUTPUT_FILE = "clean_emails.csv"
-DNS_TIMEOUT = 3  # seconds
+INPUT_CSV = "emails.csv"
 
-EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-def has_mx_record(domain):
-    try:
-        resolver = dns.resolver.Resolver()
-        resolver.lifetime = DNS_TIMEOUT
-        resolver.resolve(domain, "MX")
-        return True
-    except Exception:
-        return False
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--require-com",
+        action="store_true",
+        help="Only keep addresses whose local part+domain ends with .com",
+    )
+    args = ap.parse_args()
 
-clean_emails = []
+    path = os.path.join(os.path.dirname(__file__), INPUT_CSV)
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        rows = list(reader)
 
-with open(INPUT_FILE, newline="", encoding="utf-8") as f:
-    reader = csv.reader(f)
+    start = 0
+    if rows and rows[0] and rows[0][0].strip().lower() == "email":
+        start = 1
 
-    for row in reader:
-        # 🔒 skip empty rows
+    seen = set()
+    cleaned = []
+    for row in rows[start:]:
         if not row:
             continue
-
-        email = row[0].strip()
-
-        # 🔒 skip empty email cells
-        if not email:
+        e = row[0].strip()
+        el = e.lower()
+        if "@" not in e:
             continue
-
-        # 🔒 syntax check
-        if not EMAIL_REGEX.match(email):
+        if "example" in el:
             continue
+        if args.require_com and not el.endswith(".com"):
+            continue
+        if el in seen:
+            continue
+        seen.add(el)
+        cleaned.append(e)
 
-        domain = email.split("@", 1)[1]
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["email"])
+        for e in cleaned:
+            w.writerow([e])
 
-        # 🔒 MX check (fast + timeout)
-        if has_mx_record(domain):
-            clean_emails.append(email)
+    print(
+        f"Wrote {len(cleaned)} emails to {INPUT_CSV} "
+        f"(require .com: {args.require_com})"
+    )
 
-with open(OUTPUT_FILE, "w", newline="", encoding="utf-8") as f:
-    writer = csv.writer(f)
-    writer.writerow(["email"])
-    for email in clean_emails:
-        writer.writerow([email])
 
-print(f"✅ Done. {len(clean_emails)} clean emails saved to {OUTPUT_FILE}")
+if __name__ == "__main__":
+    main()

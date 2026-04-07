@@ -888,6 +888,7 @@ class Notification(models.Model):
         ('withdrawal_approved', 'Withdrawal Approved'),
         ('withdrawal_rejected', 'Withdrawal Rejected'),
         ('new_product', 'New Product'),
+        ('market_promo', 'Market Promo'),
         ('reply', 'Reply'),
         ('tag', 'Tag'),
         ('mention', 'Mention'),

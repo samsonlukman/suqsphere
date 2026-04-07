@@ -9,11 +9,19 @@ from datetime import timedelta
 # --- BASE DIR ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Load .env from project root (e.g. DB_* on production). python-dotenv is in requirements.txt.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
+except ImportError:
+    pass
+
 # ============================================================
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG =  False# 🚀 Set to False in production
+DEBUG =  True# 🚀 Set to False in production
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
@@ -22,7 +30,7 @@ FRONTEND_URL = "https://suqsphere.com"
 DEFAULT_AVATAR_URL = f"{FRONTEND_URL}/static/landing/favicon.png"
 
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.47.124.38', '10.51.149.66', '10.32.97.66', '127.0.0.1', 
+    'suqsphere.com', '10.142.156.38', "10.16.73.38", '10.16.73.38', '10.51.149.66', '10.32.97.66', '127.0.0.1',
     'www.suqsphere.com', '10.124.104.66', '10.168.29.66', '172.20.10.12',
       '192.168.0.202', '192.168.0.50', '10.219.198.66', 'localhost', '*'
 ]
@@ -33,6 +41,7 @@ ALLOWED_HOSTS = [
 INSTALLED_APPS = [
     'daphne',
     'channels',
+    'ileyaorders.apps.IleyaordersConfig',
     'network.apps.NetworkConfig',  # Use AppConfig to enable auto-start Celery Beat in development
     'django_celery_results',
     'django.contrib.admin',
@@ -67,15 +76,26 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'project4.urls'
 
 REST_FRAMEWORK = {
-    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.AllowAny']
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.AllowAny'],
+    # API abuse protection: throttle both anonymous and authenticated clients.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '60/minute',
+        'user': '120/minute',
+    },
 }
 
 CSRF_TRUSTED_ORIGINS = [
     'https://suqsphere.com',
     'https://www.suqsphere.com',
-    'http://10.116.30.66:8000',
+    'http://10.142.156.38:8000',
     'http://172.23.224.1:8000',
     'http://10.239.156.66:8000',
+    'http://10.41.188.38:8000',
+    'http://10.16.73.38:8000',
     'http://127.0.0.1:8000',
     'http://localhost:8000',
     # Note: These values must include the scheme (http:// or https://)
@@ -124,27 +144,28 @@ ASGI_APPLICATION = 'project4.asgi.application'
 # ============================================================
 # 🗄️ DATABASE CONFIGURATION
 # ============================================================
+# Production: set DB_HOST (and DB_NAME, DB_USER, DB_PASSWORD, DB_PORT) in .env or the process environment.
+# Local dev: omit DB_HOST to use SQLite.
 
-"""
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',  # ❗ Replace with PostgreSQL/MySQL in production if needed
-        'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+_db_host = (os.environ.get("DB_HOST") or "").strip()
+if _db_host:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.environ.get("DB_NAME", "suqsphere-db"),
+            "USER": os.environ.get("DB_USER", "suqsphere_user"),
+            "PASSWORD": os.environ.get("DB_PASSWORD", ""),
+            "HOST": _db_host,
+            "PORT": os.environ.get("DB_PORT", "5432"),
+        }
     }
-}
-
-"""
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': 'suqsphere_db',
-        'USER': 'suqsphere_user',
-        'PASSWORD': 'Boolean@int95',
-        'HOST': 'localhost',
-        'PORT': '5432',
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.path.join(BASE_DIR, "db.sqlite3"),
+        }
     }
-}
-
 
 # ============================================================
 # 👥 AUTH CONFIGURATION
@@ -170,7 +191,11 @@ USE_TZ = True
 # ============================================================
 # 📧 EMAIL CONFIGURATION
 # ============================================================
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+# Local dev: export DJANGO_EMAIL_CONSOLE=1 to print mail to the console (no SMTP).
+if os.environ.get('DJANGO_EMAIL_CONSOLE') == '1':
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = "smtp.hostinger.com"
 EMAIL_PORT = 587  # TLS port
 EMAIL_HOST_USER = "support@suqsphere.com"  # SMTP authentication username
@@ -183,12 +208,29 @@ DEFAULT_FROM_EMAIL = 'support@suqsphere.com'  # Changed to match EMAIL_HOST_USER
 SERVER_EMAIL = DEFAULT_FROM_EMAIL  # Email address used for error messages sent to admins
 SUPPORT_EMAIL = 'support@suqsphere.com'  # Support email for reports and disputes
 
+# Who receives automated moderation/safety emails (content reports, user blocks, etc.):
+# - SUPPORT_EMAIL (above)
+# - ADMINS (Django convention: list of ("Name", "email") tuples)
+# - MODERATION_EMAILS (plain extra addresses)
+# - Plus every active User with is_staff or is_superuser and a non-empty email
+#   (see EmailService._get_moderation_recipients in network/email_service.py).
+ADMINS = [
+    # ('Site Admin', 'admin@example.com'),
+]
+MODERATION_EMAILS = [
+    # 'safety@example.com',
+]
+
 # ============================================================
 # 🖼️ STATIC & MEDIA
 # ============================================================
 STATIC_URL = '/static/'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
+# So nginx (different Unix user than Gunicorn/Django) can read uploaded media — avoids 403 on /media/...
+FILE_UPLOAD_PERMISSIONS = 0o644
+FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o755
 
 # Source static files (checked by Django staticfiles finders)
 STATICFILES_DIRS = [
@@ -212,8 +254,10 @@ else:
 # ============================================================
 # 🚀 Celery Configuration (Production with Redis)
 # ============================================================
-CELERY_BROKER_URL = 'redis://127.0.0.1:6379/0'
-CELERY_RESULT_BACKEND = 'redis://127.0.0.1:6379/0'
+_redis_host = os.environ.get('REDIS_HOST', '127.0.0.1')
+_redis_url = os.environ.get('REDIS_URL', f'redis://{_redis_host}:6379/0')
+CELERY_BROKER_URL = _redis_url
+CELERY_RESULT_BACKEND = _redis_url
 CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TASK_ACKS_LATE = True
@@ -256,7 +300,7 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [("127.0.0.1", 6379)],
+            "hosts": [(os.environ.get("REDIS_HOST", "127.0.0.1"), 6379)],
         },
     },
 }

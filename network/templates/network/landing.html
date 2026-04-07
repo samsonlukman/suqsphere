@@ -143,7 +143,7 @@
         margin-left: calc(50% - 50vw);
       }
 
-      /* Hero — nav once above the box; bordered area = art + lead + CTA only */
+      /* Hero — nav above box; bordered area = banner art only; tagline + CTA below */
       .hero-stack {
         position: relative;
         background: var(--page-bg);
@@ -164,6 +164,11 @@
         border: none;
         border-radius: 999px;
         box-shadow: none;
+      }
+      /* Allow side columns to shrink so links wrap instead of overflowing the viewport */
+      .nav-pill > .nav-side,
+      .nav-pill > .brand {
+        min-width: 0;
       }
       .nav-side {
         display: flex;
@@ -215,72 +220,16 @@
         box-sizing: border-box;
       }
       .hero-bordered {
-        position: relative;
         width: 100%;
-        max-width: 1259px;
         margin: 0 auto;
-        border: 1px solid #000000;
-        border-radius: clamp(22px, 3.5vw, 36px);
-        overflow: hidden;
-        background: var(--page-bg);
-        box-shadow: var(--shadow-lift);
       }
       .hero-canvas {
-        position: relative;
-        min-height: clamp(280px, 48vw, 420px);
+        line-height: 0;
       }
       .hero-bg-img {
-        position: absolute;
-        inset: 0;
         width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: center center;
+        height: auto;
         display: block;
-      }
-      .hero-fg {
-        position: relative;
-        z-index: 2;
-        display: flex;
-        align-items: center;
-        justify-content: flex-start;
-        padding: clamp(32px, 6vw, 56px) clamp(16px, 3vw, 28px) clamp(24px, 4vw, 40px);
-        min-height: inherit;
-      }
-      .hero-copy-card {
-        position: relative;
-        z-index: 3;
-        max-width: 26.5rem;
-        padding: clamp(20px, 3vw, 28px) clamp(18px, 2.5vw, 26px);
-        border-radius: clamp(16px, 2.5vw, 24px);
-        background: rgba(255, 253, 248, 0.96);
-        backdrop-filter: blur(6px);
-        border: 1px solid rgba(255, 255, 255, 0.65);
-        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
-      }
-      .hero-copy-card h1 {
-        margin: 0 0 14px;
-        font-family: "Cormorant Garamond", Georgia, serif;
-        font-size: clamp(1.35rem, 2.8vw, 2rem);
-        line-height: 1.18;
-        letter-spacing: -0.01em;
-        color: #2c221c;
-        font-weight: 600;
-      }
-      .hero-head-bold {
-        font-weight: 700;
-      }
-      .hero-head-rest {
-        font-weight: 600;
-      }
-      .hero-lead {
-        margin: 0 0 18px;
-        font-family: var(--font);
-        font-size: clamp(13px, 1.5vw, 15px);
-        font-weight: 600;
-        line-height: 1.65;
-        color: #3d332c;
-        max-width: 32em;
       }
       .hero-note {
         margin: 10px 0 0;
@@ -535,6 +484,10 @@
         height: auto;
         display: block;
         vertical-align: middle;
+        /* Crisper downscaling on HiDPI (photos / UI screenshots) */
+        image-rendering: high-quality;
+        -webkit-backface-visibility: hidden;
+        backface-visibility: hidden;
       }
       .carousel-hint {
         text-align: center;
@@ -548,7 +501,7 @@
       .team {
         margin-bottom: clamp(48px, 8vw, 80px);
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(3, 1fr);
         gap: clamp(16px, 2.5vw, 24px);
       }
       .member {
@@ -731,9 +684,6 @@
       }
 
       @media (max-width: 900px) {
-        .hero-copy-card {
-          max-width: none;
-        }
         .about {
           grid-template-columns: 1fr;
         }
@@ -749,25 +699,40 @@
         .footer-monogram {
           text-align: center;
         }
-      }
-      @media (max-width: 600px) {
+        /* Header: stack logo + menus so nothing overflows on tablet/phone */
         .nav-pill {
-          grid-template-columns: 1fr;
-          justify-items: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
           text-align: center;
-          row-gap: 8px;
-          border-radius: var(--radius-md);
+          row-gap: 10px;
           column-gap: 0;
-          padding: 10px 16px;
+          border-radius: var(--radius-md);
+          padding: clamp(10px, 2.5vw, 14px) clamp(12px, 3vw, 20px);
+          max-width: 100%;
+        }
+        .nav-pill .brand {
+          order: -1;
+          justify-content: center;
         }
         .nav-side,
         .nav-side--right {
           justify-content: center;
-          gap: clamp(1rem, 4vw, 1.5rem);
+          width: 100%;
+          max-width: 100%;
+          gap: clamp(0.5rem, 2vw, 1rem);
         }
         .nav-side a {
-          padding: 6px 10px;
+          white-space: normal;
+          padding: 6px 8px;
+          line-height: 1.25;
         }
+        .footer-links {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          max-width: 100%;
+        }
+      }
+      @media (max-width: 600px) {
         .hero--contained {
           padding-top: 12px;
         }
@@ -780,6 +745,22 @@
         }
         .footer-links {
           grid-template-columns: 1fr;
+          gap: 24px;
+        }
+        .nav-pill {
+          padding: 10px 12px;
+          row-gap: 8px;
+        }
+        .nav-side,
+        .nav-side--right {
+          flex-direction: column;
+          align-items: center;
+          gap: 4px;
+        }
+        .nav-side a {
+          display: block;
+          width: 100%;
+          max-width: 280px;
         }
       }
       .news-teaser {
@@ -822,34 +803,16 @@
               </div>
             </header>
             <div class="hero-bordered">
-              <div class="hero-canvas">
+              <div class="hero-canvas" aria-hidden="true">
                 <img
                   class="hero-bg-img"
-                  src="{% static 'landing/hero-banner.jpg' %}"
-                  alt="Illustrated city scene with people and SuqSphere mobile app."
-                  width="1259"
-                  height="429"
+                  src="{% static 'landing/hero-banner-ethical.png' %}"
+                  alt=""
+                  width="2048"
+                  height="696"
                   loading="eager"
                   decoding="async"
                 />
-                <div class="hero-fg">
-                  <div class="hero-copy-card">
-                    <h1 id="hero-title">
-                      <span class="hero-head-bold">Connect. Work. Trade &amp; More.</span>
-                      <span class="hero-head-rest"> It&rsquo;s An Ethical System</span>
-                    </h1>
-                    <p class="hero-lead">
-                      Discover endless opportunities, find your next job, trade seamlessly, have fun and keep it all clean.
-                    </p>
-                    <a
-                      class="btn-cta"
-                      href="https://play.google.com/store/apps/details?id=com.app.suqsphere"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      >Get Started</a
-                    >
-                  </div>
-                </div>
               </div>
             </div>
             <p class="hero-note">Mobile-first. Web experience coming later.</p>
@@ -863,8 +826,8 @@
             <img
               src="{% static 'landing/about-team-ethical.png' %}"
               alt="SuqSphere team — diverse members in branded shirts: Connect. Grow. Work Ethically."
-              width="392"
-              height="457"
+              width="784"
+              height="914"
               loading="lazy"
             />
           </div>
@@ -882,13 +845,13 @@
             </p>
             <div class="about-author">
               <img
-                src="{% static 'landing/lukman-bashir-lucas.png' %}"
-                alt="Lukman Bashir Lucas"
-                width="56"
-                height="56"
+                src="{% static 'landing/lukman-o-samson.png' %}"
+                alt="Lukman O. Samson"
+                width="944"
+                height="944"
               />
               <div>
-                <strong>Lukman Bashir Lucas</strong>
+                <strong>Lukman O. Samson</strong>
                 <span>Developer / CEO</span>
               </div>
             </div>
@@ -953,14 +916,14 @@
               tabindex="0"
               role="region"
               aria-roledescription="carousel"
-              aria-label="SuqSphere app screens — swipe horizontally to browse"
+              aria-label="SuqSphere app screens — six screenshots, swipe horizontally"
             >
           <div class="shot">
             <img
-              src="{% static 'landing/app-inside-01-marketplace.png' %}"
-              alt="Marketplace — featured products and catalog"
-              width="154"
-              height="340"
+              src="{% static 'landing/app-inside-01.png' %}"
+              alt="SuqSphere — Gigs home, browse available gigs and jobs"
+              width="420"
+              height="925"
               loading="eager"
               decoding="async"
             />
@@ -968,9 +931,9 @@
           <div class="shot">
             <img
               src="{% static 'landing/app-inside-02.png' %}"
-              alt="Friends and following feed"
-              width="174"
-              height="387"
+              alt="SuqSphere — Profile, posts and listings"
+              width="420"
+              height="925"
               loading="lazy"
               decoding="async"
             />
@@ -978,39 +941,39 @@
           <div class="shot">
             <img
               src="{% static 'landing/app-inside-03.png' %}"
-              alt="Social feed with market listing carousel"
-              width="188"
-              height="408"
+              alt="SuqSphere — Marketplace, featured and products"
+              width="420"
+              height="925"
               loading="lazy"
               decoding="async"
             />
           </div>
           <div class="shot">
             <img
-              src="{% static 'landing/app-inside-04-product.png' %}"
-              alt="Marketplace product detail"
-              width="153"
-              height="333"
+              src="{% static 'landing/app-inside-04.png' %}"
+              alt="SuqSphere — Home feed with market listings"
+              width="420"
+              height="925"
               loading="lazy"
               decoding="async"
             />
           </div>
           <div class="shot">
             <img
-              src="{% static 'landing/app-inside-05-create-listing.png' %}"
-              alt="Create marketplace listing"
-              width="195"
-              height="430"
+              src="{% static 'landing/app-inside-05.png' %}"
+              alt="SuqSphere — Marketplace, all products grid"
+              width="420"
+              height="925"
               loading="lazy"
               decoding="async"
             />
           </div>
           <div class="shot">
             <img
-              src="{% static 'landing/app-inside-06-create-menu.png' %}"
-              alt="Create menu — post, reel, market listing, gig"
-              width="192"
-              height="426"
+              src="{% static 'landing/app-inside-06.png' %}"
+              alt="SuqSphere — Friends and following feed"
+              width="420"
+              height="925"
               loading="lazy"
               decoding="async"
             />
@@ -1022,28 +985,23 @@
         <h2 class="section-title section-title--spaced" id="team">Meet The <em>Team</em></h2>
         <section class="team" aria-label="Team">
           <article class="member">
-            <img src="{% static 'landing/lukman-bashir-lucas.png' %}" alt="Lukman Bashir Lucas" loading="lazy" />
-            <b>Lukman Bashir Lucas</b>
+            <img src="{% static 'landing/lukman-o-samson.png' %}" alt="Lukman O. Samson" loading="lazy" />
+            <b>Lukman O. Samson</b>
             <small>Developer / CEO</small>
           </article>
           <article class="member">
-            <img src="{% static 'landing/screenshot-02.png' %}" alt="" loading="lazy" />
-            <b>Adnan Adeyemi</b>
-            <small>Design / Media</small>
+            <div class="ph">
+              <img src="{% static 'landing/logo.png' %}" alt="" loading="lazy" />
+            </div>
+            <b>Ashraff Adeyemo</b>
+            <small>Design / media / Co-Founder</small>
           </article>
           <article class="member">
             <div class="ph">
               <img src="{% static 'landing/logo.png' %}" alt="" loading="lazy" />
             </div>
-            <b>Anas Baraq</b>
-            <small>Cybersecurity</small>
-          </article>
-          <article class="member">
-            <div class="ph">
-              <img src="{% static 'landing/logo.png' %}" alt="" loading="lazy" />
-            </div>
-            <b>Simbiaty</b>
-            <small>Social Media Manager</small>
+            <b>Azeez Razaq</b>
+            <small>Cybersecurity / Co-Founder</small>
           </article>
         </section>
 
