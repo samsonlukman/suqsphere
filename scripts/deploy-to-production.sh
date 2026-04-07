@@ -13,6 +13,12 @@
 # To preview SQL first: on the server, run `source venv/bin/activate && python manage.py migrate --plan`
 #
 # SKIP_PUSH=1  — only run remote pull / migrate / collectstatic / services (no local git push)
+#
+# If the server copy is NOT a git clone (no .git on the server), `git pull` will fail.
+# After `git push origin master`, sync from your machine, e.g. (preserve server .env):
+#   rsync -avz --exclude 'venv/' --exclude '.git/' --exclude '.env' --exclude 'media/' --exclude 'staticfiles/' \
+#     -e "ssh -i \$SSH_KEY" ./ ubuntu@suqsphere.com:/home/ubuntu/suqsphere/
+# Then SSH in and run: migrate, collectstatic, reload nginx, restart daphne (see script body).
 
 set -e
 
