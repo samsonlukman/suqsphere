@@ -37,6 +37,7 @@ urlpatterns = [
     # IAB app-ads.txt for ad inventory (e.g. AdMob) – must be at domain root
     path('app-ads.txt', app_ads_txt, name='app_ads_txt'),
     path('app-ads.txt/', app_ads_txt, name='app_ads_txt_slash'),
+    path("ileya-order", ileya2026_landing, name="ileya_order_noslash"),
     path("ileya-order/", ileya2026_landing, name="ileya_order"),
     path("api/waitlist/", WaitlistCreateAPIView.as_view(), name="api_waitlist"),
     path("", include("network.urls")),
