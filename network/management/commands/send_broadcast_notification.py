@@ -1,6 +1,6 @@
 """
-Send a one-off system notification to all active users.
-Usage: python manage.py send_broadcast_notification
+Send a one-off system notification to all active users (push to registered device tokens).
+Usage on production: python manage.py send_broadcast_notification
 """
 from django.core.management.base import BaseCommand
 from network.models import User
@@ -8,8 +8,8 @@ from network.notifications.service import NotificationService
 
 
 BROADCAST_MESSAGE = (
-    "150, 000 naira up for grabs on suqsphere. "
-    "Check first pinned first on Suqsphere."
+    "SuqSphere now has Groups — join communities you care about. "
+    "You can post the services you offer in Gigs: open Services from the home toolbar."
 )
 
 

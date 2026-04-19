@@ -1,0 +1,225 @@
+"""
+HTTP client for Embedly WaaS (staging / production).
+Base URLs: https://developer.embedly.ng/home/environments
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Optional
+
+import requests
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+STAGING_HOST = "https://waas-staging.embedly.ng"
+PRODUCTION_HOST = "https://waas-prod.embedly.ng"
+
+
+class EmbedlyAPIError(Exception):
+    def __init__(self, message: str, *, status_code: Optional[int] = None, payload: Any = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.payload = payload
+
+
+class EmbedlyClient:
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        use_staging: Optional[bool] = None,
+    ):
+        self.api_key = (api_key if api_key is not None else getattr(settings, "EMBEDLY_API_KEY", "") or "").strip()
+        self.organization_id = (
+            organization_id if organization_id is not None else getattr(settings, "EMBEDLY_ORGANIZATION_ID", "") or ""
+        ).strip()
+        if use_staging is None:
+            use_staging = bool(getattr(settings, "EMBEDLY_USE_STAGING", True))
+        self.use_staging = use_staging
+        self.host = STAGING_HOST if use_staging else PRODUCTION_HOST
+        self.session = requests.Session()
+        self.session.headers.update(
+            {
+                "x-api-key": self.api_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+        )
+
+    def _request(self, method: str, url: str, *, json_body: Any = None, timeout: int = 60) -> requests.Response:
+        try:
+            if json_body is not None:
+                resp = self.session.request(method, url, json=json_body, timeout=timeout)
+            else:
+                resp = self.session.request(method, url, timeout=timeout)
+        except requests.RequestException as e:
+            raise EmbedlyAPIError(str(e), status_code=None, payload=None) from e
+        return resp
+
+    def _json_or_text(self, resp: requests.Response) -> Any:
+        try:
+            return resp.json()
+        except ValueError:
+            return resp.text
+
+    def get_ngn_currency_id(self) -> str:
+        override = (getattr(settings, "EMBEDLY_NGN_CURRENCY_ID", "") or "").strip()
+        if override:
+            return override
+        url = f"{self.host}/api/v1/utilities/currencies/get"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"currencies/get HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict) or not data.get("success"):
+            raise EmbedlyAPIError(f"currencies/get failed: {data!r}", status_code=resp.status_code, payload=data)
+        rows = data.get("data") or []
+        for row in rows:
+            if (row.get("shortName") or "").upper() == "NGN":
+                cid = row.get("id")
+                if cid:
+                    return str(cid)
+        raise EmbedlyAPIError("NGN currency not found in Embedly response", payload=data)
+
+    def get_nigeria_country_id(self) -> str:
+        override = (getattr(settings, "EMBEDLY_NIGERIA_COUNTRY_ID", "") or "").strip()
+        if override:
+            return override
+        url = f"{self.host}/api/v1/utilities/countries/get"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"countries/get HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict) or not data.get("success"):
+            raise EmbedlyAPIError(f"countries/get failed: {data!r}", status_code=resp.status_code, payload=data)
+        for row in data.get("data") or []:
+            if (row.get("countryCodeTwo") or "").upper() == "NG" or (row.get("name") or "") == "Nigeria":
+                cid = row.get("id")
+                if cid:
+                    return str(cid)
+        raise EmbedlyAPIError("Nigeria not found in Embedly countries list", payload=data)
+
+    def get_individual_customer_type_id(self) -> str:
+        override = (getattr(settings, "EMBEDLY_INDIVIDUAL_CUSTOMER_TYPE_ID", "") or "").strip()
+        if override:
+            return override
+        url = f"{self.host}/api/v1/customers/types/all"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"customers/types/all HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict) or not data.get("success"):
+            raise EmbedlyAPIError(f"customers/types/all failed: {data!r}", status_code=resp.status_code, payload=data)
+        for row in data.get("data") or []:
+            if (row.get("name") or "").lower() == "individual":
+                tid = row.get("id")
+                if tid:
+                    return str(tid)
+        raise EmbedlyAPIError("Individual customer type not found", payload=data)
+
+    def create_individual_customer_v2(self, body: dict[str, Any]) -> dict[str, Any]:
+        url = f"{self.host}/WaasCore/api/v2/customers/add"
+        resp = self._request("POST", url, json_body=body)
+        data = self._json_or_text(resp)
+        if isinstance(data, dict):
+            if data.get("status") == 201 and data.get("data") and data["data"].get("id"):
+                return data["data"]
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=data.get("status") or resp.status_code, payload=data)
+        raise EmbedlyAPIError(f"Unexpected customer create response: {data!r}", status_code=resp.status_code, payload=data)
+
+    def list_customers_page(self, page: int = 1, page_size: int = 100) -> list[dict[str, Any]]:
+        url = f"{self.host}/WaasCore/api/v2/customers/get/all?page={page}&pageSize={page_size}"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"customers/get/all HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict) or not data.get("success"):
+            raise EmbedlyAPIError(f"customers/get/all failed: {data!r}", status_code=resp.status_code, payload=data)
+        return list(data.get("data") or [])
+
+    def find_customer_id_by_email(self, email: str, *, max_pages: int = 8) -> Optional[str]:
+        target = (email or "").strip().lower()
+        if not target:
+            return None
+        for page in range(1, max_pages + 1):
+            rows = self.list_customers_page(page=page, page_size=100)
+            if not rows:
+                break
+            for row in rows:
+                em = (row.get("emailAddress") or "").strip().lower()
+                if em == target:
+                    cid = row.get("id")
+                    return str(cid) if cid else None
+        return None
+
+    def submit_premium_kyc_bvn(self, customer_id: str, bvn: str) -> dict[str, Any]:
+        url = f"{self.host}/api/v1/customers/kyc/premium-kyc"
+        resp = self._request("POST", url, json_body={"customerId": customer_id, "bvn": bvn})
+        data = self._json_or_text(resp)
+        if not isinstance(data, dict):
+            raise EmbedlyAPIError(f"BVN KYC unexpected response: {data!r}", status_code=resp.status_code, payload=data)
+        if not data.get("success"):
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=resp.status_code, payload=data)
+        return data.get("data") or {}
+
+    def create_wallet(self, customer_id: str, currency_id: str, name: str = "") -> dict[str, Any]:
+        url = f"{self.host}/api/v1/wallets/add"
+        payload: dict[str, Any] = {"customerId": customer_id, "currencyId": currency_id}
+        if name:
+            payload["name"] = name
+        resp = self._request("POST", url, json_body=payload)
+        data = self._json_or_text(resp)
+        if not isinstance(data, dict):
+            raise EmbedlyAPIError(f"Unexpected wallet response: {data!r}", status_code=resp.status_code, payload=data)
+        if data.get("walletId"):
+            return data
+        inner = data.get("data")
+        if isinstance(inner, dict):
+            wid = inner.get("walletId") or inner.get("id")
+            if wid:
+                out = {
+                    "walletId": str(wid),
+                    "virtualAccount": inner.get("virtualAccount"),
+                    "message": data.get("message"),
+                }
+                if inner.get("mobNum") is not None:
+                    out["mobNum"] = inner.get("mobNum")
+                return out
+        if data.get("success") is False or str(data.get("code", "00")) not in ("00", "0", ""):
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=resp.status_code, payload=data)
+        raise EmbedlyAPIError(f"Wallet create missing walletId: {data!r}", status_code=resp.status_code, payload=data)
+
+    def list_wallets_for_customer(self, customer_id: str) -> list[dict[str, Any]]:
+        url = f"{self.host}/WaasCore/api/v1/wallets/get/list/{customer_id}"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"wallets/list HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict) or not data.get("success"):
+            raise EmbedlyAPIError(f"wallets/list failed: {data!r}", status_code=resp.status_code, payload=data)
+        return list(data.get("data") or [])

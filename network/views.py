@@ -1118,6 +1118,36 @@ def _default_og_image_url(request):
     return base + "/static/landing/og-image.png"
 
 
+def group_join_link(request, group_id):
+    """Public share link for groups (Facebook/WhatsApp). Opens app + join flow; rich OG."""
+    group = get_object_or_404(Group, pk=group_id)
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    canonical_url = f"{base_url}/join-group/{group_id}/"
+    app_url = f"suqsphere://join-group/{group_id}"
+    title = group.name[:70] + "…" if len(group.name) > 70 else group.name
+    desc = (
+        (group.description[:160] + "…")
+        if group.description and len(group.description) > 160
+        else (group.description or f"Join {group.name} on SuqSphere.")
+    )
+    og_image_url = _absolute_media_url(request, group.image if group.image else None) or _default_og_image_url(request)
+    return render(
+        request,
+        "network/deeplink_redirect.html",
+        {
+            "title": f"Join group on SuqSphere — {title}",
+            "description": desc,
+            "og_title": title,
+            "og_description": desc,
+            "og_image_url": og_image_url,
+            "canonical_url": canonical_url,
+            "app_url": app_url,
+            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+            "ios_store_url": "",
+        },
+    )
+
+
 def product_link(request, product_id):
     """Public share/deep-link entry for a marketplace product. Rich OG: image, title, description."""
     product = get_object_or_404(Product, pk=product_id)
@@ -1196,6 +1226,78 @@ def gig_link(request, gig_id):
     )
 
 
+def open_app_feed(request):
+    """Email / share entry: open mobile app home feed (matches Android pathPrefix /open/)."""
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    canonical_url = f"{base_url}/open/feed/"
+    app_url = "suqsphere://open/feed"
+    ctx = _deeplink_context(
+        canonical_url,
+        app_url,
+        title="SuqSphere — Home & feed",
+        description="Open the SuqSphere app to post, comment, and browse your feed.",
+        og_title="SuqSphere — Feed",
+        og_description="Post, comment, and connect on SuqSphere.",
+        og_image_url=_default_og_image_url(request),
+    )
+    ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    return render(request, "network/deeplink_redirect.html", ctx)
+
+
+def open_app_marketplace(request):
+    """Email / share entry: open mobile app marketplace hub."""
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    canonical_url = f"{base_url}/open/marketplace/"
+    app_url = "suqsphere://open/marketplace"
+    ctx = _deeplink_context(
+        canonical_url,
+        app_url,
+        title="SuqSphere — Marketplace",
+        description="Browse and shop on SuqSphere with escrow protection — in the app.",
+        og_title="SuqSphere — Marketplace",
+        og_description="Browse products and shop securely on SuqSphere.",
+        og_image_url=_default_og_image_url(request),
+    )
+    ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    return render(request, "network/deeplink_redirect.html", ctx)
+
+
+def open_app_gigs(request):
+    """Email / share entry: open mobile app gigs & jobs hub."""
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    canonical_url = f"{base_url}/open/gigs/"
+    app_url = "suqsphere://open/gigs"
+    ctx = _deeplink_context(
+        canonical_url,
+        app_url,
+        title="SuqSphere — Gigs & jobs",
+        description="Post jobs, apply to gigs, and manage work — in the SuqSphere app.",
+        og_title="SuqSphere — Gigs & jobs",
+        og_description="Find gigs and hire on SuqSphere.",
+        og_image_url=_default_og_image_url(request),
+    )
+    ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    return render(request, "network/deeplink_redirect.html", ctx)
+
+
+def page_not_found(request, exception):
+    """Branded 404 — referenced by handler404 in project4.urls."""
+    home = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    return render(
+        request,
+        "404.html",
+        {
+            "home_url": home,
+            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
+            "ios_store_url": "https://apps.apple.com/us/app/suqsphere/id6759906810",
+        },
+        status=404,
+    )
+
+
+def not_found_page(request):
+    """Same page at /404/ (e.g. preview); unknown URLs use handler404 when DEBUG is False."""
+    return page_not_found(request, None)
 
 
 class CustomPasswordResetView(PasswordResetView):

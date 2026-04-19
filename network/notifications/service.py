@@ -48,6 +48,10 @@ def _build_notification_url(notification_type, metadata):
             return f"gig/{gid}"
     if notification_type == 'market_promo':
         return "market"
+    if notification_type in ('group_join', 'group_post', 'group_removed'):
+        gid = m.get('group_id')
+        if gid is not None:
+            return f"join-group/{gid}"
     if notification_type == 'purchase':
         oid = m.get('order_id')
         if oid is not None:

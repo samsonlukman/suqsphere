@@ -66,6 +66,19 @@ class User(AbstractUser):
         help_text="Level of verification (basic, identity, business, premium)"
     )
 
+    # Embedly WaaS (wallet + virtual account). See network/embedly_service.py.
+    embedly_customer_id = models.CharField(max_length=36, null=True, blank=True, db_index=True)
+    embedly_wallet_id = models.CharField(max_length=36, null=True, blank=True)
+    embedly_currency_id = models.CharField(max_length=36, null=True, blank=True)
+    embedly_virtual_account_number = models.CharField(max_length=32, null=True, blank=True)
+    embedly_virtual_bank_code = models.CharField(max_length=16, null=True, blank=True)
+    embedly_virtual_bank_name = models.CharField(max_length=128, null=True, blank=True)
+    embedly_wallet_provisioned_at = models.DateTimeField(null=True, blank=True)
+    embedly_last_error = models.TextField(blank=True, default="")
+    # Email/phone last sent to Embedly customer API (includes staging synthetic values).
+    embedly_registered_email = models.CharField(max_length=120, null=True, blank=True)
+    embedly_registered_phone = models.CharField(max_length=20, null=True, blank=True)
+
 
 class Post(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, blank=True, null=True, related_name="post_user")
@@ -303,15 +316,44 @@ class ReelComment(models.Model):
     def __str__(self):
         return f"{self.author} commented on reel {self.reel.id}"
     
+class GroupCategory(models.Model):
+    """Topic labels for community groups (search & discovery)."""
+    name = models.CharField(max_length=80, unique=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
 # Define the Group model and GroupPost model
 class Group(models.Model):
-    name = models.CharField(max_length=100)  # Default value for 'name'
-    description = models.TextField(blank=True, null=True,)  # Default value for 'description'
-    creator = models.ForeignKey(User, on_delete=models.CASCADE)
-    members = models.ManyToManyField(User, related_name='group_members')
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True, null=True)
+    creator = models.ForeignKey(User, on_delete=models.CASCADE, related_name='created_groups')
+    members = models.ManyToManyField(User, related_name='group_members', blank=True)
+    image = models.ImageField(upload_to='group_images/', null=True, blank=True)
+    slug = models.SlugField(max_length=120, unique=True, blank=True)
+    category = models.ForeignKey(
+        GroupCategory,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='groups',
+    )
+    created_at = models.DateTimeField(default=timezone.now)
 
     def __str__(self):
         return f"{self.name}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.slug:
+            from django.utils.text import slugify
+            base = (slugify(self.name)[:80] or 'group')
+            self.slug = f"{base}-{self.pk}"[:120]
+            super().save(update_fields=['slug'])
 
 
 

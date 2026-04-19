@@ -8,6 +8,8 @@ from network.api import market_views
 from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views, bug_report_views
 from network.api import location_views
 from network.api import artisan_views
+from network.api import embedly_wallet_views
+from network.api import group_views
 from rest_framework.routers import DefaultRouter
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.routers import APIRootView
@@ -84,6 +86,23 @@ urlpatterns = [
     path('moderation/my-reports/', moderation_views.ContentReportListView.as_view(), name='moderation-my-reports'),
     path('follow/<int:user_id>/', FollowUnfollowView.as_view(), name='api_follow-unfollow'),
     path('posts/create/', CreatePostAPIView.as_view(), name='api_create-post'),
+
+    # Community groups
+    path('group-categories/', group_views.GroupCategoryListView.as_view(), name='api_group-categories'),
+    path('groups/search/', group_views.GroupSearchListView.as_view(), name='api_groups-search'),
+    path('groups/mine/', group_views.MyGroupsListView.as_view(), name='api_groups-mine'),
+    path('groups/create/', group_views.GroupCreateAPIView.as_view(), name='api_groups-create'),
+    path('groups/<int:pk>/update/', group_views.GroupUpdateAPIView.as_view(), name='api_groups-update'),
+    path('groups/<int:pk>/', group_views.GroupDetailAPIView.as_view(), name='api_groups-detail'),
+    path('groups/<int:pk>/join/', group_views.GroupJoinAPIView.as_view(), name='api_groups-join'),
+    path('groups/<int:pk>/leave/', group_views.GroupLeaveAPIView.as_view(), name='api_groups-leave'),
+    path('groups/<int:pk>/members/', group_views.GroupMembersListAPIView.as_view(), name='api_groups-members'),
+    path('groups/<int:pk>/members/<int:user_id>/', group_views.GroupRemoveMemberAPIView.as_view(), name='api_groups-remove-member'),
+    path('groups/<int:group_id>/posts/', group_views.GroupPostListAPIView.as_view(), name='api_groups-posts-list'),
+    path('groups/<int:group_id>/posts/create/', group_views.GroupPostCreateAPIView.as_view(), name='api_groups-posts-create'),
+    path('group-posts/<int:pk>/', group_views.GroupPostDetailAPIView.as_view(), name='api_group-post-detail'),
+    path('group-posts/<int:post_id>/add-remove-reaction/<str:reaction_type>/', group_views.GroupReactionCreateAPIView.as_view(), name='api_group-post-reaction'),
+    path('group-comments/', group_views.GroupCommentListCreateAPIView.as_view(), name='api_group-comments'),
     
     # Reels URLs
     path('reels/', ReelListCreateView.as_view(), name='api_reels-list-create'),
@@ -137,6 +156,14 @@ urlpatterns = [
     path('mark-order-paid/', market_views.mark_order_paid, name='mark-order-paid'),
     path('flutterwave/webhook/', market_views.flutterwave_webhook, name='flutterwave-webhook'),
     path('manual-checkout/', manual_checkout, name='manual-checkout'),
+
+    # Embedly wallet (virtual account) — staging/prod per EMBEDLY_USE_STAGING
+    path('wallet/embedly/', embedly_wallet_views.EmbedlyWalletStatusView.as_view(), name='api-embedly-wallet-status'),
+    path(
+        'wallet/embedly/provision/',
+        embedly_wallet_views.EmbedlyWalletProvisionView.as_view(),
+        name='api-embedly-wallet-provision',
+    ),
 
     path('orders/', UserOrdersView.as_view(), name='user-orders'),
     path('purchases/', PurchaseHistoryView.as_view(), name='purchase-history'),

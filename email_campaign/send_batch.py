@@ -4,12 +4,17 @@ Simple batch email sender for SuqSphere.
 Reads recipients from: email_campaign/batches/batch_1.csv (etc)
 CSV must have a header row with column: email
 
-Usage (from suqsphere-backend/):
+Usage (from suqsphere project root):
   python email_campaign/send_batch.py --batch 1 --subject "We miss you on SuqSphere"
   python email_campaign/send_batch.py --batch 1 --subject "We miss you on SuqSphere" --confirm
 
+  Legacy plain template (old behavior):
+  python email_campaign/send_batch.py --batch 1 --subject "..." --legacy
+
   Downtime notice (AWS / service issue):
   python email_campaign/send_batch.py --batch 1 --downtime --subject "SuqSphere: Service update – we're on it" --confirm
+
+Note: Recipient addresses live in batches/*.csv only. Email body copy is defined in this script (engagement template by default).
 """
 
 import argparse
@@ -20,7 +25,23 @@ from pathlib import Path
 from typing import List, Optional
 
 
+# Brand colors (aligned with network/web_views.py + landing)
+BRAND_BROWN = "#654321"
+BRAND_YELLOW = "#fee367"
+BRAND_DARK_GREEN = "#354b32"
+PAGE_BG = "#fbfaf7"
+INK = "#1a1a1a"
+MUTED = "#4a4540"
+
+BASE_URL = "https://suqsphere.com"
 PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
+APP_STORE_URL = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+
+# Universal links: /open/… is registered in Android (pathPrefix) + Django deeplink_redirect.html
+URL_APP_FEED = "https://suqsphere.com/reels/210"
+URL_APP_MARKET = "https://suqsphere.com/reels/210"
+URL_APP_GIGS = "https://suqsphere.com/reels/210"
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 SENDER_DISPLAY_NAME = "Suqsphere"
 
@@ -35,6 +56,19 @@ We apologize for the inconvenience and thank you for your patience.
 
 SuqSphere Team"""
 
+DEFAULT_LEGACY_MESSAGE = """Hello,
+
+We miss you on SuqSphere.
+
+Please post today and join conversations so we can keep the community alive.
+
+Thank you,
+SuqSphere Team"""
+
+DEFAULT_ENGAGEMENT_INTRO = """Hello,
+
+We'd love to see you back on SuqSphere — here's where to jump in:"""
+
 
 def setup_django() -> None:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "project4.settings")
@@ -44,18 +78,10 @@ def setup_django() -> None:
 
 
 def _find_project_root() -> Path:
-    # If this file is at suqsphere-backend/email_campaign/send_batch.py
-    # then the project root is one level up.
     return SCRIPT_DIR.parent
 
 
 def find_batch_file(batch_number: int) -> Path:
-    """
-    Looks for batch_1.csv or batch_001.csv in (first that exists):
-      - email_campaign/batches/
-      - email_campaign/out/batches/
-      - project_root/batches/   (where split_into_batches.py writes when run from project root)
-    """
     candidates = [
         SCRIPT_DIR / "batches",
         SCRIPT_DIR / "out" / "batches",
@@ -88,7 +114,6 @@ def load_recipients(batch_file: Path) -> List[str]:
             if e:
                 recipients.append(e)
 
-    # de-dup preserve order
     seen = set()
     unique: List[str] = []
     for e in recipients:
@@ -100,6 +125,7 @@ def load_recipients(batch_file: Path) -> List[str]:
 
 
 def render_html(message: str, *, logo_cid: Optional[str]) -> str:
+    """Legacy: plain text message, HTML-escaped, with simple CTA row."""
     safe = (
         (message or "")
         .replace("&", "&amp;")
@@ -124,25 +150,28 @@ def render_html(message: str, *, logo_cid: Optional[str]) -> str:
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SuqSphere</title>
   </head>
-  <body style="margin:0; padding:0; background:#f7f3ea; font-family: Arial, Helvetica, sans-serif;">
+  <body style="margin:0; padding:0; background:{PAGE_BG}; font-family: Arial, Helvetica, sans-serif;">
     <div style="max-width:640px; margin:0 auto; padding:18px;">
-      <div style="background:#4b2e1f; color:#fff; padding:18px 18px 14px; border-radius:14px 14px 0 0;">
+      <div style="background:{BRAND_BROWN}; color:#fff; padding:18px 18px 14px; border-radius:14px 14px 0 0;">
         {logo_html}
         <div style="font-size:18px; font-weight:900; letter-spacing:0.2px;">SuqSphere</div>
-        <div style="margin-top:6px; font-size:13px; color:#f7c948;">Ethical Social • Escrow Marketplace • Gigs & Jobs</div>
+        <div style="margin-top:6px; font-size:13px; color:{BRAND_YELLOW};">Ethical Social • Escrow Marketplace • Gigs & Jobs</div>
       </div>
 
       <div style="background:#ffffff; padding:18px; border-radius:0 0 14px 14px; border:1px solid #eadfce; border-top:none;">
-        <div style="font-size:16px; line-height:1.55; color:#1a1a1a;">
+        <div style="font-size:16px; line-height:1.55; color:{INK};">
           {safe}
         </div>
 
         <div style="margin-top:16px;">
-          <a href="https://suqsphere.com/" style="display:inline-block; background:#1f7a3a; color:#fff; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
+          <a href="{BASE_URL}/" style="display:inline-block; background:{BRAND_DARK_GREEN}; color:#fff; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
             Open SuqSphere
           </a>
-          <a href="{PLAY_STORE_URL}" style="display:inline-block; margin-left:10px; background:#f7c948; color:#4b2e1f; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
-            Reinstall from Google Play
+          <a href="{PLAY_STORE_URL}" style="display:inline-block; margin-left:10px; background:{BRAND_YELLOW}; color:{BRAND_BROWN}; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
+            Google Play
+          </a>
+          <a href="{APP_STORE_URL}" style="display:inline-block; margin-left:10px; background:{BRAND_BROWN}; color:{BRAND_YELLOW}; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
+            App Store
           </a>
         </div>
 
@@ -157,13 +186,141 @@ def render_html(message: str, *, logo_cid: Optional[str]) -> str:
 """
 
 
+def render_engagement_html(*, intro: str, logo_cid: Optional[str]) -> str:
+    """Branded sections with links: feed, marketplace, gigs + app downloads."""
+    intro_safe = (
+        (intro or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\n", "<br/>")
+    )
+
+    logo_html = ""
+    if logo_cid:
+        logo_html = f"""
+        <div style="margin:2px 0 12px;">
+          <img src="cid:{logo_cid}" alt="SuqSphere" width="120" style="display:block; max-width:120px; height:auto;" />
+        </div>
+        """
+
+    section = """
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse; margin:14px 0 0;">
+          <tr>
+            <td style="padding:14px 16px; background:#fffef9; border:1px solid #e8dfc8; border-radius:12px;">
+              <div style="font-size:15px; font-weight:800; color:{brown}; margin-bottom:6px;">Post &amp; engage</div>
+              <p style="margin:0 0 10px; font-size:14px; line-height:1.5; color:{ink};">
+                Share updates, comment, and connect with others on the feed.
+              </p>
+              <a href="{app_feed}" style="display:inline-block; background:{green}; color:#fff; text-decoration:none; padding:10px 14px; border-radius:10px; font-weight:800; font-size:13px;">Open in app — feed</a>
+            </td>
+          </tr>
+          <tr><td style="height:10px;"></td></tr>
+          <tr>
+            <td style="padding:14px 16px; background:#fffef9; border:1px solid #e8dfc8; border-radius:12px;">
+              <div style="font-size:15px; font-weight:800; color:{brown}; margin-bottom:6px;">Marketplace</div>
+              <p style="margin:0 0 10px; font-size:14px; line-height:1.5; color:{ink};">
+                Browse products, list items, and shop with escrow protection.
+              </p>
+              <a href="{app_market}" style="display:inline-block; background:{green}; color:#fff; text-decoration:none; padding:10px 14px; border-radius:10px; font-weight:800; font-size:13px;">Open in app — marketplace</a>
+            </td>
+          </tr>
+          <tr><td style="height:10px;"></td></tr>
+          <tr>
+            <td style="padding:14px 16px; background:#fffef9; border:1px solid #e8dfc8; border-radius:12px;">
+              <div style="font-size:15px; font-weight:800; color:{brown}; margin-bottom:6px;">Gigs &amp; jobs</div>
+              <p style="margin:0 0 10px; font-size:14px; line-height:1.5; color:{ink};">
+                Post jobs, apply to gigs, and showcase your profile for hiring — all in the app.
+              </p>
+              <a href="{app_gigs}" style="display:inline-block; background:{green}; color:#fff; text-decoration:none; padding:10px 14px; border-radius:10px; font-weight:800; font-size:13px;">Open in app — gigs &amp; jobs</a>
+            </td>
+          </tr>
+        </table>
+    """.format(
+        brown=BRAND_BROWN,
+        green=BRAND_DARK_GREEN,
+        ink=INK,
+        app_feed=URL_APP_FEED,
+        app_market=URL_APP_MARKET,
+        app_gigs=URL_APP_GIGS,
+    )
+
+    return f"""\
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuqSphere</title>
+  </head>
+  <body style="margin:0; padding:0; background:{PAGE_BG}; font-family: Arial, Helvetica, sans-serif;">
+    <div style="max-width:640px; margin:0 auto; padding:18px;">
+      <div style="background:{BRAND_BROWN}; color:#fff; padding:18px 18px 14px; border-radius:14px 14px 0 0;">
+        {logo_html}
+        <div style="font-size:18px; font-weight:900; letter-spacing:0.2px;">SuqSphere</div>
+        <div style="margin-top:6px; font-size:13px; color:{BRAND_YELLOW};">Ethical Social • Escrow Marketplace • Gigs & Jobs</div>
+      </div>
+
+      <div style="background:#ffffff; padding:18px; border-radius:0 0 14px 14px; border:1px solid #e8dfc8; border-top:none;">
+        <div style="font-size:16px; line-height:1.55; color:{INK};">
+          {intro_safe}
+        </div>
+        {section}
+
+        <div style="margin-top:18px; padding-top:14px; border-top:1px solid #eadfce;">
+          <div style="font-size:13px; font-weight:800; color:{MUTED}; margin-bottom:10px;">Get the app</div>
+          <a href="{APP_STORE_URL}" style="display:inline-block; background:{BRAND_BROWN}; color:{BRAND_YELLOW}; text-decoration:none; padding:12px 16px; border-radius:12px; font-weight:900; font-size:14px;">
+            Download on the App Store
+          </a>
+          <a href="{PLAY_STORE_URL}" style="display:inline-block; margin-left:10px; background:{BRAND_YELLOW}; color:{BRAND_BROWN}; text-decoration:none; padding:12px 16px; border-radius:12px; font-weight:900; font-size:14px;">
+            Get it on Google Play
+          </a>
+        </div>
+
+        <div style="margin-top:16px;">
+          <a href="https://suqsphere.com/reels/210" style="display:inline-block; background:{BRAND_DARK_GREEN}; color:#fff; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
+            Open SuqSphere (app)
+          </a>
+        </div>
+
+        <div style="margin-top:18px; font-size:11px; color:#777; line-height:1.5;">
+          You are receiving this email because you have an account on SuqSphere.
+          If you don’t want reminders, reply to this email with “STOP”.
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
+"""
+
+
+def render_text_engagement(intro: str) -> str:
+    return (
+        "SuqSphere\n"
+        "Ethical Social • Escrow Marketplace • Gigs & Jobs\n\n"
+        f"{(intro or '').strip()}\n\n"
+        "Post & engage (opens app — feed):\n"
+        f"  {URL_APP_FEED}\n\n"
+        "Marketplace (opens app):\n"
+        f"  {URL_APP_MARKET}\n\n"
+        "Gigs & jobs (opens app):\n"
+        f"  {URL_APP_GIGS}\n\n"
+        "Download the app:\n"
+        f"  App Store: {APP_STORE_URL}\n"
+        f"  Google Play: {PLAY_STORE_URL}\n\n"
+        f"Open app (home feed): {URL_APP_FEED}\n\n"
+        "If you don’t want reminders, reply with STOP.\n"
+    )
+
+
 def render_text(message: str) -> str:
     return (
         "SuqSphere\n"
         "Ethical Social • Escrow Marketplace • Gigs & Jobs\n\n"
         f"{(message or '').strip()}\n\n"
-        "Open SuqSphere: https://suqsphere.com/\n"
-        f"Reinstall (Google Play): {PLAY_STORE_URL}\n\n"
+        f"Open SuqSphere: {BASE_URL}/\n"
+        f"App Store: {APP_STORE_URL}\n"
+        f"Google Play: {PLAY_STORE_URL}\n\n"
         "If you don’t want reminders, reply with STOP.\n"
     )
 
@@ -174,14 +331,13 @@ def main() -> None:
     parser.add_argument("--subject", required=True, help="Email subject.")
     parser.add_argument(
         "--message",
-        default=(
-            "Hello,\n\n"
-            "We miss you on SuqSphere.\n\n"
-            "Please post today and join conversations so we can keep the community alive.\n\n"
-            "Thank you,\n"
-            "SuqSphere Team"
-        ),
-        help="Message body (plain text).",
+        default=None,
+        help="Intro paragraph only (engagement template) or full body (with --legacy).",
+    )
+    parser.add_argument(
+        "--legacy",
+        action="store_true",
+        help="Use plain single-block template instead of engagement sections + links.",
     )
     parser.add_argument(
         "--downtime",
@@ -197,13 +353,16 @@ def main() -> None:
 
     if args.downtime:
         args.message = DOWNTIME_MESSAGE
+        args.legacy = True
+
+    if args.message is None:
+        args.message = DEFAULT_LEGACY_MESSAGE if args.legacy else DEFAULT_ENGAGEMENT_INTRO
 
     batch_file = find_batch_file(args.batch)
     recipients = load_recipients(batch_file)
     if not recipients:
         raise SystemExit("No emails found in batch file.")
 
-    # Ensure Django settings import works even when running from inside email_campaign/
     project_root = _find_project_root()
     if str(project_root) not in os.sys.path:
         os.sys.path.insert(0, str(project_root))
@@ -216,7 +375,6 @@ def main() -> None:
     if not from_email_addr:
         raise SystemExit("Missing DEFAULT_FROM_EMAIL/EMAIL_HOST_USER in Django settings.")
 
-    # Ensure the inbox shows a friendly sender name (instead of "support")
     if "<" in from_email_addr and ">" in from_email_addr:
         from_email = from_email_addr
     else:
@@ -229,8 +387,12 @@ def main() -> None:
         logo_bytes = logo_path.read_bytes()
         logo_cid = "suqsphere-logo"
 
-    html = render_html(args.message, logo_cid=logo_cid)
-    text = render_text(args.message)
+    if args.legacy:
+        html = render_html(args.message, logo_cid=logo_cid)
+        text = render_text(args.message)
+    else:
+        html = render_engagement_html(intro=args.message, logo_cid=logo_cid)
+        text = render_text_engagement(args.message)
 
     if not args.confirm:
         print("DRY RUN (no email sent)")
@@ -238,11 +400,11 @@ def main() -> None:
         print(f"- Recipients: {len(recipients)}")
         print(f"- From: {from_email}")
         print(f"- Subject: {args.subject}")
+        print(f"- Template: {'legacy' if args.legacy else 'engagement (sections + links)'}")
         print(f"- Logo: {'found' if logo_bytes else 'not found (sending without logo)'}")
         print("Run again with --confirm to actually send.")
         return
 
-    # Send ONE email with BCC (recommended for your '100 at a time' limit)
     connection = get_connection(fail_silently=False)
     msg = EmailMultiAlternatives(
         subject=args.subject,
@@ -265,4 +427,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

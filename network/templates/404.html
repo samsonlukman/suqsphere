@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Page not found — SuqSphere</title>
+    <meta name="robots" content="noindex,nofollow" />
+    <style>
+      :root {
+        --brown: #654321;
+        --brown-deep: #4b3232;
+        --yellow: #fee367;
+        --green: #354b32;
+        --bg: #fbfaf7;
+        --ink: #1a1a1a;
+        --muted: #4a4540;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      .shell {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 28px 20px 40px;
+      }
+      .hero {
+        background: linear-gradient(145deg, var(--brown) 0%, var(--brown-deep) 100%);
+        color: #fff;
+        border-radius: 16px 16px 0 0;
+        padding: 28px 22px 22px;
+        text-align: center;
+      }
+      .logo {
+        width: 88px;
+        height: auto;
+        display: block;
+        margin: 0 auto 14px;
+      }
+      .hero h1 {
+        margin: 0 0 8px;
+        font-size: 1.35rem;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+      }
+      .hero .tag {
+        font-size: 0.8rem;
+        color: var(--yellow);
+        font-weight: 600;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid #e8dfc8;
+        border-top: none;
+        border-radius: 0 0 16px 16px;
+        padding: 26px 22px 22px;
+        box-shadow: 0 8px 24px rgba(75, 50, 50, 0.06);
+      }
+      .card h2 {
+        margin: 0 0 10px;
+        font-size: 1.15rem;
+        font-weight: 800;
+        color: var(--brown);
+      }
+      .card p {
+        margin: 0 0 20px;
+        line-height: 1.55;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        justify-content: center;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 12px 18px;
+        border-radius: 12px;
+        font-weight: 800;
+        font-size: 0.9rem;
+        text-decoration: none;
+        border: none;
+        cursor: pointer;
+      }
+      .btn-android {
+        background: var(--yellow);
+        color: var(--brown);
+      }
+      .btn-ios {
+        background: var(--brown);
+        color: var(--yellow);
+      }
+      .btn-home {
+        background: var(--green);
+        color: #fff;
+        width: 100%;
+        margin-top: 6px;
+      }
+      .fine {
+        margin-top: 18px;
+        font-size: 0.75rem;
+        color: #888;
+        text-align: center;
+        line-height: 1.4;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="hero">
+        <img class="logo" src="{{ home_url }}/static/landing/favicon.png" width="88" height="88" alt="" />
+        <h1>SuqSphere</h1>
+        <div class="tag">Ethical social · Marketplace · Gigs</div>
+      </div>
+      <div class="card">
+        <h2>We can’t find that page</h2>
+        <p>
+          The link may be broken or the page may have moved. If you’re looking for SuqSphere on your phone,
+          download the app below.
+        </p>
+        <div class="btn-row">
+          <a class="btn btn-android" href="{{ android_store_url }}" rel="noopener">Get it on Google Play</a>
+          <a class="btn btn-ios" href="{{ ios_store_url }}" rel="noopener">Download on the App Store</a>
+        </div>
+        <a class="btn btn-home" href="{{ home_url }}/">Back to suqsphere.com</a>
+        <p class="fine">Error 404</p>
+      </div>
+    </div>
+  </body>
+</html>

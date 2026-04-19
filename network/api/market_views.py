@@ -25,6 +25,8 @@ from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
+from rest_framework.authentication import SessionAuthentication
+from .authentication import LenientTokenAuthentication
 from network.cart_utils import (
     cart_has_other_states_than,
     compute_cart_pricing,
@@ -157,6 +159,7 @@ class AddProductView(APIView):
     Only users in Nigeria can add products.
     """
     permission_classes = [IsAuthenticated]
+    authentication_classes = [LenientTokenAuthentication, SessionAuthentication]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, *args, **kwargs):

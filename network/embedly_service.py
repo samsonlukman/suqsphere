@@ -1,0 +1,357 @@
+"""
+Provision Embedly individual customers + NGN wallets (virtual accounts) for SuqSphere users.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Optional
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from network.embedly_client import EmbedlyAPIError, EmbedlyClient
+
+logger = logging.getLogger(__name__)
+
+
+def embedly_configured() -> bool:
+    return bool(
+        (getattr(settings, "EMBEDLY_API_KEY", "") or "").strip()
+        and (getattr(settings, "EMBEDLY_ORGANIZATION_ID", "") or "").strip()
+    )
+
+
+def _normalize_ng_mobile(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    s = re.sub(r"\s+", "", str(raw).strip())
+    if s.startswith("+234"):
+        s = "0" + s[4:]
+    elif s.startswith("234") and len(s) >= 13:
+        s = "0" + s[3:]
+    if s.startswith("0") and len(s) >= 10:
+        return s[:11] if len(s) >= 11 else s
+    if s.isdigit() and len(s) == 10:
+        return "0" + s
+    return s
+
+
+def _looks_like_ng_mobile_11(s: str) -> bool:
+    return bool(s) and bool(re.match(r"^0\d{10}$", s))
+
+
+def _email_valid_for_embedly(email: str) -> bool:
+    e = (email or "").strip()
+    if not e or "@" not in e:
+        return False
+    local, _, domain = e.partition("@")
+    if len(local) < 1 or len(domain) < 3 or "." not in domain:
+        return False
+    return True
+
+
+def _synthetic_staging_email(user) -> str:
+    # RFC 2606 .invalid — unique per user for staging Embedly customers
+    return f"embedly-staging-u{user.pk}@suqsphere.invalid"
+
+
+def _synthetic_staging_mobile(user) -> str:
+    # 11 digits, 080 + 8 digits derived from user id (unique in normal DB ranges)
+    n = (user.pk * 1_622_629_987) % 100_000_000
+    if n < 1_000_000:
+        n += 1_000_000
+    return f"080{n:08d}"
+
+
+def _resolve_contact_for_embedly(user) -> tuple[str, str, bool]:
+    """
+    Returns (email, mobile, used_synthetic).
+    With EMBEDLY_SYNTHETIC_CONTACT_FALLBACK (default on staging), fills missing email
+    or missing/invalid Nigerian mobile with deterministic sample values.
+    """
+    allow = bool(getattr(settings, "EMBEDLY_SYNTHETIC_CONTACT_FALLBACK", False))
+    email = (user.email or "").strip()
+    if not _email_valid_for_embedly(email):
+        email = ""
+    used = False
+    if not email:
+        if not allow:
+            raise EmbedlyAPIError(
+                "User has no email; set one or enable staging synthetic contact fallback",
+                status_code=400,
+            )
+        email = _synthetic_staging_email(user)
+        used = True
+
+    raw_phone = getattr(user, "phone_number", None)
+    mobile = _normalize_ng_mobile(raw_phone) if raw_phone else ""
+    if not _looks_like_ng_mobile_11(mobile):
+        if not allow:
+            raise EmbedlyAPIError(
+                "User needs a valid Nigerian mobile (11 digits, 0…) or enable "
+                "EMBEDLY_SYNTHETIC_CONTACT_FALLBACK for staging sample numbers",
+                status_code=400,
+            )
+        mobile = _synthetic_staging_mobile(user)
+        used = True
+
+    return email[:120], mobile, used
+
+
+def _user_display_name(user) -> str:
+    parts = [user.first_name or "", user.last_name or ""]
+    name = " ".join(p for p in parts if p).strip()
+    if name:
+        return name[:120]
+    return (user.username or f"user{user.pk}")[:120]
+
+
+def _build_customer_payload(
+    user, client: EmbedlyClient, *, email: str, mobile: str
+) -> dict[str, Any]:
+    org = client.organization_id
+    if not org:
+        raise EmbedlyAPIError("EMBEDLY_ORGANIZATION_ID is not set", status_code=500)
+    city = (getattr(user, "state", None) or "Lagos") or "Lagos"
+    address = f"{city}, {(user.country or 'Nigeria')}"
+    dob = (getattr(settings, "EMBEDLY_DEFAULT_DOB", None) or "1990-01-15T00:00:00").strip()
+    passport = (getattr(settings, "EMBEDLY_PASSPORT_PLACEHOLDER_URL", "") or "").strip() or "https://example.com/id.jpg"
+    fname = (user.first_name or user.username or "User")[:80]
+    lname = (user.last_name or "SuqSphere")[:80]
+    return {
+        "organizationId": org,
+        "firstName": fname,
+        "middleName": "",
+        "lastName": lname,
+        "dob": dob,
+        "customerTypeId": client.get_individual_customer_type_id(),
+        "customerTierId": 0,
+        "alias": (user.username or str(user.pk))[:64],
+        "countryId": client.get_nigeria_country_id(),
+        "city": str(city)[:80],
+        "address": address[:250],
+        "mobileNumber": mobile,
+        "emailAddress": email[:120],
+        "gender": "Male",
+        "maritalStatus": "Single",
+        "pepDeclaration": False,
+        "employmentStatus": "Employed",
+        "occupation": "Engineer",
+        "sourceOfFunds": "MonthlySalary",
+        "passportUrl": passport[:500],
+        "mothersMaidenName": "NA",
+        "nextOfKin": {
+            "surname": lname,
+            "firstName": fname,
+            "otherNames": "",
+            "relationship": "Friend",
+            "mobileNumber": mobile,
+            "address": address[:250],
+        },
+    }
+
+
+def _create_or_sync_wallet(
+    client: EmbedlyClient, u, currency_id: str, display: str
+) -> dict[str, Any]:
+    """Create NGN wallet or, if Embedly already has one, sync the first/default wallet row."""
+    _staging_submit_bvn_if_configured(client, u.embedly_customer_id)
+    try:
+        return client.create_wallet(u.embedly_customer_id, currency_id, name=display)
+    except EmbedlyAPIError as e:
+        if "allowed number of wallets" not in str(e).lower():
+            raise
+    rows = client.list_wallets_for_customer(u.embedly_customer_id)
+    if not rows:
+        raise EmbedlyAPIError(
+            "Embedly reported max wallets but returned no wallets for this customer",
+            payload=None,
+        ) from e
+    pick = next((r for r in rows if r.get("isDefault")), rows[0])
+    va = pick.get("virtualAccount") or {}
+    return {
+        "walletId": str(pick.get("id")),
+        "virtualAccount": va,
+        "message": "synced_existing_wallet",
+    }
+
+
+def _staging_submit_bvn_if_configured(client: EmbedlyClient, customer_id: str) -> None:
+    """Embedly staging typically requires BVN KYC before wallet creation."""
+    if not client.use_staging:
+        return
+    if not getattr(settings, "EMBEDLY_STAGING_AUTO_BVN", True):
+        return
+    pool = list(getattr(settings, "EMBEDLY_STAGING_BVN_POOL", None) or [])
+    single = (getattr(settings, "EMBEDLY_STAGING_BVN_VALUE", None) or "").strip()
+    if single and single not in pool:
+        pool.insert(0, single)
+    if not pool:
+        return
+    last_err: Optional[EmbedlyAPIError] = None
+    for bvn in pool:
+        try:
+            client.submit_premium_kyc_bvn(customer_id, bvn)
+            return
+        except EmbedlyAPIError as e:
+            msg = str(e).lower()
+            if "already completed" in msg or "already been verified" in msg:
+                return
+            if "invalid" in msg and "bvn" in msg:
+                last_err = e
+                continue
+            raise
+    if last_err:
+        raise last_err
+
+
+def provision_embedly_wallet(user) -> dict[str, Any]:
+    """Create Embedly customer (v2) and NGN wallet if missing. Updates user fields."""
+    if not embedly_configured():
+        raise EmbedlyAPIError(
+            "Embedly is not configured (set EMBEDLY_API_KEY and EMBEDLY_ORGANIZATION_ID)",
+            status_code=503,
+        )
+    client = EmbedlyClient()
+    result: dict[str, Any] = {
+        "customer_id": None,
+        "wallet_id": None,
+        "virtual_account": None,
+        "staging_synthetic_contact": False,
+    }
+
+    with transaction.atomic():
+        # Lock row to avoid duplicate provision under concurrent requests
+        u = type(user).objects.select_for_update().get(pk=user.pk)
+        currency_id = client.get_ngn_currency_id()
+        display = _user_display_name(u)
+        email, mobile, synth_contact = _resolve_contact_for_embedly(u)
+        result["staging_synthetic_contact"] = synth_contact
+        u.embedly_registered_email = email[:120]
+        u.embedly_registered_phone = mobile[:20]
+
+        if not u.embedly_customer_id:
+            linked = client.find_customer_id_by_email(email)
+            if linked:
+                u.embedly_customer_id = linked
+                u.embedly_last_error = ""
+                u.save(
+                    update_fields=[
+                        "embedly_customer_id",
+                        "embedly_last_error",
+                        "embedly_registered_email",
+                        "embedly_registered_phone",
+                    ]
+                )
+                result["customer_id"] = linked
+            else:
+                payload = _build_customer_payload(u, client, email=email, mobile=mobile)
+                cust = client.create_individual_customer_v2(payload)
+                cid = str(cust["id"])
+                u.embedly_customer_id = cid
+                u.embedly_last_error = ""
+                u.save(
+                    update_fields=[
+                        "embedly_customer_id",
+                        "embedly_last_error",
+                        "embedly_registered_email",
+                        "embedly_registered_phone",
+                    ]
+                )
+                result["customer_id"] = cid
+        else:
+            result["customer_id"] = u.embedly_customer_id
+
+        if u.embedly_wallet_id:
+            result["wallet_id"] = u.embedly_wallet_id
+            result["virtual_account"] = {
+                "account_number": u.embedly_virtual_account_number,
+                "bank_code": u.embedly_virtual_bank_code,
+                "bank_name": u.embedly_virtual_bank_name,
+            }
+            u.embedly_last_error = ""
+            u.save(
+                update_fields=[
+                    "embedly_last_error",
+                    "embedly_registered_email",
+                    "embedly_registered_phone",
+                ]
+            )
+            return result
+
+        widata = _create_or_sync_wallet(client, u, currency_id, display)
+        va = widata.get("virtualAccount") or {}
+        u.embedly_wallet_id = str(widata["walletId"])
+        u.embedly_currency_id = currency_id
+        u.embedly_virtual_account_number = str(va.get("accountNumber") or "")[:32] or None
+        u.embedly_virtual_bank_code = str(va.get("bankCode") or "")[:16] or None
+        u.embedly_virtual_bank_name = str(va.get("bankName") or "")[:128] or None
+        u.embedly_wallet_provisioned_at = timezone.now()
+        u.embedly_last_error = ""
+        u.save(
+            update_fields=[
+                "embedly_wallet_id",
+                "embedly_currency_id",
+                "embedly_virtual_account_number",
+                "embedly_virtual_bank_code",
+                "embedly_virtual_bank_name",
+                "embedly_wallet_provisioned_at",
+                "embedly_last_error",
+                "embedly_registered_email",
+                "embedly_registered_phone",
+            ]
+        )
+        result["wallet_id"] = u.embedly_wallet_id
+        result["virtual_account"] = {
+            "account_number": u.embedly_virtual_account_number,
+            "bank_code": u.embedly_virtual_bank_code,
+            "bank_name": u.embedly_virtual_bank_name,
+        }
+    return result
+
+
+def wallet_status_for_user(user) -> dict[str, Any]:
+    """Read-only status for API (optionally refreshes balances from Embedly)."""
+    out: dict[str, Any] = {
+        "embedly_configured": embedly_configured(),
+        "customer_id": user.embedly_customer_id or None,
+        "wallet_id": user.embedly_wallet_id or None,
+        "currency_id": user.embedly_currency_id or None,
+        "virtual_account": None,
+        "balances": None,
+        "provisioned_at": user.embedly_wallet_provisioned_at.isoformat()
+        if user.embedly_wallet_provisioned_at
+        else None,
+        "last_error": (user.embedly_last_error or "").strip() or None,
+        "registered_with_email": (user.embedly_registered_email or "").strip() or None,
+        "registered_with_phone": (user.embedly_registered_phone or "").strip() or None,
+    }
+    if user.embedly_virtual_account_number:
+        out["virtual_account"] = {
+            "account_number": user.embedly_virtual_account_number,
+            "bank_code": user.embedly_virtual_bank_code,
+            "bank_name": user.embedly_virtual_bank_name,
+        }
+    if not embedly_configured() or not user.embedly_customer_id:
+        return out
+    try:
+        client = EmbedlyClient()
+        wallets = client.list_wallets_for_customer(user.embedly_customer_id)
+        match = None
+        if user.embedly_wallet_id:
+            for w in wallets:
+                if str(w.get("id")) == str(user.embedly_wallet_id):
+                    match = w
+                    break
+        if match is None and wallets:
+            match = wallets[0]
+        if match:
+            out["balances"] = {
+                "available": match.get("availableBalance"),
+                "ledger": match.get("ledgerBalance"),
+            }
+    except EmbedlyAPIError as e:
+        logger.warning("Embedly wallet list failed for user %s: %s", user.pk, e)
+    return out

@@ -2,8 +2,9 @@ import csv
 import os
 import math
 
-INPUT_CSV = "emails.csv"
-OUTPUT_DIR = "batches"
+_BASE = os.path.dirname(os.path.abspath(__file__))
+INPUT_CSV = os.path.join(_BASE, "emails.csv")
+OUTPUT_DIR = os.path.join(_BASE, "batches")
 BATCH_SIZE = 50
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)

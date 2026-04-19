@@ -165,10 +165,74 @@
         border-radius: 999px;
         box-shadow: none;
       }
+      .nav-toggle {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        margin: 0;
+        padding: 0;
+        border: 1px solid rgba(61, 56, 53, 0.2);
+        border-radius: var(--radius-sm);
+        background: var(--cream-card);
+        color: var(--ink);
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      .nav-toggle:hover {
+        background: var(--cream-warm);
+        border-color: rgba(61, 90, 56, 0.35);
+      }
+      .nav-toggle:focus-visible {
+        outline: 2px solid var(--green);
+        outline-offset: 2px;
+      }
+      .nav-toggle-bars {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        width: 20px;
+      }
+      .nav-toggle-bars span {
+        display: block;
+        height: 2px;
+        border-radius: 1px;
+        background: currentColor;
+        transition: transform 0.2s ease, opacity 0.2s ease;
+      }
+      .nav-pill.is-open .nav-toggle-bars span:nth-child(1) {
+        transform: translateY(7px) rotate(45deg);
+      }
+      .nav-pill.is-open .nav-toggle-bars span:nth-child(2) {
+        opacity: 0;
+      }
+      .nav-pill.is-open .nav-toggle-bars span:nth-child(3) {
+        transform: translateY(-7px) rotate(-45deg);
+      }
+      .nav-mobile-panel,
+      .nav-mobile-panel-inner {
+        display: contents;
+      }
       /* Allow side columns to shrink so links wrap instead of overflowing the viewport */
-      .nav-pill > .nav-side,
+      .nav-pill .nav-side,
       .nav-pill > .brand {
         min-width: 0;
+      }
+      @media (min-width: 901px) {
+        .nav-mobile-panel .nav-side:first-of-type {
+          grid-column: 1;
+          justify-self: start;
+        }
+        .nav-mobile-panel .nav-side.nav-side--right {
+          grid-column: 3;
+          justify-self: end;
+        }
+        .nav-pill > .brand {
+          grid-column: 2;
+          justify-self: center;
+        }
       }
       .nav-side {
         display: flex;
@@ -277,13 +341,15 @@
       .about-photo {
         border-radius: var(--radius-lg);
         overflow: hidden;
+        aspect-ratio: 1 / 1;
+        max-width: 100%;
       }
       .about-photo img {
         width: 100%;
+        height: 100%;
         display: block;
-        aspect-ratio: 392 / 457;
         object-fit: cover;
-        object-position: center top;
+        object-position: center center;
       }
       .about-heading {
         margin: 0 0 12px;
@@ -328,6 +394,11 @@
         color: rgba(0, 0, 0, 0.1);
         margin: 0 0 6px;
         font-family: Georgia, serif;
+      }
+      .quote-mark--close {
+        margin: 8px 0 0;
+        text-align: right;
+        line-height: 0.55;
       }
       .about-copy > p {
         margin: 0 0 22px;
@@ -699,33 +770,68 @@
         .footer-monogram {
           text-align: center;
         }
-        /* Header: stack logo + menus so nothing overflows on tablet/phone */
+        /* Header: hamburger left, brand right; links in toggle panel */
         .nav-pill {
+          grid-template-columns: auto 1fr;
+          column-gap: 12px;
+          row-gap: 10px;
+          align-items: center;
+          padding: 8px clamp(12px, 3vw, 16px);
+          max-width: 100%;
+          border-radius: var(--radius-md);
+        }
+        .nav-toggle {
+          display: inline-flex;
+          grid-column: 1;
+          grid-row: 1;
+        }
+        .nav-pill > .brand {
+          grid-column: 2;
+          grid-row: 1;
+          justify-self: end;
+          justify-content: flex-end;
+        }
+        .nav-mobile-panel {
+          display: none;
+          grid-column: 1 / -1;
+          grid-row: 2;
+        }
+        .nav-pill.is-open .nav-mobile-panel {
+          display: block;
+        }
+        .nav-mobile-panel-inner {
           display: flex;
           flex-direction: column;
-          align-items: center;
-          text-align: center;
-          row-gap: 10px;
-          column-gap: 0;
-          border-radius: var(--radius-md);
-          padding: clamp(10px, 2.5vw, 14px) clamp(12px, 3vw, 20px);
-          max-width: 100%;
+          align-items: stretch;
+          gap: 4px;
+          padding: 4px 0 8px;
+          border-top: 1px solid rgba(61, 56, 53, 0.12);
+          margin-top: 2px;
         }
-        .nav-pill .brand {
-          order: -1;
-          justify-content: center;
-        }
-        .nav-side,
-        .nav-side--right {
-          justify-content: center;
+        .nav-mobile-panel .nav-side,
+        .nav-mobile-panel .nav-side--right {
+          flex-direction: column;
+          align-items: stretch;
+          justify-content: flex-start;
           width: 100%;
           max-width: 100%;
-          gap: clamp(0.5rem, 2vw, 1rem);
+          gap: 2px;
+          flex-wrap: nowrap;
         }
-        .nav-side a {
+        .nav-mobile-panel .nav-side a {
+          display: block;
+          width: 100%;
+          padding: 12px 14px;
+          border-radius: var(--radius-sm);
           white-space: normal;
-          padding: 6px 8px;
-          line-height: 1.25;
+          line-height: 1.3;
+          font-size: 14px;
+          text-align: start;
+        }
+        .nav-mobile-panel .nav-side a:hover,
+        .nav-mobile-panel .nav-side a:focus-visible {
+          background: rgba(245, 213, 26, 0.25);
+          color: var(--green);
         }
         .footer-links {
           grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -746,21 +852,6 @@
         .footer-links {
           grid-template-columns: 1fr;
           gap: 24px;
-        }
-        .nav-pill {
-          padding: 10px 12px;
-          row-gap: 8px;
-        }
-        .nav-side,
-        .nav-side--right {
-          flex-direction: column;
-          align-items: center;
-          gap: 4px;
-        }
-        .nav-side a {
-          display: block;
-          width: 100%;
-          max-width: 280px;
         }
       }
       .news-teaser {
@@ -787,19 +878,37 @@
         <section class="hero hero--contained" aria-labelledby="hero-title">
           <div class="wrap hero-wrap">
             <header class="site-header">
-              <div class="nav-pill" role="navigation" aria-label="Primary">
-                <nav class="nav-side" aria-label="Products">
-                  <a href="#features">Products</a>
-                  <a href="#features-marketplace">Other Products</a>
-                </nav>
+              <div class="nav-pill" id="site-nav-pill" role="navigation" aria-label="Primary">
+                <button
+                  type="button"
+                  class="nav-toggle"
+                  id="nav-menu-toggle"
+                  aria-expanded="false"
+                  aria-controls="primary-nav-panel"
+                  aria-label="Open menu"
+                >
+                  <span class="nav-toggle-bars" aria-hidden="true">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                  </span>
+                </button>
                 <a class="brand" href="/">
                   <img src="{% static 'landing/logo.png' %}" alt="" width="34" height="34" />
                   <span class="brand-prefix">Suq</span> <span class="brand-rest">Sphere</span>
                 </a>
-                <nav class="nav-side nav-side--right" aria-label="Company">
-                  <a href="#team">Our Team</a>
-                  <a href="#news">News</a>
-                </nav>
+                <div id="primary-nav-panel" class="nav-mobile-panel">
+                  <div class="nav-mobile-panel-inner">
+                    <nav class="nav-side" aria-label="Products">
+                      <a href="#features">Products</a>
+                      <a href="#features-marketplace">Other Products</a>
+                    </nav>
+                    <nav class="nav-side nav-side--right" aria-label="Company">
+                      <a href="#team">Our Team</a>
+                      <a href="#news">News</a>
+                    </nav>
+                  </div>
+                </div>
               </div>
             </header>
             <div class="hero-bordered">
@@ -827,7 +936,7 @@
               src="{% static 'landing/about-team-ethical.png' %}"
               alt="SuqSphere team — diverse members in branded shirts: Connect. Grow. Work Ethically."
               width="784"
-              height="914"
+              height="784"
               loading="lazy"
             />
           </div>
@@ -843,6 +952,7 @@
               the toxicity, obscenities, and harmful content too common elsewhere. Social feeds, short video, gigs, jobs,
               and commerce—built for people who want the upside of modern platforms with stronger safety and integrity.
             </p>
+            <p class="quote-mark quote-mark--close" aria-hidden="true">&#8221;</p>
             <div class="about-author">
               <img
                 src="{% static 'landing/lukman-o-samson.png' %}"
@@ -861,14 +971,14 @@
         <div class="features-shell">
         <h2 class="section-title" id="features">All Your <em>Needs</em> in One Platform</h2>
         <section class="feature-grid" aria-label="Platform features">
-          <article class="feature feature--image">
+          <article class="feature feature--image" id="features-social">
             <img class="fi" src="{% static 'landing/feature-social.png' %}" alt="Social — people connecting outdoors" loading="lazy" />
             <div class="feature-body">
               <h3>Social</h3>
               <p>Friends, connections &amp; messaging—build relationships without compromising your values.</p>
             </div>
           </article>
-          <article class="feature feature--image">
+          <article class="feature feature--image" id="features-gigs">
             <img class="fi" src="{% static 'landing/feature-gigs.png' %}" alt="Gigs — professional using SuqSphere on site" loading="lazy" />
             <div class="feature-body">
               <h3>Gigs</h3>
@@ -1051,6 +1161,36 @@
           </span>
         </div>
       </footer>
+    <script>
+      (function () {
+        var pill = document.getElementById("site-nav-pill");
+        var btn = document.getElementById("nav-menu-toggle");
+        var panel = document.getElementById("primary-nav-panel");
+        if (pill && btn && panel) {
+          function navMediaQuery() {
+            return window.matchMedia("(max-width: 900px)");
+          }
+          function setNavOpen(open) {
+            pill.classList.toggle("is-open", open);
+            btn.setAttribute("aria-expanded", open ? "true" : "false");
+            btn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+          }
+          btn.addEventListener("click", function () {
+            if (!navMediaQuery().matches) return;
+            setNavOpen(!pill.classList.contains("is-open"));
+          });
+          panel.addEventListener("click", function (e) {
+            if (e.target.closest("a")) setNavOpen(false);
+          });
+          document.addEventListener("keydown", function (e) {
+            if (e.key === "Escape" && pill.classList.contains("is-open")) setNavOpen(false);
+          });
+          window.addEventListener("resize", function () {
+            if (!navMediaQuery().matches) setNavOpen(false);
+          });
+        }
+      })();
+    </script>
     <script>
       (function () {
         var el = document.querySelector(".app-carousel");

@@ -128,11 +128,24 @@ class ConversationSerializer(serializers.ModelSerializer):
 
 
 class GroupSerializer(serializers.ModelSerializer):
-    members = UserSerializer(many=True)
+    members = UserSerializer(many=True, read_only=True)
+    image_url = serializers.SerializerMethodField()
+    category_name = serializers.CharField(source='category.name', read_only=True, allow_null=True)
 
     class Meta:
         model = Group
-        fields = ['id', 'name', 'description', 'members']
+        fields = [
+            'id', 'name', 'description', 'members', 'slug', 'image_url',
+            'category_name', 'created_at', 'creator',
+        ]
+
+    def get_image_url(self, obj):
+        if not obj.image:
+            return None
+        request = self.context.get('request')
+        if request:
+            return _ensure_media_https(request.build_absolute_uri(obj.image.url))
+        return obj.image.url
 
 
 class CommentSerializer(serializers.ModelSerializer):

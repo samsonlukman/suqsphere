@@ -7,16 +7,53 @@ admin.site.register(SharePost)
 admin.site.register(GroupShare)
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
-    list_display = ('username', 'email', 'first_name', 'last_name', 'verified', 'verification_level', 'date_joined', 'is_active')
+    list_display = (
+        'username',
+        'email',
+        'first_name',
+        'last_name',
+        'embedly_va_account',
+        'verified',
+        'verification_level',
+        'date_joined',
+        'is_active',
+    )
     list_filter = ('verified', 'verification_level', 'is_active', 'is_staff', 'date_joined')
-    search_fields = ('username', 'email', 'first_name', 'last_name')
-    readonly_fields = ('verified_at',)
+    search_fields = ('username', 'email', 'first_name', 'last_name', 'embedly_virtual_account_number')
+    readonly_fields = (
+        'verified_at',
+        'embedly_customer_id',
+        'embedly_wallet_id',
+        'embedly_currency_id',
+        'embedly_virtual_account_number',
+        'embedly_virtual_bank_code',
+        'embedly_virtual_bank_name',
+        'embedly_wallet_provisioned_at',
+        'embedly_last_error',
+        'embedly_registered_email',
+        'embedly_registered_phone',
+    )
     fieldsets = (
         ('Basic Information', {
             'fields': ('username', 'email', 'first_name', 'last_name', 'password')
         }),
         ('Profile', {
             'fields': ('profile_pics', 'about', 'phone_number', 'state', 'country')
+        }),
+        ('Embedly wallet (virtual account)', {
+            'description': 'Populated by staging/provision API. Registered email/phone are values sent to Embedly (may be synthetic on staging).',
+            'fields': (
+                'embedly_customer_id',
+                'embedly_wallet_id',
+                'embedly_currency_id',
+                'embedly_virtual_account_number',
+                'embedly_virtual_bank_code',
+                'embedly_virtual_bank_name',
+                'embedly_registered_email',
+                'embedly_registered_phone',
+                'embedly_wallet_provisioned_at',
+                'embedly_last_error',
+            ),
         }),
         ('Verification', {
             'fields': ('verified', 'verified_at', 'verification_level')
@@ -28,6 +65,14 @@ class UserAdmin(admin.ModelAdmin):
             'fields': ('last_login', 'date_joined')
         }),
     )
+
+    @admin.display(description='Embedly VA')
+    def embedly_va_account(self, obj):
+        n = (obj.embedly_virtual_account_number or '').strip()
+        if not n:
+            return '—'
+        bank = (obj.embedly_virtual_bank_name or '').strip()
+        return f"{n} ({bank})" if bank else n
     
     def save_model(self, request, obj, form, change):
         # Set verified_at timestamp when verification status changes
@@ -95,6 +140,7 @@ admin.site.register(ReelLike)
 admin.site.register(ReelView)
 admin.site.register(ReelComment)
 
+admin.site.register(GroupCategory)
 admin.site.register(Group)
 admin.site.register(GroupPost)
 admin.site.register(GroupComment)

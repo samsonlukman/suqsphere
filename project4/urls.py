@@ -21,7 +21,10 @@ from django.conf.urls.static import static
 from network.api.assetlinks_views import assetlinks_json
 from network.api.apple_app_site_association_views import apple_app_site_association
 from network.api.app_ads_views import app_ads_txt
+from network.views import page_not_found
 from ileyaorders.views import WaitlistCreateAPIView, ileya2026_landing
+
+handler404 = page_not_found
 
 urlpatterns = [
     # Favicon / app icons (served from static; users can replace the files)

@@ -17,15 +17,70 @@ try:
 except ImportError:
     pass
 
+# TLS for SMTP (and other HTTPS): some Python/macOS setups fail Hostinger verification unless a
+# modern CA bundle is used. Mirrors `export SSL_CERT_FILE=$(python -c "import certifi; ...")`.
+# Override by setting SSL_CERT_FILE in the environment before starting Django.
+if not (os.environ.get("SSL_CERT_FILE") or "").strip():
+    try:
+        import certifi
+
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+    except ImportError:
+        pass
+
 # ============================================================
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG =  True# 🚀 Set to False in production
+DEBUG = True  # Set to False in production so handler404 (branded page) is used instead of Django’s debug 404.
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
+
+# Embedly (wallet / virtual account). Auth uses x-api-key from the merchant dashboard (APIs & Integration),
+# not the dashboard login. Keys are environment-specific (staging vs production).
+# Docs: https://developer.embedly.ng/home/authentication
+EMBEDLY_API_KEY = (os.environ.get("EMBEDLY_API_KEY") or "").strip()
+EMBEDLY_ORGANIZATION_ID = (os.environ.get("EMBEDLY_ORGANIZATION_ID") or "").strip()
+EMBEDLY_USE_STAGING = os.environ.get("EMBEDLY_USE_STAGING", "true").lower() in ("1", "true", "yes")
+# When true (default: same as staging), missing/invalid email or non‑NG phone get unique sample values for Embedly only.
+_syn_fb = (os.environ.get("EMBEDLY_SYNTHETIC_CONTACT_FALLBACK") or "").strip().lower()
+if _syn_fb in ("1", "true", "yes"):
+    EMBEDLY_SYNTHETIC_CONTACT_FALLBACK = True
+elif _syn_fb in ("0", "false", "no"):
+    EMBEDLY_SYNTHETIC_CONTACT_FALLBACK = False
+else:
+    EMBEDLY_SYNTHETIC_CONTACT_FALLBACK = EMBEDLY_USE_STAGING
+EMBEDLY_NGN_CURRENCY_ID = (os.environ.get("EMBEDLY_NGN_CURRENCY_ID") or "").strip()
+EMBEDLY_NIGERIA_COUNTRY_ID = (os.environ.get("EMBEDLY_NIGERIA_COUNTRY_ID") or "").strip()
+EMBEDLY_INDIVIDUAL_CUSTOMER_TYPE_ID = (os.environ.get("EMBEDLY_INDIVIDUAL_CUSTOMER_TYPE_ID") or "").strip()
+EMBEDLY_DEFAULT_DOB = os.environ.get("EMBEDLY_DEFAULT_DOB", "1990-01-15T00:00:00")
+EMBEDLY_PASSPORT_PLACEHOLDER_URL = os.environ.get(
+    "EMBEDLY_PASSPORT_PLACEHOLDER_URL",
+    f"{FRONTEND_URL.rstrip('/')}/static/landing/favicon.png",
+)
+# Staging: Embedly requires KYC before wallet creation; default BVN matches Embedly docs playground.
+EMBEDLY_STAGING_AUTO_BVN = os.environ.get("EMBEDLY_STAGING_AUTO_BVN", "true").lower() in ("1", "true", "yes")
+# Staging sandbox BVNs (comma-separated). Embedly may reject reuse of the same test BVN across customers; we try each in order.
+_bvn_pool_raw = os.environ.get("EMBEDLY_STAGING_BVN_POOL", "").strip()
+if _bvn_pool_raw:
+    EMBEDLY_STAGING_BVN_POOL = [x.strip() for x in _bvn_pool_raw.split(",") if x.strip()]
+else:
+    EMBEDLY_STAGING_BVN_POOL = [
+        "22222222222",
+        "33333333333",
+        "44444444444",
+        "55555555555",
+        "66666666666",
+        "77777777777",
+        "88888888888",
+        "99999999999",
+        "10101010101",
+        "12121212121",
+    ]
+# Single-BVN override still supported for custom pools of one entry
+EMBEDLY_STAGING_BVN_VALUE = (os.environ.get("EMBEDLY_STAGING_BVN_VALUE") or "").strip()
 # Default avatar for notifications when user has no profile picture (SuqSphere logo)
 DEFAULT_AVATAR_URL = f"{FRONTEND_URL}/static/landing/favicon.png"
 
@@ -76,6 +131,12 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'project4.urls'
 
 REST_FRAMEWORK = {
+    # Token first so the mobile app (Authorization: Token …) is authenticated even when
+    # session cookies are not sent; Session still works for the browser.
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.TokenAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.AllowAny'],
     # API abuse protection: throttle both anonymous and authenticated clients.
     'DEFAULT_THROTTLE_CLASSES': [
