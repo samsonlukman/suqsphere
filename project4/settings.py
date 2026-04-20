@@ -9,6 +9,11 @@ from datetime import timedelta
 # --- BASE DIR ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# SuqSphere Hire (Vite SPA): `python manage.py build_hire` writes here; Django serves it at /hire/.
+HIRE_FRONTEND_DIST = (os.environ.get("HIRE_FRONTEND_DIST") or "").strip() or os.path.join(
+    BASE_DIR, "handy-pros-africa", "dist"
+)
+
 # Load .env from project root (e.g. DB_* on production). python-dotenv is in requirements.txt.
 try:
     from dotenv import load_dotenv

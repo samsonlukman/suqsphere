@@ -14,6 +14,9 @@ Usage (from suqsphere project root):
   Downtime notice (AWS / service issue):
   python email_campaign/send_batch.py --batch 1 --downtime --subject "SuqSphere: Service update – we're on it" --confirm
 
+  Ileya waitlist (separate script — no feed/gigs/reels CTAs):
+  python email_campaign/send_ileya_batch.py --batch 98 --subject "SuqSphere Ileya — pricing & payment" --confirm
+
 Note: Recipient addresses live in batches/*.csv only. Email body copy is defined in this script (engagement template by default).
 """
 
@@ -38,9 +41,9 @@ PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqspher
 APP_STORE_URL = "https://apps.apple.com/us/app/suqsphere/id6759906810"
 
 # Universal links: /open/… is registered in Android (pathPrefix) + Django deeplink_redirect.html
-URL_APP_FEED = "https://suqsphere.com/reels/210"
-URL_APP_MARKET = "https://suqsphere.com/reels/210"
-URL_APP_GIGS = "https://suqsphere.com/reels/210"
+URL_APP_FEED = f"{BASE_URL}/open/feed/"
+URL_APP_MARKET = f"{BASE_URL}/open/marketplace/"
+URL_APP_GIGS = f"{BASE_URL}/open/gigs/"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SENDER_DISPLAY_NAME = "Suqsphere"
@@ -278,7 +281,7 @@ def render_engagement_html(*, intro: str, logo_cid: Optional[str]) -> str:
         </div>
 
         <div style="margin-top:16px;">
-          <a href="https://suqsphere.com/reels/210" style="display:inline-block; background:{BRAND_DARK_GREEN}; color:#fff; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
+          <a href="{URL_APP_FEED}" style="display:inline-block; background:{BRAND_DARK_GREEN}; color:#fff; text-decoration:none; padding:12px 14px; border-radius:12px; font-weight:900; font-size:14px;">
             Open SuqSphere (app)
           </a>
         </div>
