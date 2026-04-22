@@ -12,6 +12,32 @@ from network.embedly_service import (
     provision_embedly_wallet,
     wallet_status_for_user,
 )
+
+# Only these keys may be forwarded from the client — never merge profile/DB fields into KYC here.
+_ALLOWED_WALLET_KYC_KEYS = frozenset(
+    {
+        "firstName",
+        "middleName",
+        "lastName",
+        "dob",
+        "emailAddress",
+        "mobileNumber",
+        "state",
+        "city",
+        "address",
+        "bvn",
+        "pepDeclaration",
+        "gender",
+        "maritalStatus",
+        "employmentStatus",
+        "occupation",
+        "sourceOfFunds",
+        "passportUrl",
+        "mothersMaidenName",
+        "customerTierId",
+        "nextOfKin",
+    }
+) | frozenset(KYC_REQUIRED_NEXT_OF_KIN_FIELDS)
 from network.models import User
 
 # Bump when legal text changes; client sends this on consent + provision.
@@ -96,6 +122,7 @@ class EmbedlyWalletProvisionView(APIView):
         body = dict(request.data)
         for noise in ("accepted", "terms_version", "ok"):
             body.pop(noise, None)
+        body = {k: v for k, v in body.items() if k in _ALLOWED_WALLET_KYC_KEYS}
         try:
             data = provision_embedly_wallet(request.user, kyc=body)
         except EmbedlyAPIError as e:
