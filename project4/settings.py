@@ -44,11 +44,17 @@ FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
 
 # Embedly (wallet / virtual account). Auth uses x-api-key from the merchant dashboard (APIs & Integration),
-# not the dashboard login. Keys are environment-specific (staging vs production).
+# not the dashboard login. Set EMBEDLY_API_KEY and EMBEDLY_ORGANIZATION_ID in the environment (never commit keys).
+# Merchant UI: https://merchant-waas-dashboard.embedly.ng/ — WaaS REST API defaults to waas-prod unless overridden.
 # Docs: https://developer.embedly.ng/home/authentication
 EMBEDLY_API_KEY = (os.environ.get("EMBEDLY_API_KEY") or "").strip()
 EMBEDLY_ORGANIZATION_ID = (os.environ.get("EMBEDLY_ORGANIZATION_ID") or "").strip()
-EMBEDLY_USE_STAGING = os.environ.get("EMBEDLY_USE_STAGING", "true").lower() in ("1", "true", "yes")
+EMBEDLY_USE_STAGING = os.environ.get("EMBEDLY_USE_STAGING", "false").lower() in ("1", "true", "yes")
+EMBEDLY_MERCHANT_DASHBOARD_URL = (
+    os.environ.get("EMBEDLY_MERCHANT_DASHBOARD_URL") or "https://merchant-waas-dashboard.embedly.ng/"
+).strip()
+# Optional override for WaaS API origin (defaults: waas-staging vs waas-prod). Dashboard URL is not the API host.
+EMBEDLY_WAAS_API_HOST = (os.environ.get("EMBEDLY_WAAS_API_HOST") or "").strip().rstrip("/")
 # When true (default: same as staging), missing/invalid email or non‑NG phone get unique sample values for Embedly only.
 _syn_fb = (os.environ.get("EMBEDLY_SYNTHETIC_CONTACT_FALLBACK") or "").strip().lower()
 if _syn_fb in ("1", "true", "yes"):

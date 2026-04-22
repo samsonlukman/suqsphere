@@ -75,7 +75,7 @@ class Command(BaseCommand):
         failed = 0
         for user in users:
             try:
-                data = provision_embedly_wallet(user)
+                data = provision_embedly_wallet(user, bypass_terms_and_kyc_for_cli=True)
             except EmbedlyAPIError as e:
                 failed += 1
                 self.stderr.write(self.style.ERROR(f"user {user.pk} ({user.username}): {e}"))

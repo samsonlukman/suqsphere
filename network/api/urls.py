@@ -157,8 +157,18 @@ urlpatterns = [
     path('flutterwave/webhook/', market_views.flutterwave_webhook, name='flutterwave-webhook'),
     path('manual-checkout/', manual_checkout, name='manual-checkout'),
 
-    # Embedly wallet (virtual account) — staging/prod per EMBEDLY_USE_STAGING
+    # Embedly wallet (virtual account) — see EMBEDLY_USE_STAGING / EMBEDLY_WAAS_API_HOST
     path('wallet/embedly/', embedly_wallet_views.EmbedlyWalletStatusView.as_view(), name='api-embedly-wallet-status'),
+    path(
+        'wallet/embedly/prefill/',
+        embedly_wallet_views.EmbedlyWalletPrefillView.as_view(),
+        name='api-embedly-wallet-prefill',
+    ),
+    path(
+        'wallet/embedly/consent/',
+        embedly_wallet_views.EmbedlyWalletConsentView.as_view(),
+        name='api-embedly-wallet-consent',
+    ),
     path(
         'wallet/embedly/provision/',
         embedly_wallet_views.EmbedlyWalletProvisionView.as_view(),

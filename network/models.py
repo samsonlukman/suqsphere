@@ -78,6 +78,9 @@ class User(AbstractUser):
     # Email/phone last sent to Embedly customer API (includes staging synthetic values).
     embedly_registered_email = models.CharField(max_length=120, null=True, blank=True)
     embedly_registered_phone = models.CharField(max_length=20, null=True, blank=True)
+    # SuqSphere in-app wallet (Embedly) — user must accept terms before provisioning.
+    embedly_wallet_terms_accepted_at = models.DateTimeField(null=True, blank=True)
+    embedly_wallet_terms_version = models.CharField(max_length=32, blank=True, default="")
 
 
 class Post(models.Model):

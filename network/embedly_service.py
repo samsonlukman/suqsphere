@@ -108,6 +108,137 @@ def _user_display_name(user) -> str:
     return (user.username or f"user{user.pk}")[:120]
 
 
+# App wallet: only core fields are required from the client; Embedly still receives a full payload
+# with conservative defaults for closed / low-friction onboarding.
+_KYC_REQUIRED_CORE = (
+    "firstName",
+    "lastName",
+    "dob",
+    "emailAddress",
+    "mobileNumber",
+    "city",
+    "address",
+)
+
+
+def _strip_or_empty(v: Any) -> str:
+    if v is None:
+        return ""
+    return str(v).strip()
+
+
+def _default_passport_url() -> str:
+    u = (getattr(settings, "EMBEDLY_PASSPORT_PLACEHOLDER_URL", "") or "").strip()
+    if u:
+        return u[:500]
+    home = (getattr(settings, "FRONTEND_URL", "https://suqsphere.com") or "").rstrip("/")
+    return f"{home}/static/landing/favicon.png"[:500]
+
+
+def normalize_and_validate_kyc(kyc: Any) -> dict[str, Any]:
+    if not isinstance(kyc, dict):
+        raise EmbedlyAPIError("KYC must be a JSON object", status_code=400)
+    out: dict[str, Any] = {}
+    for key in _KYC_REQUIRED_CORE:
+        val = _strip_or_empty(kyc.get(key))
+        if not val:
+            raise EmbedlyAPIError(f"KYC field '{key}' is required", status_code=400)
+        out[key] = val
+    if not _email_valid_for_embedly(out["emailAddress"]):
+        raise EmbedlyAPIError("Invalid emailAddress", status_code=400)
+    mob = _normalize_ng_mobile(out["mobileNumber"])
+    if not _looks_like_ng_mobile_11(mob):
+        raise EmbedlyAPIError("mobileNumber must be a valid Nigerian mobile (11 digits, 0…)", status_code=400)
+    out["mobileNumber_normalized"] = mob
+    bvn = re.sub(r"\D", "", str(kyc.get("bvn", "")))
+    if len(bvn) != 11:
+        raise EmbedlyAPIError("BVN must be exactly 11 digits", status_code=400)
+    out["bvn"] = bvn
+
+    pep_raw = kyc.get("pepDeclaration", False)
+    if isinstance(pep_raw, bool):
+        out["pepDeclaration"] = pep_raw
+    else:
+        s = str(pep_raw).strip().lower()
+        if s in ("true", "1", "yes"):
+            out["pepDeclaration"] = True
+        elif s in ("false", "0", "no", ""):
+            out["pepDeclaration"] = False
+        else:
+            raise EmbedlyAPIError("pepDeclaration must be true or false", status_code=400)
+
+    mid = _strip_or_empty(kyc.get("middleName")) or "NMN"
+    out["middleName"] = mid[:80]
+    out["gender"] = (_strip_or_empty(kyc.get("gender")) or "Male")[:20]
+    out["maritalStatus"] = (_strip_or_empty(kyc.get("maritalStatus")) or "Single")[:40]
+    out["employmentStatus"] = (_strip_or_empty(kyc.get("employmentStatus")) or "Employed")[:60]
+    out["occupation"] = (_strip_or_empty(kyc.get("occupation")) or "Not specified")[:80]
+    out["sourceOfFunds"] = (_strip_or_empty(kyc.get("sourceOfFunds")) or "MonthlySalary")[:80]
+    pu = _strip_or_empty(kyc.get("passportUrl"))
+    out["passportUrl"] = (pu or _default_passport_url())[:500]
+    out["mothersMaidenName"] = (_strip_or_empty(kyc.get("mothersMaidenName")) or "NA")[:120]
+
+    out["nextOfKin_surname"] = (_strip_or_empty(kyc.get("nextOfKin_surname")) or out["lastName"])[:80]
+    out["nextOfKin_firstName"] = (_strip_or_empty(kyc.get("nextOfKin_firstName")) or out["firstName"])[:80]
+    out["nextOfKin_otherNames"] = (_strip_or_empty(kyc.get("nextOfKin_otherNames")) or "N/A")[:120]
+    out["nextOfKin_relationship"] = (_strip_or_empty(kyc.get("nextOfKin_relationship")) or "Sibling")[:60]
+    nk_mob_raw = _strip_or_empty(kyc.get("nextOfKin_mobileNumber")) or out["mobileNumber"]
+    nk_mob = _normalize_ng_mobile(nk_mob_raw)
+    if not _looks_like_ng_mobile_11(nk_mob):
+        raise EmbedlyAPIError(
+            "nextOfKin mobile must be a valid Nigerian number (defaults to your mobile if omitted)",
+            status_code=400,
+        )
+    out["nextOfKin_mobileNumber_normalized"] = nk_mob
+    out["nextOfKin_address"] = (_strip_or_empty(kyc.get("nextOfKin_address")) or out["address"])[:250]
+
+    try:
+        tier = int(kyc.get("customerTierId", 0))
+    except (TypeError, ValueError):
+        tier = 0
+    out["customerTierId"] = tier
+    return out
+
+
+def _build_individual_customer_body_from_kyc(user, client: EmbedlyClient, k: dict[str, Any]) -> dict[str, Any]:
+    org = client.organization_id
+    if not org:
+        raise EmbedlyAPIError("EMBEDLY_ORGANIZATION_ID is not set", status_code=500)
+    mobile = k["mobileNumber_normalized"]
+    addr = k["address"][:250]
+    return {
+        "organizationId": org,
+        "firstName": k["firstName"][:80],
+        "middleName": k["middleName"][:80],
+        "lastName": k["lastName"][:80],
+        "dob": k["dob"][:32],
+        "customerTypeId": client.get_individual_customer_type_id(),
+        "customerTierId": int(k["customerTierId"]),
+        "alias": (user.username or str(user.pk))[:64],
+        "countryId": client.get_nigeria_country_id(),
+        "city": k["city"][:80],
+        "address": addr,
+        "mobileNumber": mobile,
+        "emailAddress": k["emailAddress"][:120],
+        "gender": k["gender"][:20],
+        "maritalStatus": k["maritalStatus"][:40],
+        "pepDeclaration": bool(k["pepDeclaration"]),
+        "employmentStatus": k["employmentStatus"][:60],
+        "occupation": k["occupation"][:80],
+        "sourceOfFunds": k["sourceOfFunds"][:80],
+        "passportUrl": k["passportUrl"][:500],
+        "mothersMaidenName": k["mothersMaidenName"][:120],
+        "nextOfKin": {
+            "surname": k["nextOfKin_surname"][:80],
+            "firstName": k["nextOfKin_firstName"][:80],
+            "otherNames": k["nextOfKin_otherNames"][:120],
+            "relationship": k["nextOfKin_relationship"][:60],
+            "mobileNumber": k["nextOfKin_mobileNumber_normalized"],
+            "address": k["nextOfKin_address"][:250],
+        },
+    }
+
+
 def _build_customer_payload(
     user, client: EmbedlyClient, *, email: str, mobile: str
 ) -> dict[str, Any]:
@@ -154,10 +285,25 @@ def _build_customer_payload(
 
 
 def _create_or_sync_wallet(
-    client: EmbedlyClient, u, currency_id: str, display: str
+    client: EmbedlyClient,
+    u,
+    currency_id: str,
+    display: str,
+    *,
+    production_bvn: Optional[str] = None,
 ) -> dict[str, Any]:
     """Create NGN wallet or, if Embedly already has one, sync the first/default wallet row."""
-    _staging_submit_bvn_if_configured(client, u.embedly_customer_id)
+    if client.use_staging:
+        _staging_submit_bvn_if_configured(client, u.embedly_customer_id)
+    elif production_bvn:
+        bvn = re.sub(r"\D", "", production_bvn)
+        if len(bvn) == 11:
+            try:
+                client.submit_premium_kyc_bvn(u.embedly_customer_id, bvn)
+            except EmbedlyAPIError as e:
+                msg = str(e).lower()
+                if "already" not in msg and "completed" not in msg and "verified" not in msg:
+                    raise
     try:
         return client.create_wallet(u.embedly_customer_id, currency_id, name=display)
     except EmbedlyAPIError as e:
@@ -207,8 +353,8 @@ def _staging_submit_bvn_if_configured(client: EmbedlyClient, customer_id: str) -
         raise last_err
 
 
-def provision_embedly_wallet(user) -> dict[str, Any]:
-    """Create Embedly customer (v2) and NGN wallet if missing. Updates user fields."""
+def _provision_embedly_wallet_legacy(user) -> dict[str, Any]:
+    """CLI / staging ops: create customer + wallet from Django profile (synthetic contact allowed on staging)."""
     if not embedly_configured():
         raise EmbedlyAPIError(
             "Embedly is not configured (set EMBEDLY_API_KEY and EMBEDLY_ORGANIZATION_ID)",
@@ -223,7 +369,6 @@ def provision_embedly_wallet(user) -> dict[str, Any]:
     }
 
     with transaction.atomic():
-        # Lock row to avoid duplicate provision under concurrent requests
         u = type(user).objects.select_for_update().get(pk=user.pk)
         currency_id = client.get_ngn_currency_id()
         display = _user_display_name(u)
@@ -281,7 +426,7 @@ def provision_embedly_wallet(user) -> dict[str, Any]:
             )
             return result
 
-        widata = _create_or_sync_wallet(client, u, currency_id, display)
+        widata = _create_or_sync_wallet(client, u, currency_id, display, production_bvn=None)
         va = widata.get("virtualAccount") or {}
         u.embedly_wallet_id = str(widata["walletId"])
         u.embedly_currency_id = currency_id
@@ -312,8 +457,149 @@ def provision_embedly_wallet(user) -> dict[str, Any]:
     return result
 
 
+def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[str, Any]:
+    """Mobile app path: user accepted terms + full KYC payload."""
+    if not embedly_configured():
+        raise EmbedlyAPIError(
+            "Embedly is not configured (set EMBEDLY_API_KEY and EMBEDLY_ORGANIZATION_ID)",
+            status_code=503,
+        )
+    if not getattr(user, "embedly_wallet_terms_accepted_at", None):
+        raise EmbedlyAPIError(
+            "Accept the wallet terms and consent in the app before creating a wallet.",
+            status_code=403,
+        )
+    nk = normalize_and_validate_kyc(kyc)
+    client = EmbedlyClient()
+    result: dict[str, Any] = {
+        "customer_id": None,
+        "wallet_id": None,
+        "virtual_account": None,
+        "staging_synthetic_contact": False,
+    }
+
+    with transaction.atomic():
+        u = type(user).objects.select_for_update().get(pk=user.pk)
+        if not u.embedly_wallet_terms_accepted_at:
+            raise EmbedlyAPIError(
+                "Accept the wallet terms and consent in the app before creating a wallet.",
+                status_code=403,
+            )
+        currency_id = client.get_ngn_currency_id()
+        display = _user_display_name(u)
+        email = nk["emailAddress"][:120]
+        mobile = nk["mobileNumber_normalized"]
+        u.embedly_registered_email = email
+        u.embedly_registered_phone = mobile[:20]
+
+        if not u.embedly_customer_id:
+            linked = client.find_customer_id_by_email(email.lower())
+            if linked:
+                u.embedly_customer_id = linked
+                u.embedly_last_error = ""
+                u.save(
+                    update_fields=[
+                        "embedly_customer_id",
+                        "embedly_last_error",
+                        "embedly_registered_email",
+                        "embedly_registered_phone",
+                    ]
+                )
+                result["customer_id"] = linked
+            else:
+                payload = _build_individual_customer_body_from_kyc(u, client, nk)
+                cust = client.create_individual_customer_v2(payload)
+                cid = str(cust["id"])
+                u.embedly_customer_id = cid
+                u.embedly_last_error = ""
+                u.save(
+                    update_fields=[
+                        "embedly_customer_id",
+                        "embedly_last_error",
+                        "embedly_registered_email",
+                        "embedly_registered_phone",
+                    ]
+                )
+                result["customer_id"] = cid
+        else:
+            result["customer_id"] = u.embedly_customer_id
+
+        if u.embedly_wallet_id:
+            result["wallet_id"] = u.embedly_wallet_id
+            result["virtual_account"] = {
+                "account_number": u.embedly_virtual_account_number,
+                "bank_code": u.embedly_virtual_bank_code,
+                "bank_name": u.embedly_virtual_bank_name,
+            }
+            u.embedly_last_error = ""
+            u.save(
+                update_fields=[
+                    "embedly_last_error",
+                    "embedly_registered_email",
+                    "embedly_registered_phone",
+                ]
+            )
+            return result
+
+        prod_bvn = None if client.use_staging else nk["bvn"]
+        widata = _create_or_sync_wallet(
+            client, u, currency_id, display, production_bvn=prod_bvn
+        )
+        va = widata.get("virtualAccount") or {}
+        u.embedly_wallet_id = str(widata["walletId"])
+        u.embedly_currency_id = currency_id
+        u.embedly_virtual_account_number = str(va.get("accountNumber") or "")[:32] or None
+        u.embedly_virtual_bank_code = str(va.get("bankCode") or "")[:16] or None
+        u.embedly_virtual_bank_name = str(va.get("bankName") or "")[:128] or None
+        u.embedly_wallet_provisioned_at = timezone.now()
+        u.embedly_last_error = ""
+        u.save(
+            update_fields=[
+                "embedly_wallet_id",
+                "embedly_currency_id",
+                "embedly_virtual_account_number",
+                "embedly_virtual_bank_code",
+                "embedly_virtual_bank_name",
+                "embedly_wallet_provisioned_at",
+                "embedly_last_error",
+                "embedly_registered_email",
+                "embedly_registered_phone",
+            ]
+        )
+        result["wallet_id"] = u.embedly_wallet_id
+        result["virtual_account"] = {
+            "account_number": u.embedly_virtual_account_number,
+            "bank_code": u.embedly_virtual_bank_code,
+            "bank_name": u.embedly_virtual_bank_name,
+        }
+    return result
+
+
+def provision_embedly_wallet(
+    user,
+    kyc: Optional[dict[str, Any]] = None,
+    *,
+    bypass_terms_and_kyc_for_cli: bool = False,
+) -> dict[str, Any]:
+    """
+    Create Embedly customer (v2) and NGN wallet if missing.
+
+    Mobile app: pass full ``kyc`` dict and ensure the user has accepted wallet terms (see API).
+    Management command: pass ``bypass_terms_and_kyc_for_cli=True`` for legacy profile-based provisioning.
+    """
+    if bypass_terms_and_kyc_for_cli:
+        return _provision_embedly_wallet_legacy(user)
+    if not isinstance(kyc, dict) or not kyc:
+        raise EmbedlyAPIError(
+            "Complete KYC fields are required. Use the Wallet screen in the SuqSphere app.",
+            status_code=400,
+        )
+    return _provision_embedly_wallet_from_app_kyc(user, kyc)
+
+
 def wallet_status_for_user(user) -> dict[str, Any]:
     """Read-only status for API (optionally refreshes balances from Embedly)."""
+    terms_at = getattr(user, "embedly_wallet_terms_accepted_at", None)
     out: dict[str, Any] = {
         "embedly_configured": embedly_configured(),
         "customer_id": user.embedly_customer_id or None,
@@ -327,6 +613,10 @@ def wallet_status_for_user(user) -> dict[str, Any]:
         "last_error": (user.embedly_last_error or "").strip() or None,
         "registered_with_email": (user.embedly_registered_email or "").strip() or None,
         "registered_with_phone": (user.embedly_registered_phone or "").strip() or None,
+        "terms_accepted": bool(terms_at),
+        "terms_accepted_at": terms_at.isoformat() if terms_at else None,
+        "terms_version": (getattr(user, "embedly_wallet_terms_version", "") or "").strip() or None,
+        "merchant_dashboard_url": (getattr(settings, "EMBEDLY_MERCHANT_DASHBOARD_URL", "") or "").strip() or None,
     }
     if user.embedly_virtual_account_number:
         out["virtual_account"] = {
@@ -348,6 +638,12 @@ def wallet_status_for_user(user) -> dict[str, Any]:
         if match is None and wallets:
             match = wallets[0]
         if match:
+            va = match.get("virtualAccount") or {}
+            acc_name = va.get("accountName") or va.get("beneficiaryName") or va.get("accountTitle")
+            if isinstance(out.get("virtual_account"), dict) and acc_name:
+                out["virtual_account"]["account_name"] = str(acc_name)[:200]
+            elif acc_name and not out.get("virtual_account"):
+                out["virtual_account"] = {"account_name": str(acc_name)[:200]}
             out["balances"] = {
                 "available": match.get("availableBalance"),
                 "ledger": match.get("ledgerBalance"),

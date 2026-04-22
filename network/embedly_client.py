@@ -1,6 +1,9 @@
 """
 HTTP client for Embedly WaaS (staging / production).
-Base URLs: https://developer.embedly.ng/home/environments
+
+API hosts default to waas-staging / waas-prod. The merchant dashboard
+(https://merchant-waas-dashboard.embedly.ng/) is separate; override the API host with
+EMBEDLY_WAAS_API_HOST if Embedly instructs otherwise.
 """
 from __future__ import annotations
 
@@ -15,6 +18,13 @@ logger = logging.getLogger(__name__)
 
 STAGING_HOST = "https://waas-staging.embedly.ng"
 PRODUCTION_HOST = "https://waas-prod.embedly.ng"
+
+
+def _resolve_waas_host(use_staging: bool) -> str:
+    custom = (getattr(settings, "EMBEDLY_WAAS_API_HOST", None) or "").strip().rstrip("/")
+    if custom:
+        return custom
+    return STAGING_HOST if use_staging else PRODUCTION_HOST
 
 
 class EmbedlyAPIError(Exception):
@@ -38,7 +48,7 @@ class EmbedlyClient:
         if use_staging is None:
             use_staging = bool(getattr(settings, "EMBEDLY_USE_STAGING", True))
         self.use_staging = use_staging
-        self.host = STAGING_HOST if use_staging else PRODUCTION_HOST
+        self.host = _resolve_waas_host(use_staging)
         self.session = requests.Session()
         self.session.headers.update(
             {
