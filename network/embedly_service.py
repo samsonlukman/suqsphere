@@ -564,6 +564,17 @@ def _provision_embedly_wallet_legacy(user) -> dict[str, Any]:
     return result
 
 
+def _embedly_customer_row_matches_kyc_names(row: Optional[dict[str, Any]], nk: dict[str, Any]) -> bool:
+    """Compare partner list row to app KYC (case-insensitive)."""
+    if not row or not isinstance(row, dict):
+        return False
+    rfn = (row.get("firstName") or "").strip().casefold()
+    rln = (row.get("lastName") or "").strip().casefold()
+    kfn = (nk.get("firstName") or "").strip().casefold()
+    kln = (nk.get("lastName") or "").strip().casefold()
+    return bool(kfn and kln and rfn == kfn and rln == kln)
+
+
 def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[str, Any]:
     """Mobile app path: user accepted terms + full KYC payload."""
     if not embedly_configured():
@@ -599,10 +610,11 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
         u.embedly_registered_email = email
         u.embedly_registered_phone = mobile[:20]
 
-        if not u.embedly_customer_id:
-            linked = client.find_customer_id_by_email(email.lower())
-            if linked:
-                u.embedly_customer_id = linked
+        # If we previously linked a partner customer that does not match this KYC, drop it so BVN runs on a new profile.
+        if u.embedly_customer_id and not u.embedly_wallet_id:
+            existing_row = client.find_customer_row_by_id(str(u.embedly_customer_id))
+            if existing_row and not _embedly_customer_row_matches_kyc_names(existing_row, nk):
+                u.embedly_customer_id = None
                 u.embedly_last_error = ""
                 u.save(
                     update_fields=[
@@ -612,8 +624,31 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
                         "embedly_registered_phone",
                     ]
                 )
-                result["customer_id"] = linked
-            else:
+
+        if not u.embedly_customer_id:
+            row = client.find_customer_row_by_email(email.lower())
+            if row and _embedly_customer_row_matches_kyc_names(row, nk):
+                cid = str(row.get("id") or "")
+                if cid:
+                    u.embedly_customer_id = cid
+                    u.embedly_last_error = ""
+                    u.save(
+                        update_fields=[
+                            "embedly_customer_id",
+                            "embedly_last_error",
+                            "embedly_registered_email",
+                            "embedly_registered_phone",
+                        ]
+                    )
+                    result["customer_id"] = cid
+            elif row:
+                raise EmbedlyAPIError(
+                    "This email is already registered with a different first or last name. "
+                    "Use the same names as that registration, or use a different email that matches your BVN.",
+                    status_code=400,
+                )
+
+            if not u.embedly_customer_id:
                 payload = _build_individual_customer_body_from_kyc(u, client, nk)
                 cust = client.create_individual_customer_v2(payload)
                 cid = str(cust["id"])

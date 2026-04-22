@@ -166,7 +166,7 @@ class EmbedlyClient:
             raise EmbedlyAPIError(f"customers/get/all failed: {data!r}", status_code=resp.status_code, payload=data)
         return list(data.get("data") or [])
 
-    def find_customer_id_by_email(self, email: str, *, max_pages: int = 8) -> Optional[str]:
+    def find_customer_row_by_email(self, email: str, *, max_pages: int = 8) -> Optional[dict[str, Any]]:
         target = (email or "").strip().lower()
         if not target:
             return None
@@ -177,8 +177,27 @@ class EmbedlyClient:
             for row in rows:
                 em = (row.get("emailAddress") or "").strip().lower()
                 if em == target:
-                    cid = row.get("id")
-                    return str(cid) if cid else None
+                    return row if isinstance(row, dict) else None
+        return None
+
+    def find_customer_id_by_email(self, email: str, *, max_pages: int = 8) -> Optional[str]:
+        row = self.find_customer_row_by_email(email, max_pages=max_pages)
+        if not row:
+            return None
+        cid = row.get("id")
+        return str(cid) if cid else None
+
+    def find_customer_row_by_id(self, customer_id: str, *, max_pages: int = 8) -> Optional[dict[str, Any]]:
+        cid = (customer_id or "").strip()
+        if not cid:
+            return None
+        for page in range(1, max_pages + 1):
+            rows = self.list_customers_page(page=page, page_size=100)
+            if not rows:
+                break
+            for row in rows:
+                if str(row.get("id") or "") == cid:
+                    return row if isinstance(row, dict) else None
         return None
 
     def submit_premium_kyc_bvn(self, customer_id: str, bvn: str) -> dict[str, Any]:
