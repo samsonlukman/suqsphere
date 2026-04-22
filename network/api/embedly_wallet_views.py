@@ -7,6 +7,8 @@ from rest_framework.views import APIView
 from network.embedly_client import EmbedlyAPIError
 from network.embedly_service import (
     KYC_REQUIRED_NEXT_OF_KIN_FIELDS,
+    KYC_REQUIRED_PERSONAL_FIELDS,
+    nigerian_states_for_api,
     provision_embedly_wallet,
     wallet_status_for_user,
 )
@@ -54,13 +56,16 @@ class EmbedlyWalletPrefillView(APIView):
                 "terms_version": WALLET_TERMS_VERSION,
                 "terms_accepted": bool(getattr(u, "embedly_wallet_terms_accepted_at", None)),
                 "merchant_dashboard_url": getattr(settings, "EMBEDLY_MERCHANT_DASHBOARD_URL", ""),
+                "nigerian_states": nigerian_states_for_api(),
+                "required_personal_fields": list(KYC_REQUIRED_PERSONAL_FIELDS),
                 "suggested": {
                     "firstName": (u.first_name or "").strip(),
                     "middleName": "NMN",
                     "lastName": (u.last_name or "").strip(),
                     "emailAddress": (u.email or "").strip(),
                     "mobileNumber": (u.phone_number or "").strip(),
-                    "city": state_label or (u.state or "").strip() or "Lagos",
+                    "state": (getattr(u, "state", None) or "").strip(),
+                    "city": "",
                     "address": default_addr or f"Lagos, {country}",
                     "dob": default_dob[:32],
                 },

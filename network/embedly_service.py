@@ -12,8 +12,69 @@ from django.db import transaction
 from django.utils import timezone
 
 from network.embedly_client import EmbedlyAPIError, EmbedlyClient
+from network.models import NIGERIAN_STATES
 
 logger = logging.getLogger(__name__)
+
+
+def nigerian_states_for_api() -> list[dict[str, str]]:
+    """Codes + labels for wallet KYC (matches ``User.state`` choices)."""
+    return [{"code": code, "label": label} for code, label in NIGERIAN_STATES]
+
+
+def _normalize_nigerian_state(raw: str) -> tuple[Optional[str], Optional[str]]:
+    """
+    Returns (canonical_code, region_label_for_embedly) or (None, None).
+    Embedly/BVN records often use e.g. "Ogun State"; we send city as "LGA, Ogun State".
+    """
+    s = (raw or "").strip()
+    if not s:
+        return None, None
+    su = s.upper().replace("  ", " ")
+    for code, label in NIGERIAN_STATES:
+        if su == code.upper() or su == label.upper():
+            if code == "FCT":
+                return code, label
+            return code, f"{label} State"
+    # e.g. user pasted "Ogun State"
+    for code, label in NIGERIAN_STATES:
+        if code == "FCT":
+            continue
+        full = f"{label} State"
+        if su == full.upper():
+            return code, full
+    return None, None
+
+
+def _normalize_dob_for_embedly(raw: str) -> str:
+    """
+    Embedly / BVN expect ``YYYY-MM-DDT00:00:00`` (no timezone), matching typical WaaS payloads.
+    """
+    s = (raw or "").strip()
+    if not s:
+        raise EmbedlyAPIError("dob is required", status_code=400)
+    if "T" in s:
+        date_part = s.split("T", 1)[0].strip()
+    elif " " in s:
+        date_part = s.split(" ", 1)[0].strip()
+    else:
+        date_part = s[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_part):
+        raise EmbedlyAPIError(
+            "Date of birth must be YYYY-MM-DD (must match your BVN record).",
+            status_code=400,
+        )
+    y, mo, d = date_part.split("-")
+    try:
+        yi, mi, di = int(y), int(mo), int(d)
+        if not (1 <= mi <= 12 and 1 <= di <= 31):
+            raise ValueError
+    except ValueError as e:
+        raise EmbedlyAPIError(
+            "Date of birth is not a valid calendar date.",
+            status_code=400,
+        ) from e
+    return f"{yi:04d}-{mi:02d}-{di:02d}T00:00:00"
 
 
 def embedly_configured() -> bool:
@@ -110,12 +171,13 @@ def _user_display_name(user) -> str:
 
 # App wallet: core identity + next of kin must come from the client. Production Embedly rejects
 # mirrored defaults (e.g. next of kin using the same phone as the applicant).
-_KYC_REQUIRED_CORE = (
+KYC_REQUIRED_PERSONAL_FIELDS = (
     "firstName",
     "lastName",
     "dob",
     "emailAddress",
     "mobileNumber",
+    "state",
     "city",
     "address",
 )
@@ -161,11 +223,25 @@ def normalize_and_validate_kyc(kyc: Any) -> dict[str, Any]:
             if val is not None and str(val).strip() and not _strip_or_empty(kyc.get(fk)):
                 kyc[fk] = val
     out: dict[str, Any] = {}
-    for key in _KYC_REQUIRED_CORE:
+    for key in KYC_REQUIRED_PERSONAL_FIELDS:
         val = _strip_or_empty(kyc.get(key))
         if not val:
             raise EmbedlyAPIError(f"KYC field '{key}' is required", status_code=400)
         out[key] = val
+
+    st_code, st_label = _normalize_nigerian_state(out["state"])
+    if not st_code or not st_label:
+        raise EmbedlyAPIError(
+            "state must be one of the Nigerian states in the app list.",
+            status_code=400,
+        )
+    out["state_code"] = st_code
+    out["state_embedly_label"] = st_label
+    city_town = _strip_or_empty(out["city"])[:60]
+    out["city_for_embedly"] = f"{city_town}, {st_label}"[:80]
+
+    out["dob"] = _normalize_dob_for_embedly(out["dob"])
+
     if not _email_valid_for_embedly(out["emailAddress"]):
         raise EmbedlyAPIError("Invalid emailAddress", status_code=400)
     mob = _normalize_ng_mobile(out["mobileNumber"])
@@ -247,7 +323,7 @@ def _build_individual_customer_body_from_kyc(user, client: EmbedlyClient, k: dic
         "customerTierId": int(k["customerTierId"]),
         "alias": (user.username or str(user.pk))[:64],
         "countryId": client.get_nigeria_country_id(),
-        "city": k["city"][:80],
+        "city": (k.get("city_for_embedly") or k["city"])[:80],
         "address": addr,
         "mobileNumber": mobile,
         "emailAddress": k["emailAddress"][:120],
