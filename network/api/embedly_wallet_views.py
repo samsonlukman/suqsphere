@@ -5,7 +5,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from network.embedly_client import EmbedlyAPIError
-from network.embedly_service import provision_embedly_wallet, wallet_status_for_user
+from network.embedly_service import (
+    KYC_REQUIRED_NEXT_OF_KIN_FIELDS,
+    provision_embedly_wallet,
+    wallet_status_for_user,
+)
 from network.models import User
 
 # Bump when legal text changes; client sends this on consent + provision.
@@ -60,6 +64,7 @@ class EmbedlyWalletPrefillView(APIView):
                     "address": default_addr or f"Lagos, {country}",
                     "dob": default_dob[:32],
                 },
+                "required_next_of_kin_fields": list(KYC_REQUIRED_NEXT_OF_KIN_FIELDS),
                 "wallet": wallet_status_for_user(u),
             }
         )

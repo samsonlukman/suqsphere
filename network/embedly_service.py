@@ -108,8 +108,8 @@ def _user_display_name(user) -> str:
     return (user.username or f"user{user.pk}")[:120]
 
 
-# App wallet: only core fields are required from the client; Embedly still receives a full payload
-# with conservative defaults for closed / low-friction onboarding.
+# App wallet: core identity + next of kin must come from the client. Production Embedly rejects
+# mirrored defaults (e.g. next of kin using the same phone as the applicant).
 _KYC_REQUIRED_CORE = (
     "firstName",
     "lastName",
@@ -118,6 +118,14 @@ _KYC_REQUIRED_CORE = (
     "mobileNumber",
     "city",
     "address",
+)
+KYC_REQUIRED_NEXT_OF_KIN_FIELDS = (
+    "nextOfKin_surname",
+    "nextOfKin_firstName",
+    "nextOfKin_otherNames",
+    "nextOfKin_relationship",
+    "nextOfKin_mobileNumber",
+    "nextOfKin_address",
 )
 
 
@@ -138,6 +146,20 @@ def _default_passport_url() -> str:
 def normalize_and_validate_kyc(kyc: Any) -> dict[str, Any]:
     if not isinstance(kyc, dict):
         raise EmbedlyAPIError("KYC must be a JSON object", status_code=400)
+    nk_in = kyc.get("nextOfKin")
+    if isinstance(nk_in, dict):
+        kyc = dict(kyc)
+        flat_pairs = (
+            ("nextOfKin_surname", nk_in.get("surname")),
+            ("nextOfKin_firstName", nk_in.get("firstName")),
+            ("nextOfKin_otherNames", nk_in.get("otherNames")),
+            ("nextOfKin_relationship", nk_in.get("relationship")),
+            ("nextOfKin_mobileNumber", nk_in.get("mobileNumber")),
+            ("nextOfKin_address", nk_in.get("address")),
+        )
+        for fk, val in flat_pairs:
+            if val is not None and str(val).strip() and not _strip_or_empty(kyc.get(fk)):
+                kyc[fk] = val
     out: dict[str, Any] = {}
     for key in _KYC_REQUIRED_CORE:
         val = _strip_or_empty(kyc.get(key))
@@ -178,19 +200,28 @@ def normalize_and_validate_kyc(kyc: Any) -> dict[str, Any]:
     out["passportUrl"] = (pu or _default_passport_url())[:500]
     out["mothersMaidenName"] = (_strip_or_empty(kyc.get("mothersMaidenName")) or "NA")[:120]
 
-    out["nextOfKin_surname"] = (_strip_or_empty(kyc.get("nextOfKin_surname")) or out["lastName"])[:80]
-    out["nextOfKin_firstName"] = (_strip_or_empty(kyc.get("nextOfKin_firstName")) or out["firstName"])[:80]
-    out["nextOfKin_otherNames"] = (_strip_or_empty(kyc.get("nextOfKin_otherNames")) or "N/A")[:120]
-    out["nextOfKin_relationship"] = (_strip_or_empty(kyc.get("nextOfKin_relationship")) or "Sibling")[:60]
-    nk_mob_raw = _strip_or_empty(kyc.get("nextOfKin_mobileNumber")) or out["mobileNumber"]
-    nk_mob = _normalize_ng_mobile(nk_mob_raw)
+    for nk_key in KYC_REQUIRED_NEXT_OF_KIN_FIELDS:
+        nk_val = _strip_or_empty(kyc.get(nk_key))
+        if not nk_val:
+            raise EmbedlyAPIError(f"KYC field '{nk_key}' is required (next of kin)", status_code=400)
+        out[nk_key] = nk_val
+    out["nextOfKin_surname"] = out["nextOfKin_surname"][:80]
+    out["nextOfKin_firstName"] = out["nextOfKin_firstName"][:80]
+    out["nextOfKin_otherNames"] = out["nextOfKin_otherNames"][:120]
+    out["nextOfKin_relationship"] = out["nextOfKin_relationship"][:60]
+    nk_mob = _normalize_ng_mobile(out["nextOfKin_mobileNumber"])
     if not _looks_like_ng_mobile_11(nk_mob):
         raise EmbedlyAPIError(
-            "nextOfKin mobile must be a valid Nigerian number (defaults to your mobile if omitted)",
+            "nextOfKin_mobileNumber must be a valid Nigerian mobile (11 digits, 0…)",
+            status_code=400,
+        )
+    if nk_mob == out["mobileNumber_normalized"]:
+        raise EmbedlyAPIError(
+            "Next of kin mobile number must be different from your own mobile number.",
             status_code=400,
         )
     out["nextOfKin_mobileNumber_normalized"] = nk_mob
-    out["nextOfKin_address"] = (_strip_or_empty(kyc.get("nextOfKin_address")) or out["address"])[:250]
+    out["nextOfKin_address"] = out["nextOfKin_address"][:250]
 
     try:
         tier = int(kyc.get("customerTierId", 0))
