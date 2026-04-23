@@ -576,7 +576,17 @@ def _embedly_customer_row_matches_kyc_names(row: Optional[dict[str, Any]], nk: d
 
 
 def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[str, Any]:
-    """Mobile app path: user accepted terms + full KYC payload."""
+    """Mobile app path: user accepted terms + full KYC payload.
+
+    Embedly creates customers on their side before wallet creation (BVN is bound to ``customerId``).
+    If wallet or BVN fails after ``create_individual_customer_v2``, Embedly may still keep that
+    customer; Django cannot roll that back. We therefore:
+
+    - Clear a stale ``embedly_customer_id`` in a separate DB update *before* the main atomic block,
+      so that clear is not lost if the later wallet step fails and rolls back.
+    - Persist ``embedly_customer_id`` together with wallet fields in a single save after BVN + wallet
+      succeed, so local DB never shows a new customer id without a wallet from this flow.
+    """
     if not embedly_configured():
         raise EmbedlyAPIError(
             "Embedly is not configured (set EMBEDLY_API_KEY and EMBEDLY_ORGANIZATION_ID)",
@@ -596,6 +606,19 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
         "staging_synthetic_contact": False,
     }
 
+    u_precheck = (
+        type(user)
+        .objects.only("pk", "embedly_customer_id", "embedly_wallet_id")
+        .get(pk=user.pk)
+    )
+    if u_precheck.embedly_customer_id and not u_precheck.embedly_wallet_id:
+        existing_row = client.find_customer_row_by_id(str(u_precheck.embedly_customer_id))
+        if existing_row and not _embedly_customer_row_matches_kyc_names(existing_row, nk):
+            type(user).objects.filter(pk=user.pk).update(
+                embedly_customer_id=None,
+                embedly_last_error="",
+            )
+
     with transaction.atomic():
         u = type(user).objects.select_for_update().get(pk=user.pk)
         if not u.embedly_wallet_terms_accepted_at:
@@ -610,63 +633,8 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
         u.embedly_registered_email = email
         u.embedly_registered_phone = mobile[:20]
 
-        # If we previously linked a partner customer that does not match this KYC, drop it so BVN runs on a new profile.
-        if u.embedly_customer_id and not u.embedly_wallet_id:
-            existing_row = client.find_customer_row_by_id(str(u.embedly_customer_id))
-            if existing_row and not _embedly_customer_row_matches_kyc_names(existing_row, nk):
-                u.embedly_customer_id = None
-                u.embedly_last_error = ""
-                u.save(
-                    update_fields=[
-                        "embedly_customer_id",
-                        "embedly_last_error",
-                        "embedly_registered_email",
-                        "embedly_registered_phone",
-                    ]
-                )
-
-        if not u.embedly_customer_id:
-            row = client.find_customer_row_by_email(email.lower())
-            if row and _embedly_customer_row_matches_kyc_names(row, nk):
-                cid = str(row.get("id") or "")
-                if cid:
-                    u.embedly_customer_id = cid
-                    u.embedly_last_error = ""
-                    u.save(
-                        update_fields=[
-                            "embedly_customer_id",
-                            "embedly_last_error",
-                            "embedly_registered_email",
-                            "embedly_registered_phone",
-                        ]
-                    )
-                    result["customer_id"] = cid
-            elif row:
-                raise EmbedlyAPIError(
-                    "This email is already registered with a different first or last name. "
-                    "Use the same names as that registration, or use a different email that matches your BVN.",
-                    status_code=400,
-                )
-
-            if not u.embedly_customer_id:
-                payload = _build_individual_customer_body_from_kyc(u, client, nk)
-                cust = client.create_individual_customer_v2(payload)
-                cid = str(cust["id"])
-                u.embedly_customer_id = cid
-                u.embedly_last_error = ""
-                u.save(
-                    update_fields=[
-                        "embedly_customer_id",
-                        "embedly_last_error",
-                        "embedly_registered_email",
-                        "embedly_registered_phone",
-                    ]
-                )
-                result["customer_id"] = cid
-        else:
-            result["customer_id"] = u.embedly_customer_id
-
         if u.embedly_wallet_id:
+            result["customer_id"] = u.embedly_customer_id
             result["wallet_id"] = u.embedly_wallet_id
             result["virtual_account"] = {
                 "account_number": u.embedly_virtual_account_number,
@@ -683,11 +651,56 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
             )
             return result
 
+        db_cid = (str(u.embedly_customer_id).strip() if u.embedly_customer_id else "")
+        if db_cid:
+            partner_cid = db_cid
+        else:
+            row = client.find_customer_row_by_email(email.lower())
+            if row and _embedly_customer_row_matches_kyc_names(row, nk):
+                partner_cid = str(row.get("id") or "")
+                if not partner_cid:
+                    raise EmbedlyAPIError(
+                        "Embedly returned a customer for this email without an id. Contact support.",
+                        status_code=502,
+                    )
+            elif row:
+                cid_conflict = str(row.get("id") or "")
+                if not cid_conflict:
+                    raise EmbedlyAPIError(
+                        "Embedly returned a customer for this email without an id. Contact support.",
+                        status_code=502,
+                    )
+                try:
+                    client.patch_update_customer_name_v1(cid_conflict, nk)
+                except EmbedlyAPIError as e:
+                    raise EmbedlyAPIError(
+                        "This email is already registered on Embedly under different profile details, "
+                        "and the partner did not allow updating them to match your KYC. "
+                        "Try the same first and last name as that registration, use another email, "
+                        "or contact Embedly support if the old profile should be removed.",
+                        status_code=400,
+                        payload=e.payload,
+                    ) from e
+                partner_cid = cid_conflict
+            else:
+                payload = _build_individual_customer_body_from_kyc(u, client, nk)
+                cust = client.create_individual_customer_v2(payload)
+                partner_cid = str(cust.get("id") or "")
+                if not partner_cid:
+                    raise EmbedlyAPIError(
+                        "Embedly customer create returned no id.",
+                        status_code=502,
+                        payload=cust,
+                    )
+
+        u.embedly_customer_id = partner_cid
+
         prod_bvn = None if client.use_staging else nk["bvn"]
         widata = _create_or_sync_wallet(
             client, u, currency_id, display, production_bvn=prod_bvn
         )
         va = widata.get("virtualAccount") or {}
+        u.embedly_customer_id = partner_cid
         u.embedly_wallet_id = str(widata["walletId"])
         u.embedly_currency_id = currency_id
         u.embedly_virtual_account_number = str(va.get("accountNumber") or "")[:32] or None
@@ -697,6 +710,7 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
         u.embedly_last_error = ""
         u.save(
             update_fields=[
+                "embedly_customer_id",
                 "embedly_wallet_id",
                 "embedly_currency_id",
                 "embedly_virtual_account_number",
@@ -708,6 +722,7 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
                 "embedly_registered_phone",
             ]
         )
+        result["customer_id"] = partner_cid
         result["wallet_id"] = u.embedly_wallet_id
         result["virtual_account"] = {
             "account_number": u.embedly_virtual_account_number,
@@ -739,6 +754,88 @@ def provision_embedly_wallet(
     return _provision_embedly_wallet_from_app_kyc(user, kyc)
 
 
+def _format_transfer_account_title(prefix: str, embedly_individual_name: Optional[str]) -> str:
+    """
+    Bank apps often show "{merchant} / {customer legal name}".
+    If Embedly already returns a string containing " / ", use it as-is.
+    """
+    p = (prefix or "").strip() or "SuqSphere LTD"
+    n = (embedly_individual_name or "").strip()
+    if not n:
+        return f"{p} / —"
+    if " / " in n:
+        return n[:300]
+    n_low = n.casefold()
+    p_low = p.casefold()
+    if n_low == p_low or n_low.startswith(f"{p_low} /"):
+        return n[:300]
+    return f"{p} / {n}"[:300]
+
+
+def _person_name_from_customer_row(row: Any) -> Optional[str]:
+    if not isinstance(row, dict):
+        return None
+    fn = (row.get("firstName") or "").strip() if isinstance(row.get("firstName"), str) else ""
+    mid = (row.get("middleName") or "").strip() if isinstance(row.get("middleName"), str) else ""
+    if mid.upper() == "NMN":
+        mid = ""
+    ln = (row.get("lastName") or "").strip() if isinstance(row.get("lastName"), str) else ""
+    parts = " ".join(x for x in (fn, mid, ln) if x).strip()
+    return parts[:200] if parts else None
+
+
+def _person_name_from_wallet_row(w: Any) -> Optional[str]:
+    if not isinstance(w, dict):
+        return None
+    for k in (
+        "customerName",
+        "CustomerName",
+        "accountHolderName",
+        "AccountHolderName",
+        "beneficiaryFullName",
+        "BeneficiaryFullName",
+    ):
+        v = w.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:200]
+    fn = w.get("firstName") or w.get("customerFirstName") or w.get("CustomerFirstName")
+    ln = w.get("lastName") or w.get("customerLastName") or w.get("CustomerLastName")
+    if isinstance(fn, str) and isinstance(ln, str):
+        s = f"{fn.strip()} {ln.strip()}".strip()
+        if s:
+            return s[:200]
+    if isinstance(fn, str) and fn.strip():
+        return fn.strip()[:200]
+    return None
+
+
+def _account_name_from_virtual_account(va: Any) -> Optional[str]:
+    """Embedly / partner payloads vary; collect common keys."""
+    if not isinstance(va, dict):
+        return None
+    keys = (
+        "accountName",
+        "AccountName",
+        "beneficiaryName",
+        "BeneficiaryName",
+        "accountTitle",
+        "AccountTitle",
+        "account_name",
+        "beneficiary_name",
+        "nubanAccountName",
+        "NubanAccountName",
+        "customerName",
+        "CustomerName",
+        "name",
+        "Name",
+    )
+    for k in keys:
+        v = va.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:200]
+    return None
+
+
 def wallet_status_for_user(user) -> dict[str, Any]:
     """Read-only status for API (optionally refreshes balances from Embedly)."""
     terms_at = getattr(user, "embedly_wallet_terms_accepted_at", None)
@@ -768,28 +865,56 @@ def wallet_status_for_user(user) -> dict[str, Any]:
         }
     if not embedly_configured() or not user.embedly_customer_id:
         return out
+
+    cid = str(user.embedly_customer_id).strip()
+    embedly_individual: Optional[str] = None
+    client: Optional[EmbedlyClient] = None
+    match: Optional[dict[str, Any]] = None
+
+    # Primary display name for wallet / transfer title: official customer record from Embedly.
     try:
         client = EmbedlyClient()
-        wallets = client.list_wallets_for_customer(user.embedly_customer_id)
-        match = None
+        cust = client.get_customer_by_id_v1(cid)
+        embedly_individual = _person_name_from_customer_row(cust)
+    except EmbedlyAPIError as e:
+        logger.warning("Embedly get customer by id failed for user %s: %s", user.pk, e)
+
+    try:
+        if client is None:
+            client = EmbedlyClient()
+        wallets = client.list_wallets_for_customer(cid)
         if user.embedly_wallet_id:
             for w in wallets:
                 if str(w.get("id")) == str(user.embedly_wallet_id):
-                    match = w
+                    match = w if isinstance(w, dict) else None
                     break
         if match is None and wallets:
-            match = wallets[0]
+            w0 = wallets[0]
+            match = w0 if isinstance(w0, dict) else None
         if match:
             va = match.get("virtualAccount") or {}
-            acc_name = va.get("accountName") or va.get("beneficiaryName") or va.get("accountTitle")
-            if isinstance(out.get("virtual_account"), dict) and acc_name:
-                out["virtual_account"]["account_name"] = str(acc_name)[:200]
-            elif acc_name and not out.get("virtual_account"):
-                out["virtual_account"] = {"account_name": str(acc_name)[:200]}
+            if not (embedly_individual or "").strip():
+                embedly_individual = _account_name_from_virtual_account(va) or _person_name_from_wallet_row(match)
             out["balances"] = {
                 "available": match.get("availableBalance"),
                 "ledger": match.get("ledgerBalance"),
             }
     except EmbedlyAPIError as e:
         logger.warning("Embedly wallet list failed for user %s: %s", user.pk, e)
+
+    if not (embedly_individual or "").strip():
+        try:
+            c = client if client is not None else EmbedlyClient()
+            crow = c.find_customer_row_by_id(cid)
+            embedly_individual = _person_name_from_customer_row(crow) or embedly_individual
+        except EmbedlyAPIError as e:
+            logger.warning("Embedly customer row lookup failed for user %s: %s", user.pk, e)
+
+    prefix = (getattr(settings, "EMBEDLY_WALLET_ACCOUNT_TITLE_PREFIX", None) or "SuqSphere LTD").strip() or "SuqSphere LTD"
+    transfer_title = _format_transfer_account_title(prefix, embedly_individual)
+    va_out = out.get("virtual_account")
+    if isinstance(va_out, dict):
+        va_out["account_name"] = transfer_title
+        if (embedly_individual or "").strip():
+            va_out["embedly_individual_name"] = (embedly_individual or "").strip()
     return out

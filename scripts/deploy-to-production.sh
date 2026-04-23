@@ -14,6 +14,13 @@
 #
 # SKIP_PUSH=1  — only run remote pull / migrate / collectstatic / services (no local git push)
 #
+# Production Embedly (set on the server in /home/ubuntu/suqsphere/.env — never commit secrets):
+#   EMBEDLY_API_KEY=              # merchant API key (x-api-key)
+#   EMBEDLY_ORGANIZATION_ID=93f93c0f-3b7b-11f1-9999-0214de0002b0
+#   EMBEDLY_NGN_CURRENCY_ID=NGN   # or Embedly UUID if your tenant uses UUID for NGN
+#   EMBEDLY_PAYOUT_API_KEY=       # optional; defaults to EMBEDLY_API_KEY for payout + webhook HMAC
+#   EMBEDLY_PAYOUT_WEBHOOK_URL=https://suqsphere.com/api/wallet/embedly/payout-webhook/
+#
 # If the server copy is NOT a git clone (no .git on the server), `git pull` will fail.
 # After `git push origin master`, sync from your machine, e.g. (preserve server .env):
 #   rsync -avz --exclude 'venv/' --exclude '.git/' --exclude '.env' --exclude 'media/' --exclude 'staticfiles/' \

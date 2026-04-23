@@ -174,6 +174,41 @@ urlpatterns = [
         embedly_wallet_views.EmbedlyWalletProvisionView.as_view(),
         name='api-embedly-wallet-provision',
     ),
+    path(
+        'wallet/embedly/operator/meta/',
+        embedly_wallet_views.EmbedlyWalletOperatorMetaView.as_view(),
+        name='api-embedly-wallet-operator-meta',
+    ),
+    path(
+        'wallet/embedly/operator/users/',
+        embedly_wallet_views.EmbedlyWalletPayoutUsersView.as_view(),
+        name='api-embedly-wallet-payout-users',
+    ),
+    path(
+        'wallet/embedly/operator/banks/',
+        embedly_wallet_views.EmbedlyWalletOperatorBanksView.as_view(),
+        name='api-embedly-wallet-operator-banks',
+    ),
+    path(
+        'wallet/embedly/operator/resolve-account/',
+        embedly_wallet_views.EmbedlyWalletResolveAccountView.as_view(),
+        name='api-embedly-wallet-operator-resolve-account',
+    ),
+    path(
+        'wallet/embedly/operator/verify-account/',
+        embedly_wallet_views.EmbedlyWalletVerifyAccountView.as_view(),
+        name='api-embedly-wallet-operator-verify-account',
+    ),
+    path(
+        'wallet/embedly/operator/payout/',
+        embedly_wallet_views.EmbedlyWalletPayoutView.as_view(),
+        name='api-embedly-wallet-operator-payout',
+    ),
+    path(
+        'wallet/embedly/payout-webhook/',
+        embedly_wallet_views.EmbedlyPayoutWebhookView.as_view(),
+        name='api-embedly-payout-webhook',
+    ),
 
     path('orders/', UserOrdersView.as_view(), name='user-orders'),
     path('purchases/', PurchaseHistoryView.as_view(), name='purchase-history'),

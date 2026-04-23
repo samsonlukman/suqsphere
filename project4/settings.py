@@ -53,6 +53,10 @@ EMBEDLY_USE_STAGING = os.environ.get("EMBEDLY_USE_STAGING", "false").lower() in 
 EMBEDLY_MERCHANT_DASHBOARD_URL = (
     os.environ.get("EMBEDLY_MERCHANT_DASHBOARD_URL") or "https://merchant-waas-dashboard.embedly.ng/"
 ).strip()
+# NUBAN / bank transfer title prefix; Embedly individual name is appended as "{prefix} / {name}" for the app.
+EMBEDLY_WALLET_ACCOUNT_TITLE_PREFIX = (
+    os.environ.get("EMBEDLY_WALLET_ACCOUNT_TITLE_PREFIX") or "SuqSphere LTD"
+).strip()
 # Optional override for WaaS API origin (defaults: waas-staging vs waas-prod). Dashboard URL is not the API host.
 EMBEDLY_WAAS_API_HOST = (os.environ.get("EMBEDLY_WAAS_API_HOST") or "").strip().rstrip("/")
 # When true (default: same as staging), missing/invalid email or non‑NG phone get unique sample values for Embedly only.
@@ -92,6 +96,27 @@ else:
     ]
 # Single-BVN override still supported for custom pools of one entry
 EMBEDLY_STAGING_BVN_VALUE = (os.environ.get("EMBEDLY_STAGING_BVN_VALUE") or "").strip()
+# Payout API (inter-bank) — https://developer.embedly.ng/api-reference/payout — separate host from WaaS.
+EMBEDLY_PAYOUT_API_BASE = (os.environ.get("EMBEDLY_PAYOUT_API_BASE") or "").strip().rstrip("/")
+EMBEDLY_PAYOUT_API_KEY = (os.environ.get("EMBEDLY_PAYOUT_API_KEY") or "").strip()
+# Embedly payout initiation sends callbacks here (must match dashboard “Webhook URL”).
+# Override with EMBEDLY_PAYOUT_WEBHOOK_URL on the server if needed.
+_DEFAULT_EMBEDLY_PAYOUT_WEBHOOK = "https://suqsphere.com/api/wallet/embedly/payout-webhook/"
+EMBEDLY_PAYOUT_WEBHOOK_URL = (
+    os.environ.get("EMBEDLY_PAYOUT_WEBHOOK_URL") or _DEFAULT_EMBEDLY_PAYOUT_WEBHOOK
+).strip()
+# When true, payout webhooks must include a valid x-embedly-signature (sha512 HMAC of raw body with payout API key).
+EMBEDLY_PAYOUT_WEBHOOK_VERIFY = os.environ.get("EMBEDLY_PAYOUT_WEBHOOK_VERIFY", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+# Staging-only: simulate payout outcome (Embedly inter-bank-transfer). Ignored in production.
+EMBEDLY_PAYOUT_STAGING_STATUS = (os.environ.get("EMBEDLY_PAYOUT_STAGING_STATUS") or "").strip().lower()
+_payout_operator_ids_raw = (os.environ.get("EMBEDLY_WALLET_PAYOUT_OPERATOR_USER_IDS") or "").strip()
+EMBEDLY_WALLET_PAYOUT_OPERATOR_USER_IDS = tuple(
+    int(x) for x in _payout_operator_ids_raw.split(",") if x.strip().isdigit()
+)
 # Default avatar for notifications when user has no profile picture (SuqSphere logo)
 DEFAULT_AVATAR_URL = f"{FRONTEND_URL}/static/landing/favicon.png"
 

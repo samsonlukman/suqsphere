@@ -200,6 +200,82 @@ class EmbedlyClient:
                     return row if isinstance(row, dict) else None
         return None
 
+    def get_customer_by_id_v1(self, customer_id: str) -> dict[str, Any]:
+        """
+        GET /api/v1/customers/get/id/{customerId}
+
+        Uses the same host and ``x-api-key`` as other WaaS calls (production when ``EMBEDLY_USE_STAGING`` is false).
+        Response shape: ``{"data": {...}, "status": 200, "message": ""}``.
+        """
+        cid = (customer_id or "").strip()
+        if not cid:
+            raise EmbedlyAPIError("customer_id is required", status_code=400)
+        url = f"{self.host}/api/v1/customers/get/id/{cid}"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"customers/get/id HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict):
+            raise EmbedlyAPIError(f"customers/get/id unexpected body: {data!r}", payload=data)
+        inner = data.get("data")
+        if isinstance(inner, dict) and inner.get("id"):
+            return inner
+        st = data.get("status")
+        if st is not None and int(st) >= 400:
+            msg = (data.get("message") or json.dumps(data))[:2000]
+            raise EmbedlyAPIError(msg, status_code=int(st), payload=data)
+        if data.get("success") is False:
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=resp.status_code, payload=data)
+        raise EmbedlyAPIError(f"customers/get/id missing data: {data!r}", status_code=resp.status_code, payload=data)
+
+    def patch_update_customer_name_v1(self, customer_id: str, nk: dict[str, Any]) -> dict[str, Any]:
+        """
+        Align an existing individual customer's profile fields with app KYC (Embedly PATCH updatename).
+
+        There is no public merchant API to delete a customer; this is the supported way to fix
+        name/DOB/address drift before BVN verification when the same email already exists on Embedly.
+        """
+        org = self.organization_id
+        if not org:
+            raise EmbedlyAPIError("EMBEDLY_ORGANIZATION_ID is not set", status_code=500)
+        cid = (customer_id or "").strip()
+        if not cid:
+            raise EmbedlyAPIError("customer_id is required", status_code=400)
+        city = (nk.get("city_for_embedly") or nk.get("city") or "")[:80]
+        body: dict[str, Any] = {
+            "organizationId": org,
+            "firstName": (nk.get("firstName") or "")[:80],
+            "middleName": (nk.get("middleName") or "NMN")[:80],
+            "lastName": (nk.get("lastName") or "")[:80],
+            "dob": (nk.get("dob") or "")[:32],
+            "city": city,
+            "address": (nk.get("address") or "")[:250],
+            "occupation": (nk.get("occupation") or "")[:80],
+            "gender": (nk.get("gender") or "Male")[:20],
+            "bvnVerified": False,
+            "ninVerified": False,
+            "bvn": (nk.get("bvn") or "")[:16],
+            "nin": "",
+        }
+        url = f"{self.host}/api/v1/customers/customer/{cid}/updatename"
+        resp = self._request("PATCH", url, json_body=body)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"customers/updatename HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=resp.status_code or 400, payload=data)
+        return data if isinstance(data, dict) else {}
+
     def submit_premium_kyc_bvn(self, customer_id: str, bvn: str) -> dict[str, Any]:
         url = f"{self.host}/api/v1/customers/kyc/premium-kyc"
         resp = self._request("POST", url, json_body={"customerId": customer_id, "bvn": bvn})

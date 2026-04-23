@@ -40,6 +40,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from .serializers import *
 
+from network.embedly_operator import augment_user_api_dict
+
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -815,9 +817,8 @@ class CommentDetailView(RetrieveUpdateDestroyAPIView):
 @permission_classes([IsAuthenticated])
 def get_user_details(request):
     user = request.user
-    print(user)
-    serializer = UserSerializer(user)
-    return Response(serializer.data)
+    serializer = UserSerializer(user, context={"request": request})
+    return Response(augment_user_api_dict(serializer.data, user))
 
 class UserRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
     queryset = User.objects.all()
@@ -2189,12 +2190,15 @@ class LoginView(ObtainAuthToken):
 
         login(request, user)
         token, created = Token.objects.get_or_create(user=user)
-        user_serializer = UserSerializer(user)
+        user_serializer = UserSerializer(user, context={"request": request})
 
-        return Response({
-            'token': token.key,
-            'user_data': user_serializer.data,
-        }, status=status.HTTP_200_OK)
+        return Response(
+            {
+                "token": token.key,
+                "user_data": augment_user_api_dict(user_serializer.data, user),
+            },
+            status=status.HTTP_200_OK,
+        )
     
 class SavePushTokenView(APIView):
     permission_classes = [IsAuthenticated]

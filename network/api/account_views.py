@@ -19,6 +19,7 @@ from rest_framework.authtoken.models import Token
 
 from network.models import Comment, DeviceToken, Post, Reel, ReelComment
 from network.api.serializers import UserSerializer
+from network.embedly_operator import augment_user_api_dict
 
 User = get_user_model()
 
@@ -398,7 +399,7 @@ class AccountResumeView(APIView):
         return Response(
             {
                 "token": token.key,
-                "user_data": user_serializer.data,
+                "user_data": augment_user_api_dict(user_serializer.data, user_obj),
             },
             status=status.HTTP_200_OK,
         )

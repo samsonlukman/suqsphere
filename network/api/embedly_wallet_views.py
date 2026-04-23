@@ -1,10 +1,27 @@
+import hashlib
+import hmac
+import json
+import uuid
+
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from network.embedly_client import EmbedlyAPIError
+from network.embedly_operator import user_can_embedly_wallet_payout
+from network.embedly_payout_client import (
+    EmbedlyPayoutAPIError,
+    EmbedlyPayoutClient,
+    parse_initiate_transaction_reference,
+)
+from network.embedly_payout_service import (
+    get_cached_banks_list,
+    resolve_destination_account,
+    verify_destination_account,
+)
 from network.embedly_service import (
     KYC_REQUIRED_NEXT_OF_KIN_FIELDS,
     KYC_REQUIRED_PERSONAL_FIELDS,
@@ -38,10 +55,29 @@ _ALLOWED_WALLET_KYC_KEYS = frozenset(
         "nextOfKin",
     }
 ) | frozenset(KYC_REQUIRED_NEXT_OF_KIN_FIELDS)
-from network.models import User
+from network.models import EmbedlyPayoutTransfer, User
 
 # Bump when legal text changes; client sends this on consent + provision.
 WALLET_TERMS_VERSION = "2026-02-20"
+
+
+def _embedly_webhook_signing_key() -> str:
+    return (
+        (getattr(settings, "EMBEDLY_PAYOUT_API_KEY", None) or getattr(settings, "EMBEDLY_API_KEY", None) or "")
+        .strip()
+    )
+
+
+def _verify_embedly_webhook_signature(raw_body: bytes, signature: str | None) -> bool:
+    key = _embedly_webhook_signing_key()
+    if not key or not signature:
+        return False
+    mac = hmac.new(key.encode("utf-8"), raw_body, hashlib.sha512)
+    digest = mac.hexdigest()
+    try:
+        return hmac.compare_digest(digest.lower(), signature.strip().lower())
+    except Exception:
+        return False
 
 
 def _persist_embedly_error(user, exc: EmbedlyAPIError) -> None:
@@ -135,3 +171,298 @@ class EmbedlyWalletProvisionView(APIView):
                 status=code,
             )
         return Response({"ok": True, **data})
+
+
+class EmbedlyWalletOperatorMetaView(APIView):
+    """Whether the current user may use operator-only wallet payout APIs."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        u = request.user
+        return Response(
+            {
+                "can_embedly_wallet_payout": user_can_embedly_wallet_payout(u),
+                "is_staff": bool(u.is_staff),
+            }
+        )
+
+
+class EmbedlyWalletPayoutUsersView(APIView):
+    """List SuqSphere users who have an Embedly wallet (virtual account) — operator only."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        q = (request.query_params.get("q") or "").strip()
+        qs = (
+            User.objects.filter(embedly_wallet_id__isnull=False)
+            .exclude(embedly_wallet_id="")
+            .filter(embedly_virtual_account_number__isnull=False)
+            .exclude(embedly_virtual_account_number="")
+        )
+        if q:
+            qs = qs.filter(
+                Q(username__icontains=q)
+                | Q(first_name__icontains=q)
+                | Q(last_name__icontains=q)
+                | Q(email__icontains=q)
+            )
+        qs = qs.order_by("-id")[:120]
+        users = []
+        for u in qs:
+            van = str(u.embedly_virtual_account_number or "")
+            users.append(
+                {
+                    "id": u.pk,
+                    "username": u.username,
+                    "first_name": u.first_name or "",
+                    "last_name": u.last_name or "",
+                    "virtual_account_last4": van[-4:] if len(van) >= 4 else van,
+                }
+            )
+        return Response({"users": users})
+
+
+class EmbedlyWalletOperatorBanksView(APIView):
+    """Cached Embedly bank list for operator payout UI (production payout host)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        q = (request.query_params.get("q") or "").strip().lower()
+        banks = get_cached_banks_list()
+        if q:
+            banks = [
+                b
+                for b in banks
+                if q in (b.get("bankname") or "").lower() or q in (b.get("bankcode") or "").lower()
+            ][:200]
+        return Response(
+            {
+                "banks": [
+                    {"bank_code": b["bankcode"], "bank_name": b["bankname"]}
+                    for b in banks
+                ]
+            }
+        )
+
+
+class EmbedlyWalletResolveAccountView(APIView):
+    """Resolve a 10-digit destination account via parallel name enquiry (bounded probe set)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        acct = str(request.data.get("account_number") or "")
+        result = resolve_destination_account(acct)
+        if result.get("detail") and "exactly 10 digits" in str(result.get("detail")):
+            return Response(result, status=400)
+        return Response(result)
+
+
+class EmbedlyWalletVerifyAccountView(APIView):
+    """Name enquiry for a single selected bank (manual bank pick path)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        out = verify_destination_account(
+            str(request.data.get("destination_bank_code") or ""),
+            str(request.data.get("account_number") or ""),
+        )
+        if not out.get("ok"):
+            return Response(out, status=400)
+        return Response(out)
+
+
+class EmbedlyWalletPayoutView(APIView):
+    """
+    Initiate Embedly inter-bank payout **from the target user's** Embedly virtual account.
+
+    The debit account is always the selected user's wallet (not the operator's).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        wh = (getattr(settings, "EMBEDLY_PAYOUT_WEBHOOK_URL", None) or "").strip()
+        if not wh:
+            return Response(
+                {"detail": "Set EMBEDLY_PAYOUT_WEBHOOK_URL on the server (Embedly payout webhook)."},
+                status=503,
+            )
+        cid = (getattr(settings, "EMBEDLY_NGN_CURRENCY_ID", None) or "").strip()
+        if not cid:
+            return Response({"detail": "EMBEDLY_NGN_CURRENCY_ID is not configured."}, status=503)
+        try:
+            target_id = int(request.data.get("target_user_id"))
+        except (TypeError, ValueError):
+            return Response({"detail": "target_user_id must be an integer."}, status=400)
+        try:
+            amount_kobo = int(request.data.get("amount_kobo"))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "amount_kobo must be an integer (smallest currency unit, e.g. kobo)."},
+                status=400,
+            )
+        if amount_kobo < 100:
+            return Response({"detail": "amount_kobo must be at least 100 (₦1.00)."}, status=400)
+        dest_bank = (request.data.get("destination_bank_code") or "").strip()
+        dest_bank_name = (request.data.get("destination_bank_name") or "").strip()[:200]
+        dest_acct = "".join(c for c in (request.data.get("destination_account_number") or "") if c.isdigit())
+        dest_name = (request.data.get("destination_account_name") or "").strip()
+        remarks = (request.data.get("remarks") or "Payout").strip()[:240]
+        if not dest_bank or not dest_acct or not dest_name:
+            return Response(
+                {
+                    "detail": "destination_bank_code, destination_account_number, and destination_account_name are required.",
+                },
+                status=400,
+            )
+        try:
+            target = User.objects.get(pk=target_id)
+        except User.DoesNotExist:
+            return Response({"detail": "User not found."}, status=404)
+        src_num = (target.embedly_virtual_account_number or "").strip()
+        if not src_num:
+            return Response({"detail": "Target user has no Embedly virtual account number."}, status=400)
+        ws = wallet_status_for_user(target)
+        va = ws.get("virtual_account") or {}
+        src_name = (va.get("account_name") or "").strip()[:200]
+        if not src_name:
+            src_name = (
+                f"{(target.first_name or '').strip()} {(target.last_name or '').strip()}".strip()[:200]
+                or (target.username or "")[:200]
+            )
+        cref = (request.data.get("customer_transaction_reference") or "").strip()
+        if not cref:
+            cref = f"sq-{target_id}-{uuid.uuid4().hex[:16]}"
+        transfer = EmbedlyPayoutTransfer.objects.create(
+            operator=request.user,
+            target_user=target,
+            amount_kobo=amount_kobo,
+            destination_bank_code=dest_bank[:16],
+            destination_bank_name=dest_bank_name,
+            destination_account_number=dest_acct[:20],
+            destination_account_name=dest_name[:200],
+            source_virtual_account_number=src_num[:32],
+            remarks=remarks,
+            customer_transaction_reference=cref[:64],
+            status=EmbedlyPayoutTransfer.Status.PENDING_INITIATE,
+        )
+        body = {
+            "destinationBankCode": dest_bank[:16],
+            "destinationAccountNumber": dest_acct[:20],
+            "destinationAccountName": dest_name[:120],
+            "sourceAccountNumber": src_num[:32],
+            "sourceAccountName": src_name[:200],
+            "remarks": remarks,
+            "amount": amount_kobo,
+            "currencyId": cid,
+            "customerTransactionReference": cref[:64],
+            "webhookUrl": wh[:500],
+        }
+        if bool(getattr(settings, "EMBEDLY_USE_STAGING", False)):
+            st = str(getattr(settings, "EMBEDLY_PAYOUT_STAGING_STATUS", "") or "").strip().lower()
+            if st in ("success", "failed"):
+                body["stagingStatus"] = st
+        try:
+            raw = EmbedlyPayoutClient().inter_bank_transfer(body)
+        except EmbedlyPayoutAPIError as e:
+            transfer.status = EmbedlyPayoutTransfer.Status.FAILED
+            transfer.error_message = str(e)[:2000]
+            if isinstance(e.payload, dict):
+                transfer.raw_initiate_response = e.payload
+            transfer.save(
+                update_fields=("status", "error_message", "raw_initiate_response", "updated_at")
+            )
+            return Response(
+                {"detail": str(e), "payload": e.payload, "transfer_id": transfer.id},
+                status=e.status_code or 502,
+            )
+        tx = (parse_initiate_transaction_reference(raw) or "")[:128]
+        transfer.embedly_transaction_reference = tx
+        transfer.raw_initiate_response = raw if isinstance(raw, dict) else {"data": raw}
+        transfer.status = EmbedlyPayoutTransfer.Status.SUBMITTED
+        transfer.save(
+            update_fields=(
+                "embedly_transaction_reference",
+                "raw_initiate_response",
+                "status",
+                "updated_at",
+            )
+        )
+        return Response(
+            {
+                "ok": True,
+                "payout": raw,
+                "customer_transaction_reference": cref,
+                "embedly_transaction_reference": tx,
+                "transfer_id": transfer.id,
+            }
+        )
+
+
+class EmbedlyPayoutWebhookView(APIView):
+    """Embedly payout webhook: verify ``x-embedly-signature`` (sha512 HMAC of raw body) and update stored transfers."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        raw = request.body or b""
+        sig = request.headers.get("x-embedly-signature") or request.META.get("HTTP_X_EMBEDLY_SIGNATURE")
+        verify = getattr(settings, "EMBEDLY_PAYOUT_WEBHOOK_VERIFY", True)
+        if verify and not _verify_embedly_webhook_signature(raw, sig):
+            return Response({"detail": "Invalid signature"}, status=401)
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return Response({"detail": "Invalid JSON"}, status=400)
+
+        event = str(payload.get("event") or "").lower()
+        if event != "payout":
+            return Response({"received": True})
+
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        pref = str(
+            data.get("paymentReference")
+            or data.get("payment_reference")
+            or data.get("transactionReference")
+            or data.get("transactionRef")
+            or ""
+        ).strip()
+        if not pref:
+            return Response({"received": True})
+
+        obj = (
+            EmbedlyPayoutTransfer.objects.filter(embedly_transaction_reference=pref).first()
+            or EmbedlyPayoutTransfer.objects.filter(customer_transaction_reference=pref).first()
+        )
+        now = timezone.now()
+        status_raw = str(data.get("status") or "").lower()
+        ok = "success" in status_raw or status_raw in ("completed", "complete")
+        bad = any(x in status_raw for x in ("fail", "declin", "error", "reject", "revers")) and not ok
+
+        if obj:
+            obj.raw_webhook_payload = payload
+            obj.webhook_received_at = now
+            if ok:
+                obj.status = EmbedlyPayoutTransfer.Status.SUCCESS
+            elif bad:
+                obj.status = EmbedlyPayoutTransfer.Status.FAILED
+            obj.save(
+                update_fields=("raw_webhook_payload", "webhook_received_at", "status", "updated_at")
+            )
+
+        return Response({"received": True})

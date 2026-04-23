@@ -83,6 +83,56 @@ class User(AbstractUser):
     embedly_wallet_terms_version = models.CharField(max_length=32, blank=True, default="")
 
 
+class EmbedlyPayoutTransfer(models.Model):
+    """Operator-initiated Embedly inter-bank payout (debit a user's VA → external bank)."""
+
+    class Status(models.TextChoices):
+        PENDING_INITIATE = "pending_initiate", "Pending initiate"
+        SUBMITTED = "submitted", "Submitted"
+        SUCCESS = "success", "Success"
+        FAILED = "failed", "Failed"
+
+    operator = models.ForeignKey(
+        "User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="embedly_payout_transfers_operated",
+    )
+    target_user = models.ForeignKey(
+        "User",
+        on_delete=models.CASCADE,
+        related_name="embedly_payout_transfers_as_wallet_holder",
+    )
+    amount_kobo = models.PositiveBigIntegerField()
+    destination_bank_code = models.CharField(max_length=16)
+    destination_bank_name = models.CharField(max_length=200, blank=True, default="")
+    destination_account_number = models.CharField(max_length=20)
+    destination_account_name = models.CharField(max_length=200)
+    source_virtual_account_number = models.CharField(max_length=32)
+    remarks = models.CharField(max_length=240, blank=True, default="")
+    customer_transaction_reference = models.CharField(max_length=64, unique=True, db_index=True)
+    embedly_transaction_reference = models.CharField(max_length=128, blank=True, db_index=True)
+    status = models.CharField(
+        max_length=24,
+        choices=Status.choices,
+        default=Status.PENDING_INITIATE,
+    )
+    raw_initiate_response = models.JSONField(default=dict, blank=True)
+    raw_webhook_payload = models.JSONField(null=True, blank=True)
+    webhook_received_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True, default="")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"EmbedlyPayout {self.customer_transaction_reference} ({self.status})"
+
+
 class Post(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, blank=True, null=True, related_name="post_user")
     postContent = models.TextField(blank=True)
