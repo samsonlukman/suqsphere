@@ -7,10 +7,13 @@ Production base: https://payout-prod.embedly.ng/
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Optional
 
 import requests
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 class EmbedlyPayoutAPIError(Exception):
@@ -199,6 +202,16 @@ class EmbedlyPayoutClient:
                 errs = data.get("errors") or data.get("validationErrors") or data.get("error")
                 if errs and not extra:
                     msg = f"{msg}: {errs!s}"[:2000]
+            _resp_preview = (
+                json.dumps(data, default=str) if isinstance(data, dict) else (resp.text or "")[:8000]
+            )
+            logger.error(
+                "Embedly inter-bank-transfer HTTP %s url=%s request_body=%s response=%s",
+                resp.status_code,
+                url,
+                json.dumps(body, default=str),
+                _resp_preview,
+            )
             raise EmbedlyPayoutAPIError(
                 msg,
                 status_code=resp.status_code,
@@ -206,5 +219,11 @@ class EmbedlyPayoutClient:
             )
         if isinstance(data, dict) and data.get("succeeded") is False:
             msg = str(data.get("message") or json.dumps(data))[:2000]
+            logger.error(
+                "Embedly inter-bank-transfer declined: url=%s request_body=%s response=%s",
+                url,
+                json.dumps(body, default=str),
+                json.dumps(data, default=str)[:8000],
+            )
             raise EmbedlyPayoutAPIError(msg, status_code=resp.status_code, payload=data)
         return data if isinstance(data, dict) else {"data": data}

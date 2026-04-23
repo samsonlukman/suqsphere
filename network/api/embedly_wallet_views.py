@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import uuid
 
 from django.conf import settings
@@ -56,6 +57,8 @@ _ALLOWED_WALLET_KYC_KEYS = frozenset(
     }
 ) | frozenset(KYC_REQUIRED_NEXT_OF_KIN_FIELDS)
 from network.models import EmbedlyPayoutTransfer, User
+
+logger = logging.getLogger(__name__)
 
 # Bump when legal text changes; client sends this on consent + provision.
 WALLET_TERMS_VERSION = "2026-02-20"
@@ -381,9 +384,28 @@ class EmbedlyWalletPayoutView(APIView):
             st = str(getattr(settings, "EMBEDLY_PAYOUT_STAGING_STATUS", "") or "").strip().lower()
             if st in ("success", "failed"):
                 body["stagingStatus"] = st
+        payout_client = EmbedlyPayoutClient()
+        logger.warning(
+            "Embedly payout initiate: operator_id=%s target_user_id=%s transfer_id=%s "
+            "payout_base=%s customer_ref=%s body=%s",
+            request.user.pk,
+            target_id,
+            transfer.id,
+            payout_client.base,
+            cref,
+            json.dumps(body, default=str),
+        )
         try:
-            raw = EmbedlyPayoutClient().inter_bank_transfer(body)
+            raw = payout_client.inter_bank_transfer(body)
         except EmbedlyPayoutAPIError as e:
+            logger.error(
+                "Embedly payout failed: operator_id=%s transfer_id=%s http_status=%s detail=%r payload=%s",
+                request.user.pk,
+                transfer.id,
+                getattr(e, "status_code", None),
+                str(e),
+                json.dumps(e.payload, default=str) if isinstance(e.payload, dict) else repr(e.payload),
+            )
             transfer.status = EmbedlyPayoutTransfer.Status.FAILED
             transfer.error_message = str(e)[:2000]
             if isinstance(e.payload, dict):
