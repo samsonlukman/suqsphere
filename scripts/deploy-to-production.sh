@@ -13,6 +13,8 @@
 # To preview SQL first: on the server, run `source venv/bin/activate && python manage.py migrate --plan`
 #
 # SKIP_PUSH=1  — only run remote pull / migrate / collectstatic / services (no local git push)
+# EMBEDLY_API_KEY='BSK-...'  — optional; if set, updates server .env Embedly keys and restarts daphne again.
+#   Use --inject-embedly-only to only update .env + restart daphne (no git pull / migrate).
 #
 # Production Embedly (set on the server in /home/ubuntu/suqsphere/.env — never commit secrets):
 #   EMBEDLY_API_KEY=              # merchant API key (x-api-key)
@@ -58,18 +60,68 @@ if [[ "$SKIP_PUSH" != "1" ]]; then
   git push origin
 fi
 
-echo "--- Deploying on server: $SSH_HOST ---"
-$SSH_CMD "set -e
-  cd $REMOTE_APP_DIR
-  git pull origin
-  source venv/bin/activate
-  pip install -r requirements.txt -q
-  echo '--- PostgreSQL: applying forward migrations only (migrate --noinput) ---'
-  python manage.py migrate --noinput
-  python manage.py collectstatic --noinput
-  sudo systemctl reload nginx
-  sudo systemctl restart daphne
-  echo 'Done: nginx reloaded, daphne restarted.'
-"
+INJECT_ONLY=0
+if [[ "${1:-}" == "--inject-embedly-only" ]]; then
+  INJECT_ONLY=1
+  if [[ -z "${EMBEDLY_API_KEY:-}" ]]; then
+    echo "ERROR: set EMBEDLY_API_KEY for --inject-embedly-only"
+    exit 1
+  fi
+fi
+
+if [[ "$INJECT_ONLY" != "1" ]]; then
+  echo "--- Deploying on server: $SSH_HOST ---"
+  $SSH_CMD "set -e
+    cd $REMOTE_APP_DIR
+    git pull origin
+    source venv/bin/activate
+    pip install -r requirements.txt -q
+    echo '--- PostgreSQL: applying forward migrations only (migrate --noinput) ---'
+    python manage.py migrate --noinput
+    python manage.py collectstatic --noinput
+    sudo systemctl reload nginx
+    sudo systemctl restart daphne
+    echo 'Done: nginx reloaded, daphne restarted.'
+  "
+fi
+
+# Optional: write Embedly keys into server .env (never store in git).
+# Full deploy + inject:  SSH_KEY=... EMBEDLY_API_KEY='BSK-...' ./scripts/deploy-to-production.sh
+# Inject only:           SSH_KEY=... EMBEDLY_API_KEY='BSK-...' ./scripts/deploy-to-production.sh --inject-embedly-only
+if [[ -n "${EMBEDLY_API_KEY:-}" ]]; then
+  echo "--- Updating Embedly vars in server .env ---"
+  _B64=$(printf '%s' "$EMBEDLY_API_KEY" | base64 | tr -d '\n')
+  $SSH_CMD "python3 -c \"
+import base64, pathlib
+k = base64.b64decode('$_B64').decode().strip()
+p = pathlib.Path('$REMOTE_APP_DIR') / '.env'
+lines = p.read_text().splitlines() if p.exists() else []
+vals = {
+    'EMBEDLY_API_KEY': k,
+    'EMBEDLY_ORGANIZATION_ID': '93f93c0f-3b7b-11f1-9999-0214de0002b0',
+    'EMBEDLY_NGN_CURRENCY_ID': 'NGN',
+    'EMBEDLY_PAYOUT_WEBHOOK_URL': 'https://suqsphere.com/api/wallet/embedly/payout-webhook/',
+}
+seen = set()
+out = []
+for line in lines:
+    if '=' not in line or line.lstrip().startswith('#'):
+        out.append(line)
+        continue
+    name = line.split('=', 1)[0].strip()
+    if name in vals:
+        seen.add(name)
+        out.append(name + '=' + vals[name])
+    else:
+        out.append(line)
+for name, val in vals.items():
+    if name not in seen:
+        out.append(name + '=' + val)
+p.write_text(chr(10).join(out) + chr(10))
+print('Updated Embedly keys in', p)
+\""
+  echo "--- Restarting daphne to load new .env ---"
+  $SSH_CMD "sudo systemctl restart daphne && echo 'daphne restarted.'"
+fi
 
 echo "--- Deploy complete ---"
