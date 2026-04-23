@@ -9,12 +9,24 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Optional
 
 import requests
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+# Embedly entity ids (currency, country, etc.) are UUID strings; ``NGN`` is a shortName, not an id.
+_EMBEDLY_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _is_embedly_uuid(value: str) -> bool:
+    v = (value or "").strip()
+    return bool(v and _EMBEDLY_UUID_RE.match(v))
+
 
 STAGING_HOST = "https://waas-staging.embedly.ng"
 PRODUCTION_HOST = "https://waas-prod.embedly.ng"
@@ -76,7 +88,7 @@ class EmbedlyClient:
 
     def get_ngn_currency_id(self) -> str:
         override = (getattr(settings, "EMBEDLY_NGN_CURRENCY_ID", "") or "").strip()
-        if override:
+        if override and _is_embedly_uuid(override):
             return override
         url = f"{self.host}/api/v1/utilities/currencies/get"
         resp = self._request("GET", url)

@@ -67,6 +67,7 @@ elif _syn_fb in ("0", "false", "no"):
     EMBEDLY_SYNTHETIC_CONTACT_FALLBACK = False
 else:
     EMBEDLY_SYNTHETIC_CONTACT_FALLBACK = EMBEDLY_USE_STAGING
+# Payout / WaaS: use the Embedly currency UUID. Plain "NGN" is invalid for payout; leave unset to auto-resolve.
 EMBEDLY_NGN_CURRENCY_ID = (os.environ.get("EMBEDLY_NGN_CURRENCY_ID") or "").strip()
 EMBEDLY_NIGERIA_COUNTRY_ID = (os.environ.get("EMBEDLY_NIGERIA_COUNTRY_ID") or "").strip()
 EMBEDLY_INDIVIDUAL_CUSTOMER_TYPE_ID = (os.environ.get("EMBEDLY_INDIVIDUAL_CUSTOMER_TYPE_ID") or "").strip()

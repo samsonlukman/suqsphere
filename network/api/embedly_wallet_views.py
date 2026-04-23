@@ -10,7 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from network.embedly_client import EmbedlyAPIError
+from network.embedly_client import EmbedlyAPIError, EmbedlyClient
 from network.embedly_operator import user_can_embedly_wallet_payout
 from network.embedly_payout_client import (
     EmbedlyPayoutAPIError,
@@ -302,9 +302,13 @@ class EmbedlyWalletPayoutView(APIView):
                 {"detail": "Set EMBEDLY_PAYOUT_WEBHOOK_URL on the server (Embedly payout webhook)."},
                 status=503,
             )
-        cid = (getattr(settings, "EMBEDLY_NGN_CURRENCY_ID", None) or "").strip()
-        if not cid:
-            return Response({"detail": "EMBEDLY_NGN_CURRENCY_ID is not configured."}, status=503)
+        try:
+            cid = EmbedlyClient().get_ngn_currency_id()
+        except EmbedlyAPIError as e:
+            return Response(
+                {"detail": str(e), "payload": e.payload if isinstance(e.payload, (dict, list)) else None},
+                status=e.status_code or 502,
+            )
         try:
             target_id = int(request.data.get("target_user_id"))
         except (TypeError, ValueError):

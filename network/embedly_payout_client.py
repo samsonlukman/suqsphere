@@ -186,8 +186,21 @@ class EmbedlyPayoutClient:
         except ValueError:
             data = {"raw": resp.text}
         if resp.status_code >= 400:
+            msg = f"Payout HTTP {resp.status_code}"
+            if isinstance(data, dict):
+                extra = (
+                    data.get("message")
+                    or data.get("Message")
+                    or data.get("title")
+                    or data.get("detail")
+                )
+                if extra:
+                    msg = f"{msg}: {extra}"
+                errs = data.get("errors") or data.get("validationErrors") or data.get("error")
+                if errs and not extra:
+                    msg = f"{msg}: {errs!s}"[:2000]
             raise EmbedlyPayoutAPIError(
-                f"Payout HTTP {resp.status_code}",
+                msg,
                 status_code=resp.status_code,
                 payload=data,
             )

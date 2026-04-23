@@ -99,7 +99,6 @@ lines = p.read_text().splitlines() if p.exists() else []
 vals = {
     'EMBEDLY_API_KEY': k,
     'EMBEDLY_ORGANIZATION_ID': '93f93c0f-3b7b-11f1-9999-0214de0002b0',
-    'EMBEDLY_NGN_CURRENCY_ID': 'NGN',
     'EMBEDLY_PAYOUT_WEBHOOK_URL': 'https://suqsphere.com/api/wallet/embedly/payout-webhook/',
 }
 seen = set()
