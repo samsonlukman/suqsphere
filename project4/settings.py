@@ -37,7 +37,9 @@ if not (os.environ.get("SSL_CERT_FILE") or "").strip():
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = True  # Set to False in production so handler404 (branded page) is used instead of Django’s debug 404.
+# Production: leave DJANGO_DEBUG unset or set to 0/false. Local: set DJANGO_DEBUG=1 in .env for runserver details.
+_debug_flag = (os.environ.get("DJANGO_DEBUG") or "").strip().lower()
+DEBUG = _debug_flag in ("1", "true", "yes", "on")
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
@@ -50,6 +52,20 @@ FRONTEND_URL = "https://suqsphere.com"
 EMBEDLY_API_KEY = (os.environ.get("EMBEDLY_API_KEY") or "").strip()
 EMBEDLY_ORGANIZATION_ID = (os.environ.get("EMBEDLY_ORGANIZATION_ID") or "").strip()
 EMBEDLY_USE_STAGING = os.environ.get("EMBEDLY_USE_STAGING", "false").lower() in ("1", "true", "yes")
+# Operator gate for hidden payout entry in wallet screen.
+EMBEDLY_OPERATOR_ACCESS_PASSWORD = (os.environ.get("EMBEDLY_OPERATOR_ACCESS_PASSWORD") or "").strip()
+# Wallet credit alert recipient(s), comma-separated. Defaults to requested recipient.
+EMBEDLY_WALLET_CREDIT_ALERT_EMAILS = [
+    e.strip()
+    for e in (os.environ.get("EMBEDLY_WALLET_CREDIT_ALERT_EMAILS") or "lucassam24@gmail.com").split(",")
+    if e.strip()
+]
+# Temporary backward-compat switch: allow legacy clients that don't send
+# wallet_terms_accepted during registration. Set false after app adoption.
+WALLET_TERMS_ALLOW_LEGACY_MISSING = os.environ.get(
+    "WALLET_TERMS_ALLOW_LEGACY_MISSING",
+    "true",
+).lower() in ("1", "true", "yes")
 EMBEDLY_MERCHANT_DASHBOARD_URL = (
     os.environ.get("EMBEDLY_MERCHANT_DASHBOARD_URL") or "https://merchant-waas-dashboard.embedly.ng/"
 ).strip()
@@ -114,6 +130,17 @@ EMBEDLY_PAYOUT_WEBHOOK_VERIFY = os.environ.get("EMBEDLY_PAYOUT_WEBHOOK_VERIFY", 
 )
 # Staging-only: simulate payout outcome (Embedly inter-bank-transfer). Ignored in production.
 EMBEDLY_PAYOUT_STAGING_STATUS = (os.environ.get("EMBEDLY_PAYOUT_STAGING_STATUS") or "").strip().lower()
+# Optional: fixed Embedly wallet / VA number to debit for operator payouts (10 digits). If unset, debits the target user's VA.
+EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER = (
+    "".join(c for c in (os.environ.get("EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER") or "") if c.isdigit())
+)[:32]
+EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NAME = (os.environ.get("EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NAME") or "").strip()[:200]
+# Organization hub VA (10 digits): wallet-to-wallet **receive** account and interbank **debit** account when set.
+# Configure only in .env — clients never send the full number. Optional display name for Embedly payout API.
+EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER = (
+    "".join(c for c in (os.environ.get("EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER") or "") if c.isdigit())
+)[:10]
+EMBEDLY_ORGAN_HUB_ACCOUNT_NAME = (os.environ.get("EMBEDLY_ORGAN_HUB_ACCOUNT_NAME") or "").strip()[:200]
 _payout_operator_ids_raw = (os.environ.get("EMBEDLY_WALLET_PAYOUT_OPERATOR_USER_IDS") or "").strip()
 EMBEDLY_WALLET_PAYOUT_OPERATOR_USER_IDS = tuple(
     int(x) for x in _payout_operator_ids_raw.split(",") if x.strip().isdigit()

@@ -13,6 +13,9 @@ urlpatterns = [
     # Old web homepage retained for later (blocked by lockdown middleware)
     path("app/", views.index, name="index"),
     path(".well-known/assetlinks.json", views.assetlinks, name="assetlinks"),
+    # Smart app store link (single URL for QR: iOS → App Store, Android → Play)
+    path("get-app/", views.smart_app_download, name="get_app"),
+    path("get-app", views.smart_app_download, name="get_app_noslash"),
     path("friends", views.friends_list, name="friends_list"),
     path("myfollowing", views.myfollowing, name='myfollowing'),
     path('user_connections', custom_context_processors.user_connections, name='user_connections'),

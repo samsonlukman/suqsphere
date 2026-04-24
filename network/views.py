@@ -1512,6 +1512,38 @@ def register(request):
 
 
 
+# Store listings (used by get-app smart link / QR)
+APP_STORE_URL = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
+
+
+def smart_app_download(request):
+    """
+    One URL for QR codes: send iOS users to the App Store, Android to Play,
+    others to a tiny page with both links.
+    """
+    ua = (request.META.get("HTTP_USER_AGENT") or "").lower()
+    if any(x in ua for x in ("iphone", "ipad", "ipod")):
+        return HttpResponseRedirect(APP_STORE_URL)
+    if "android" in ua:
+        return HttpResponseRedirect(PLAY_STORE_URL)
+    html = (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Get Suqsphere</title></head><body style='font-family:system-ui;"
+        "max-width:28rem;margin:2rem auto;padding:0 1rem;text-align:center'>"
+        "<h1 style='font-size:1.25rem'>Get Suqsphere</h1>"
+        "<p style='color:#444'>Open this page on your phone, or choose a store:</p>"
+        f"<p><a href='{APP_STORE_URL}' style='display:inline-block;margin:.5rem;padding:.75rem 1.25rem;"
+        "background:#000;color:#fff;border-radius:8px;text-decoration:none'>"
+        "Download on the App Store</a></p>"
+        f"<p><a href='{PLAY_STORE_URL}' style='display:inline-block;margin:.5rem;padding:.75rem 1.25rem;"
+        "background:#01875f;color:#fff;border-radius:8px;text-decoration:none'>"
+        "Get it on Google Play</a></p></body></html>"
+    )
+    return HttpResponse(html)
+
+
 def assetlinks(request):
     file_path = os.path.join(settings.BASE_DIR, 'network', 'static', '.well-known', 'assetlinks.json')
     if os.path.exists(file_path):

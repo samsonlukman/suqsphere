@@ -15,6 +15,10 @@
 # SKIP_PUSH=1  — only run remote pull / migrate / collectstatic / services (no local git push)
 # EMBEDLY_API_KEY='BSK-...'  — optional; if set, updates server .env Embedly keys and restarts daphne again.
 #   Use --inject-embedly-only to only update .env + restart daphne (no git pull / migrate).
+#   Use --inject-payout-source-only to merge EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER (and optional name) into .env
+#   without EMBEDLY_API_KEY. Defaults number to 9710404837 unless EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER is set.
+#
+# Production Django: leave DJANGO_DEBUG unset (or DJANGO_DEBUG=0) so DEBUG is False.
 #
 # Production Embedly (set on the server in /home/ubuntu/suqsphere/.env — never commit secrets):
 #   EMBEDLY_API_KEY=              # merchant API key (x-api-key)
@@ -61,15 +65,18 @@ if [[ "$SKIP_PUSH" != "1" ]]; then
 fi
 
 INJECT_ONLY=0
+PAYOUT_SRC_INJECT_ONLY=0
 if [[ "${1:-}" == "--inject-embedly-only" ]]; then
   INJECT_ONLY=1
   if [[ -z "${EMBEDLY_API_KEY:-}" ]]; then
     echo "ERROR: set EMBEDLY_API_KEY for --inject-embedly-only"
     exit 1
   fi
+elif [[ "${1:-}" == "--inject-payout-source-only" ]]; then
+  PAYOUT_SRC_INJECT_ONLY=1
 fi
 
-if [[ "$INJECT_ONLY" != "1" ]]; then
+if [[ "$INJECT_ONLY" != "1" && "$PAYOUT_SRC_INJECT_ONLY" != "1" ]]; then
   echo "--- Deploying on server: $SSH_HOST ---"
   $SSH_CMD "set -e
     cd $REMOTE_APP_DIR
@@ -91,6 +98,9 @@ fi
 if [[ -n "${EMBEDLY_API_KEY:-}" ]]; then
   echo "--- Updating Embedly vars in server .env ---"
   _B64=$(printf '%s' "$EMBEDLY_API_KEY" | base64 | tr -d '\n')
+  _INJECT_SRC="${EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER:-9710404837}"
+  _INJECT_SRC=$(printf '%s' "$_INJECT_SRC" | tr -cd '0-9')
+  [[ -n "$_INJECT_SRC" ]] || _INJECT_SRC="9710404837"
   $SSH_CMD "python3 -c \"
 import base64, pathlib
 k = base64.b64decode('$_B64').decode().strip()
@@ -100,6 +110,7 @@ vals = {
     'EMBEDLY_API_KEY': k,
     'EMBEDLY_ORGANIZATION_ID': '93f93c0f-3b7b-11f1-9999-0214de0002b0',
     'EMBEDLY_PAYOUT_WEBHOOK_URL': 'https://suqsphere.com/api/wallet/embedly/payout-webhook/',
+    'EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER': '$_INJECT_SRC',
 }
 seen = set()
 out = []
@@ -120,6 +131,38 @@ p.write_text(chr(10).join(out) + chr(10))
 print('Updated Embedly keys in', p)
 \""
   echo "--- Restarting daphne to load new .env ---"
+  $SSH_CMD "sudo systemctl restart daphne && echo 'daphne restarted.'"
+fi
+
+if [[ "$PAYOUT_SRC_INJECT_ONLY" == "1" ]]; then
+  _SRC_NUM="${EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER:-9710404837}"
+  _SRC_NUM=$(printf '%s' "$_SRC_NUM" | tr -cd '0-9')
+  [[ -n "$_SRC_NUM" ]] || _SRC_NUM="9710404837"
+  echo "--- Updating payout source account in server .env (number only) ---"
+  $SSH_CMD "python3 -c \"
+import pathlib
+p = pathlib.Path('$REMOTE_APP_DIR') / '.env'
+lines = p.read_text().splitlines() if p.exists() else []
+vals = {'EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER': '$_SRC_NUM'}
+seen = set()
+out = []
+for line in lines:
+    if '=' not in line or line.lstrip().startswith('#'):
+        out.append(line)
+        continue
+    name = line.split('=', 1)[0].strip()
+    if name in vals:
+        seen.add(name)
+        out.append(name + '=' + vals[name])
+    else:
+        out.append(line)
+for name, val in vals.items():
+    if name not in seen:
+        out.append(name + '=' + val)
+p.write_text(chr(10).join(out) + chr(10))
+print('Updated payout source in', p)
+\""
+  echo "--- Restarting daphne ---"
   $SSH_CMD "sudo systemctl restart daphne && echo 'daphne restarted.'"
 fi
 
