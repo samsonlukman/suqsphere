@@ -1517,16 +1517,39 @@ APP_STORE_URL = "https://apps.apple.com/us/app/suqsphere/id6759906810"
 PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
 
 
+def _store_redirect_for_request(request):
+    """
+    Return APP_STORE_URL, PLAY_STORE_URL, or None (unknown → show chooser page).
+    Uses Sec-CH-UA-Platform when present, then User-Agent heuristics.
+    """
+    meta = request.META
+    sec_platform = (meta.get("HTTP_SEC_CH_UA_PLATFORM") or "").strip().strip('"').strip("'").lower()
+    if sec_platform == "ios":
+        return APP_STORE_URL
+    if sec_platform == "android":
+        return PLAY_STORE_URL
+
+    ua = (meta.get("HTTP_USER_AGENT") or "").lower()
+    if "iphone" in ua or "ipod" in ua or "ipad" in ua:
+        return APP_STORE_URL
+    # iPadOS / iPhone Safari often report "Macintosh" but include Mobile/…
+    if "macintosh" in ua and "mobile/" in ua:
+        return APP_STORE_URL
+    if "android" in ua or "okhttp" in ua or "; wv)" in ua:
+        return PLAY_STORE_URL
+    return None
+
+
 def smart_app_download(request):
     """
     One URL for QR codes: send iOS users to the App Store, Android to Play,
     others to a tiny page with both links.
     """
-    ua = (request.META.get("HTTP_USER_AGENT") or "").lower()
-    if any(x in ua for x in ("iphone", "ipad", "ipod")):
-        return HttpResponseRedirect(APP_STORE_URL)
-    if "android" in ua:
-        return HttpResponseRedirect(PLAY_STORE_URL)
+    target = _store_redirect_for_request(request)
+    if target:
+        resp = HttpResponseRedirect(target)
+        resp["Vary"] = "User-Agent, Sec-CH-UA-Platform"
+        return resp
     html = (
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
