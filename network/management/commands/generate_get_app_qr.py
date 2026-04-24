@@ -52,12 +52,9 @@ class Command(BaseCommand):
         logo_max = max(w, h) // 4
         logo.thumbnail((logo_max, logo_max), Image.Resampling.LANCZOS)
         lw, lh = logo.size
-        pad = 12
-        box = Image.new("RGBA", (lw + pad * 2, lh + pad * 2), (255, 255, 255, 255))
-        box.paste(logo, (pad, pad), logo)
-        bx, by = box.size
-        pos = ((w - bx) // 2, (h - by) // 2)
-        img.paste(box, pos, box)
+        pos = ((w - lw) // 2, (h - lh) // 2)
+        # Composite logo alpha only — no white plate behind the mark.
+        img.paste(logo, pos, logo)
 
-        img.convert("RGB").save(out, format="PNG", optimize=True)
+        img.save(out, format="PNG", optimize=True)
         self.stdout.write(self.style.SUCCESS(f"Wrote {out}"))
