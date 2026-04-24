@@ -8,6 +8,8 @@
 #   SSH_HOST=ubuntu@suqsphere.com ./scripts/deploy-to-production.sh
 #   SSH_KEY=/path/to/key.pem SSH_HOST=ubuntu@suqsphere.com ./scripts/deploy-to-production.sh
 #
+# Example (EC2): SSH_KEY=~/Downloads/Tamedo@697.pem SSH_HOST=ubuntu@16.16.144.194 ./scripts/deploy-to-production.sh
+#
 # Production DB (PostgreSQL): this script only runs `migrate --noinput` (forward migrations).
 # It does NOT flush, drop, or reset the database. Never run migrate --fake on production unless you intend to.
 # To preview SQL first: on the server, run `source venv/bin/activate && python manage.py migrate --plan`
@@ -17,8 +19,6 @@
 #   Use --inject-embedly-only to only update .env + restart daphne (no git pull / migrate).
 #   Use --inject-payout-source-only to merge EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER (and optional name) into .env
 #   without EMBEDLY_API_KEY. Defaults number to 9710404837 unless EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NUMBER is set.
-#
-# Production Django: leave DJANGO_DEBUG unset (or DJANGO_DEBUG=0) so DEBUG is False.
 #
 # Production Embedly (set on the server in /home/ubuntu/suqsphere/.env — never commit secrets):
 #   EMBEDLY_API_KEY=              # merchant API key (x-api-key)

@@ -37,9 +37,7 @@ if not (os.environ.get("SSL_CERT_FILE") or "").strip():
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-# Production: leave DJANGO_DEBUG unset or set to 0/false. Local: set DJANGO_DEBUG=1 in .env for runserver details.
-_debug_flag = (os.environ.get("DJANGO_DEBUG") or "").strip().lower()
-DEBUG = _debug_flag in ("1", "true", "yes", "on")
+DEBUG = False
 
 FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
 FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
