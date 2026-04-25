@@ -5,16 +5,83 @@ from __future__ import annotations
 
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
+from django.core.mail import send_mail
 
 from network.embedly_client import EmbedlyAPIError, EmbedlyClient
-from network.models import NIGERIAN_STATES
+from network.models import NIGERIAN_STATES, User
 
 logger = logging.getLogger(__name__)
+
+
+def _to_decimal_amount(value: Any) -> Optional[Decimal]:
+    if value in (None, ""):
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _wallet_display_name(user) -> str:
+    s = f"{(user.first_name or '').strip()} {(user.last_name or '').strip()}".strip()
+    return s or (user.username or f"user{user.pk}")
+
+
+def _notify_wallet_credit_if_needed(user, available_balance: Any) -> None:
+    """
+    Send one email when available balance increases.
+    Baseline is stored on User to avoid duplicate alerts across refresh polls.
+    """
+    curr = _to_decimal_amount(available_balance)
+    if curr is None:
+        return
+
+    prev = getattr(user, "embedly_last_available_balance", None)
+    prev_dec = _to_decimal_amount(prev)
+
+    # First seen balance: set baseline, don't alert.
+    if prev_dec is None:
+        type(user).objects.filter(pk=user.pk).update(embedly_last_available_balance=curr)
+        return
+
+    if curr == prev_dec:
+        return
+
+    updates: dict[str, Any] = {"embedly_last_available_balance": curr}
+    credit_delta = curr - prev_dec
+    if credit_delta > 0:
+        recipients = list(getattr(settings, "EMBEDLY_WALLET_CREDIT_ALERT_EMAILS", []) or [])
+        if recipients:
+            subject = "Wallet credit alert"
+            body = (
+                "A wallet has been credited.\n\n"
+                f"User: {_wallet_display_name(user)}\n"
+                f"Username: {user.username}\n"
+                f"User ID: {user.pk}\n"
+                f"Credited amount: ₦{credit_delta:,.2f}\n"
+                f"New available balance: ₦{curr:,.2f}\n"
+                f"Account number: {(user.embedly_virtual_account_number or '').strip() or 'N/A'}\n"
+            )
+            try:
+                send_mail(
+                    subject=subject,
+                    message=body,
+                    from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None),
+                    recipient_list=recipients,
+                    fail_silently=False,
+                )
+                updates["embedly_last_credit_notified_at"] = timezone.now()
+            except Exception:
+                logger.exception("Wallet credit alert email failed for user %s", user.pk)
+
+    type(user).objects.filter(pk=user.pk).update(**updates)
 
 
 def nigerian_states_for_api() -> list[dict[str, str]]:
@@ -347,47 +414,37 @@ def _build_individual_customer_body_from_kyc(user, client: EmbedlyClient, k: dic
 
 
 def _build_customer_payload(
-    user, client: EmbedlyClient, *, email: str, mobile: str
+    user,
+    client: EmbedlyClient,
+    *,
+    email: str,
+    mobile: str,
+    customer_profile: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     org = client.organization_id
     if not org:
         raise EmbedlyAPIError("EMBEDLY_ORGANIZATION_ID is not set", status_code=500)
-    city = (getattr(user, "state", None) or "Lagos") or "Lagos"
-    address = f"{city}, {(user.country or 'Nigeria')}"
-    dob = (getattr(settings, "EMBEDLY_DEFAULT_DOB", None) or "1990-01-15T00:00:00").strip()
-    passport = (getattr(settings, "EMBEDLY_PASSPORT_PLACEHOLDER_URL", "") or "").strip() or "https://example.com/id.jpg"
+    cp = customer_profile or {}
+    city = (_strip_or_empty(cp.get("city")) or (getattr(user, "state", None) or "Lagos")) or "Lagos"
+    address = _strip_or_empty(cp.get("address")) or f"{city}, {(user.country or 'Nigeria')}"
+    dob = _normalize_dob_for_embedly(
+        (_strip_or_empty(cp.get("dob")) or (getattr(settings, "EMBEDLY_DEFAULT_DOB", None) or "1990-01-15")).strip()
+    )
     fname = (user.first_name or user.username or "User")[:80]
     lname = (user.last_name or "SuqSphere")[:80]
     return {
         "organizationId": org,
         "firstName": fname,
-        "middleName": "",
+        "middleName": (_strip_or_empty(cp.get("middleName")) or "NMN")[:80],
         "lastName": lname,
         "dob": dob,
         "customerTypeId": client.get_individual_customer_type_id(),
-        "customerTierId": 0,
         "alias": (user.username or str(user.pk))[:64],
         "countryId": client.get_nigeria_country_id(),
         "city": str(city)[:80],
         "address": address[:250],
         "mobileNumber": mobile,
         "emailAddress": email[:120],
-        "gender": "Male",
-        "maritalStatus": "Single",
-        "pepDeclaration": False,
-        "employmentStatus": "Employed",
-        "occupation": "Engineer",
-        "sourceOfFunds": "MonthlySalary",
-        "passportUrl": passport[:500],
-        "mothersMaidenName": "NA",
-        "nextOfKin": {
-            "surname": lname,
-            "firstName": fname,
-            "otherNames": "",
-            "relationship": "Friend",
-            "mobileNumber": mobile,
-            "address": address[:250],
-        },
     }
 
 
@@ -460,7 +517,9 @@ def _staging_submit_bvn_if_configured(client: EmbedlyClient, customer_id: str) -
         raise last_err
 
 
-def _provision_embedly_wallet_legacy(user) -> dict[str, Any]:
+def _provision_embedly_wallet_legacy(
+    user, *, customer_profile: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
     """CLI / staging ops: create customer + wallet from Django profile (synthetic contact allowed on staging)."""
     if not embedly_configured():
         raise EmbedlyAPIError(
@@ -478,7 +537,7 @@ def _provision_embedly_wallet_legacy(user) -> dict[str, Any]:
     with transaction.atomic():
         u = type(user).objects.select_for_update().get(pk=user.pk)
         currency_id = client.get_ngn_currency_id()
-        display = _user_display_name(u)
+        display = (u.username or f"user{u.pk}")[:120]
         email, mobile, synth_contact = _resolve_contact_for_embedly(u)
         result["staging_synthetic_contact"] = synth_contact
         u.embedly_registered_email = email[:120]
@@ -499,7 +558,13 @@ def _provision_embedly_wallet_legacy(user) -> dict[str, Any]:
                 )
                 result["customer_id"] = linked
             else:
-                payload = _build_customer_payload(u, client, email=email, mobile=mobile)
+                payload = _build_customer_payload(
+                    u,
+                    client,
+                    email=email,
+                    mobile=mobile,
+                    customer_profile=customer_profile,
+                )
                 cust = client.create_individual_customer_v2(payload)
                 cid = str(cust["id"])
                 u.embedly_customer_id = cid
@@ -735,6 +800,7 @@ def _provision_embedly_wallet_from_app_kyc(user, kyc: dict[str, Any]) -> dict[st
 def provision_embedly_wallet(
     user,
     kyc: Optional[dict[str, Any]] = None,
+    customer_profile: Optional[dict[str, Any]] = None,
     *,
     bypass_terms_and_kyc_for_cli: bool = False,
 ) -> dict[str, Any]:
@@ -744,14 +810,12 @@ def provision_embedly_wallet(
     Mobile app: pass full ``kyc`` dict and ensure the user has accepted wallet terms (see API).
     Management command: pass ``bypass_terms_and_kyc_for_cli=True`` for legacy profile-based provisioning.
     """
+    # Wallet creation is now simplified: derive required customer fields from user profile.
+    # Keep both paths mapped to the same minimal customer+wallet flow.
+    _ = kyc  # backward compatibility for callers still sending legacy payloads.
     if bypass_terms_and_kyc_for_cli:
-        return _provision_embedly_wallet_legacy(user)
-    if not isinstance(kyc, dict) or not kyc:
-        raise EmbedlyAPIError(
-            "Complete KYC fields are required. Use the Wallet screen in the SuqSphere app.",
-            status_code=400,
-        )
-    return _provision_embedly_wallet_from_app_kyc(user, kyc)
+        return _provision_embedly_wallet_legacy(user, customer_profile=customer_profile)
+    return _provision_embedly_wallet_legacy(user, customer_profile=customer_profile)
 
 
 def _format_transfer_account_title(prefix: str, embedly_individual_name: Optional[str]) -> str:
@@ -899,6 +963,7 @@ def wallet_status_for_user(user) -> dict[str, Any]:
                 "available": match.get("availableBalance"),
                 "ledger": match.get("ledgerBalance"),
             }
+            _notify_wallet_credit_if_needed(user, match.get("availableBalance"))
     except EmbedlyAPIError as e:
         logger.warning("Embedly wallet list failed for user %s: %s", user.pk, e)
 
@@ -918,3 +983,79 @@ def wallet_status_for_user(user) -> dict[str, Any]:
         if (embedly_individual or "").strip():
             va_out["embedly_individual_name"] = (embedly_individual or "").strip()
     return out
+
+
+def _org_hub_account_digits() -> str:
+    """Ten-digit organization hub VA from settings, or empty if not configured."""
+    raw = (getattr(settings, "EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER", None) or "").strip()
+    return "".join(c for c in str(raw) if c.isdigit())[:10]
+
+
+def list_organization_wallets_for_operator(*, search: str = "", limit: int = 80, exclude_hub: bool = True) -> list[dict[str, Any]]:
+    """
+    SuqSphere users with an Embedly virtual account, enriched with live balances from Embedly.
+
+    When ``exclude_hub`` and ``EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER`` are set, omits the hub VA from the list
+    (so it is not offered as a wallet-to-wallet **from** account). Bounded by ``limit``.
+    """
+    if not embedly_configured():
+        return []
+
+    hub = _org_hub_account_digits() if exclude_hub else ""
+
+    qs = (
+        User.objects.filter(embedly_customer_id__isnull=False)
+        .exclude(embedly_customer_id="")
+        .filter(embedly_wallet_id__isnull=False)
+        .exclude(embedly_wallet_id="")
+        .filter(embedly_virtual_account_number__isnull=False)
+        .exclude(embedly_virtual_account_number="")
+    )
+    q = (search or "").strip()
+    if q:
+        qs = qs.filter(
+            Q(username__icontains=q)
+            | Q(first_name__icontains=q)
+            | Q(last_name__icontains=q)
+            | Q(email__icontains=q)
+            | Q(embedly_virtual_account_number__icontains=q)
+        )
+    qs = qs.order_by("-id")[: max(1, min(int(limit or 80), 150))]
+
+    out: list[dict[str, Any]] = []
+    for u in qs:
+        st = wallet_status_for_user(u)
+        va = st.get("virtual_account") if isinstance(st.get("virtual_account"), dict) else {}
+        acct = (va.get("account_number") or u.embedly_virtual_account_number or "").strip()
+        if not acct:
+            continue
+        if len(hub) == 10 and acct == hub:
+            continue
+        bal = st.get("balances") if isinstance(st.get("balances"), dict) else {}
+        out.append(
+            {
+                "user_id": u.pk,
+                "username": u.username,
+                "first_name": u.first_name or "",
+                "last_name": u.last_name or "",
+                "wallet_id": u.embedly_wallet_id or None,
+                "customer_id": u.embedly_customer_id or None,
+                "account_number": acct,
+                "available_balance": bal.get("available"),
+                "ledger_balance": bal.get("ledger"),
+            }
+        )
+    return out
+
+
+def user_for_org_virtual_account(account_number: str):
+    """Return the ``User`` who owns this 10-digit VA, or ``None``."""
+    digits = "".join(c for c in (account_number or "") if c.isdigit())
+    if len(digits) != 10:
+        return None
+    return (
+        User.objects.filter(embedly_virtual_account_number=digits)
+        .exclude(embedly_virtual_account_number__isnull=True)
+        .exclude(embedly_virtual_account_number="")
+        .first()
+    )

@@ -81,6 +81,9 @@ class User(AbstractUser):
     # SuqSphere in-app wallet (Embedly) — user must accept terms before provisioning.
     embedly_wallet_terms_accepted_at = models.DateTimeField(null=True, blank=True)
     embedly_wallet_terms_version = models.CharField(max_length=32, blank=True, default="")
+    # Last observed available wallet balance (for credit-change alerts).
+    embedly_last_available_balance = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    embedly_last_credit_notified_at = models.DateTimeField(null=True, blank=True)
 
 
 class EmbedlyPayoutTransfer(models.Model):
