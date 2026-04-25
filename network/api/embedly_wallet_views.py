@@ -24,38 +24,13 @@ from network.embedly_payout_service import (
     verify_destination_account,
 )
 from network.embedly_service import (
-    KYC_REQUIRED_NEXT_OF_KIN_FIELDS,
-    KYC_REQUIRED_PERSONAL_FIELDS,
+    list_organization_wallets_for_operator,
     nigerian_states_for_api,
     provision_embedly_wallet,
+    user_for_org_virtual_account,
     wallet_status_for_user,
 )
 
-# Only these keys may be forwarded from the client — never merge profile/DB fields into KYC here.
-_ALLOWED_WALLET_KYC_KEYS = frozenset(
-    {
-        "firstName",
-        "middleName",
-        "lastName",
-        "dob",
-        "emailAddress",
-        "mobileNumber",
-        "state",
-        "city",
-        "address",
-        "bvn",
-        "pepDeclaration",
-        "gender",
-        "maritalStatus",
-        "employmentStatus",
-        "occupation",
-        "sourceOfFunds",
-        "passportUrl",
-        "mothersMaidenName",
-        "customerTierId",
-        "nextOfKin",
-    }
-) | frozenset(KYC_REQUIRED_NEXT_OF_KIN_FIELDS)
 from network.models import EmbedlyPayoutTransfer, User
 
 logger = logging.getLogger(__name__)
@@ -106,7 +81,7 @@ class EmbedlyWalletStatusView(APIView):
 
 
 class EmbedlyWalletPrefillView(APIView):
-    """Profile hints for the in-app KYC form (Embedly individual customer)."""
+    """Profile hints for simplified wallet/customer creation."""
 
     permission_classes = [IsAuthenticated]
 
@@ -122,19 +97,32 @@ class EmbedlyWalletPrefillView(APIView):
                 "terms_accepted": bool(getattr(u, "embedly_wallet_terms_accepted_at", None)),
                 "merchant_dashboard_url": getattr(settings, "EMBEDLY_MERCHANT_DASHBOARD_URL", ""),
                 "nigerian_states": nigerian_states_for_api(),
-                "required_personal_fields": list(KYC_REQUIRED_PERSONAL_FIELDS),
+                "required_customer_fields": [
+                    "organizationId",
+                    "firstName",
+                    "lastName",
+                    "middleName",
+                    "emailAddress",
+                    "mobileNumber",
+                    "dob",
+                    "customerTypeId",
+                    "address",
+                    "city",
+                    "countryId",
+                    "alias",
+                ],
+                "required_wallet_fields": ["customerId", "currencyId", "name"],
                 "suggested": {
                     "firstName": (u.first_name or "").strip(),
                     "middleName": "NMN",
                     "lastName": (u.last_name or "").strip(),
                     "emailAddress": (u.email or "").strip(),
                     "mobileNumber": (u.phone_number or "").strip(),
-                    "state": (getattr(u, "state", None) or "").strip(),
-                    "city": "",
+                    "city": (getattr(u, "state", None) or "").strip(),
                     "address": default_addr or f"Lagos, {country}",
                     "dob": default_dob[:32],
+                    "walletName": (u.username or "").strip(),
                 },
-                "required_next_of_kin_fields": list(KYC_REQUIRED_NEXT_OF_KIN_FIELDS),
                 "wallet": wallet_status_for_user(u),
             }
         )
@@ -158,12 +146,32 @@ class EmbedlyWalletProvisionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        body = dict(request.data)
-        for noise in ("accepted", "terms_version", "ok"):
-            body.pop(noise, None)
-        body = {k: v for k, v in body.items() if k in _ALLOWED_WALLET_KYC_KEYS}
+        # Optional simplified profile overrides from app wallet screen.
+        # Users can edit these values before provisioning; we persist core identity fields on User.
+        first_name = (request.data.get("firstName") or "").strip()
+        last_name = (request.data.get("lastName") or "").strip()
+        email = (request.data.get("emailAddress") or "").strip()
+        mobile = (request.data.get("mobileNumber") or "").strip()
+        updates = {}
+        if first_name:
+            updates["first_name"] = first_name[:150]
+        if last_name:
+            updates["last_name"] = last_name[:150]
+        if email:
+            updates["email"] = email[:254]
+        if mobile:
+            updates["phone_number"] = mobile[:20]
+        if updates:
+            User.objects.filter(pk=request.user.pk).update(**updates)
+            request.user.refresh_from_db()
+        customer_profile = {
+            "middleName": (request.data.get("middleName") or "").strip(),
+            "dob": (request.data.get("dob") or "").strip(),
+            "city": (request.data.get("city") or "").strip(),
+            "address": (request.data.get("address") or "").strip(),
+        }
         try:
-            data = provision_embedly_wallet(request.user, kyc=body)
+            data = provision_embedly_wallet(request.user, customer_profile=customer_profile)
         except EmbedlyAPIError as e:
             _persist_embedly_error(request.user, e)
             code = e.status_code or 502
@@ -189,6 +197,24 @@ class EmbedlyWalletOperatorMetaView(APIView):
                 "is_staff": bool(u.is_staff),
             }
         )
+
+
+class EmbedlyWalletOperatorAuthView(APIView):
+    """Second-step password gate for operator payout navigation."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        expected = (getattr(settings, "EMBEDLY_OPERATOR_ACCESS_PASSWORD", "") or "").strip()
+        if not expected:
+            return Response({"detail": "Operator access password is not configured."}, status=503)
+        provided = str(request.data.get("password") or "")
+        ok = hmac.compare_digest(provided, expected)
+        if not ok:
+            return Response({"detail": "Invalid password."}, status=401)
+        return Response({"ok": True})
 
 
 class EmbedlyWalletPayoutUsersView(APIView):
@@ -287,11 +313,104 @@ class EmbedlyWalletVerifyAccountView(APIView):
         return Response(out)
 
 
+class EmbedlyWalletOperatorOrgWalletsView(APIView):
+    """Organization Embedly wallets (VA + balances) for operator pickers — no hardcoded accounts."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        q = (request.query_params.get("q") or "").strip()
+        try:
+            lim = int(request.query_params.get("limit", "80"))
+        except (TypeError, ValueError):
+            lim = 80
+        wallets = list_organization_wallets_for_operator(search=q, limit=lim, exclude_hub=True)
+        return Response({"wallets": wallets})
+
+
+class EmbedlyWalletOperatorWalletToWalletView(APIView):
+    """
+    Embedly WaaS wallet-to-wallet (operator only).
+
+    The operator supplies both ``from_account`` and ``to_account`` (10-digit VAs registered on SuqSphere).
+    Organization receive accounts are not read from settings — avoids exposing them in deployment artifacts.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        from_acct = "".join(c for c in str(request.data.get("from_account") or "") if c.isdigit())
+        to_acct = "".join(
+            c for c in str(request.data.get("to_account") or request.data.get("to_account_number") or "") if c.isdigit()
+        )[:10]
+        if len(to_acct) != 10:
+            return Response(
+                {"detail": "to_account (10-digit receive wallet) is required — enter the organization settlement VA."},
+                status=400,
+            )
+        if len(from_acct) != 10:
+            return Response({"detail": "from_account must be a 10-digit virtual account number."}, status=400)
+        if from_acct == to_acct:
+            return Response({"detail": "from_account and to_account must be different."}, status=400)
+        if not user_for_org_virtual_account(from_acct):
+            return Response({"detail": "from_account must be a SuqSphere organization (user) wallet."}, status=400)
+        if not user_for_org_virtual_account(to_acct):
+            return Response(
+                {"detail": "to_account must be a 10-digit SuqSphere-registered virtual account (organization wallet)."},
+                status=400,
+            )
+        try:
+            if request.data.get("amount") not in (None, ""):
+                amount = int(request.data.get("amount"))
+            else:
+                amount = int(request.data.get("amount_naira"))
+        except (TypeError, ValueError):
+            return Response({"detail": "amount (integer naira) is required."}, status=400)
+        if amount < 1:
+            return Response({"detail": "amount must be at least 1 (₦1)."}, status=400)
+        remarks = (request.data.get("remarks") or "Wallet transfer").strip()[:240]
+        tx_ref = (request.data.get("transaction_reference") or "").strip()[:64]
+        if not tx_ref:
+            tx_ref = f"sq-w2w-{uuid.uuid4().hex[:20]}"
+        body = {
+            "fromAccount": from_acct,
+            "toAccount": to_acct,
+            "amount": amount,
+            "transactionReference": tx_ref,
+            "remarks": remarks,
+        }
+        try:
+            raw = EmbedlyClient().wallet_to_wallet_transfer_v2(body)
+        except EmbedlyAPIError as e:
+            code = e.status_code or 502
+            if code < 400:
+                code = 502
+            return Response(
+                {"detail": str(e), "payload": e.payload if isinstance(e.payload, (dict, list)) else None},
+                status=code,
+            )
+        logger.warning(
+            "Embedly wallet-to-wallet: operator_id=%s from_last4=%s to_last4=%s amount=%s ref=%s",
+            request.user.pk,
+            from_acct[-4:],
+            to_acct[-4:],
+            amount,
+            tx_ref,
+        )
+        return Response({"ok": True, "embedly": raw, "transaction_reference": tx_ref})
+
+
 class EmbedlyWalletPayoutView(APIView):
     """
-    Initiate Embedly inter-bank payout **from the target user's** Embedly virtual account.
+    Initiate Embedly inter-bank payout from a source virtual account.
 
-    The debit account is always the selected user's wallet (not the operator's).
+    Organization debits: the operator must supply ``source_account_number`` (10-digit VA
+    registered on SuqSphere). Env-based default source accounts are not used here.
+    Alternatively pass ``target_user_id`` to debit that user's Embedly VA (no org secret).
     """
 
     permission_classes = [IsAuthenticated]
@@ -312,19 +431,31 @@ class EmbedlyWalletPayoutView(APIView):
                 {"detail": str(e), "payload": e.payload if isinstance(e.payload, (dict, list)) else None},
                 status=e.status_code or 502,
             )
+        target = None
+        target_id_raw = request.data.get("target_user_id")
+        # Embedly docs specify "amount" as integer. Keep amount_kobo as backward-compatible fallback.
+        amount_src = "amount"
         try:
-            target_id = int(request.data.get("target_user_id"))
-        except (TypeError, ValueError):
-            return Response({"detail": "target_user_id must be an integer."}, status=400)
-        try:
-            amount_kobo = int(request.data.get("amount_kobo"))
+            if request.data.get("amount") not in (None, ""):
+                amount = int(request.data.get("amount"))
+            else:
+                amount = int(request.data.get("amount_kobo"))
+                amount_src = "amount_kobo"
         except (TypeError, ValueError):
             return Response(
-                {"detail": "amount_kobo must be an integer (smallest currency unit, e.g. kobo)."},
+                {"detail": "amount must be an integer (fallback: amount_kobo)."},
                 status=400,
             )
-        if amount_kobo < 100:
-            return Response({"detail": "amount_kobo must be at least 100 (₦1.00)."}, status=400)
+        if amount_src == "amount":
+            if amount < 1:
+                return Response({"detail": "amount must be at least 1 (₦1)."}, status=400)
+            amount_for_embedly = amount
+            amount_kobo = amount * 100
+        else:
+            if amount < 100:
+                return Response({"detail": "amount_kobo must be at least 100 (₦1.00)."}, status=400)
+            amount_for_embedly = amount
+            amount_kobo = amount
         dest_bank = (request.data.get("destination_bank_code") or "").strip()
         dest_bank_name = (request.data.get("destination_bank_name") or "").strip()[:200]
         dest_acct = "".join(c for c in (request.data.get("destination_account_number") or "") if c.isdigit())
@@ -337,20 +468,56 @@ class EmbedlyWalletPayoutView(APIView):
                 },
                 status=400,
             )
-        try:
-            target = User.objects.get(pk=target_id)
-        except User.DoesNotExist:
-            return Response({"detail": "User not found."}, status=404)
-        src_num = (target.embedly_virtual_account_number or "").strip()
-        if not src_num:
-            return Response({"detail": "Target user has no Embedly virtual account number."}, status=400)
-        ws = wallet_status_for_user(target)
-        va = ws.get("virtual_account") or {}
-        src_name = (va.get("account_name") or "").strip()[:200]
-        if not src_name:
-            src_name = (
-                f"{(target.first_name or '').strip()} {(target.last_name or '').strip()}".strip()[:200]
-                or (target.username or "")[:200]
+        src_pick = request.data.get("source_account_number") or request.data.get("source_virtual_account_number")
+        source_digits = "".join(c for c in str(src_pick or "") if c.isdigit()) if src_pick not in (None, "") else ""
+
+        if len(source_digits) == 10:
+            owner = user_for_org_virtual_account(source_digits)
+            if not owner:
+                return Response(
+                    {"detail": "source_account_number must be a 10-digit SuqSphere-registered organization wallet."},
+                    status=400,
+                )
+            target = owner
+            target_id = int(owner.pk)
+            src_num = source_digits
+            ws = wallet_status_for_user(owner)
+            va = ws.get("virtual_account") or {}
+            src_name = (va.get("account_name") or "").strip()[:200]
+            if not src_name:
+                src_name = (
+                    f"{(owner.first_name or '').strip()} {(owner.last_name or '').strip()}".strip()[:200]
+                    or (owner.username or "")[:200]
+                )
+        elif source_digits:
+            return Response({"detail": "source_account_number must be exactly 10 digits."}, status=400)
+        elif target_id_raw not in (None, ""):
+            try:
+                target_id = int(target_id_raw)
+            except (TypeError, ValueError):
+                return Response({"detail": "target_user_id must be an integer."}, status=400)
+            try:
+                target = User.objects.get(pk=target_id)
+            except User.DoesNotExist:
+                return Response({"detail": "User not found."}, status=404)
+            src_num = (target.embedly_virtual_account_number or "").strip()
+            if not src_num:
+                return Response({"detail": "Target user has no Embedly virtual account number."}, status=400)
+            ws = wallet_status_for_user(target)
+            va = ws.get("virtual_account") or {}
+            src_name = (va.get("account_name") or "").strip()[:200]
+            if not src_name:
+                src_name = (
+                    f"{(target.first_name or '').strip()} {(target.last_name or '').strip()}".strip()[:200]
+                    or (target.username or "")[:200]
+                )
+        else:
+            return Response(
+                {
+                    "detail": "Provide source_account_number (10-digit organization Embedly VA to debit) "
+                    "or target_user_id to debit that user's VA."
+                },
+                status=400,
             )
         cref = (request.data.get("customer_transaction_reference") or "").strip()
         if not cref:
@@ -375,7 +542,7 @@ class EmbedlyWalletPayoutView(APIView):
             "sourceAccountNumber": src_num[:32],
             "sourceAccountName": src_name[:200],
             "remarks": remarks,
-            "amount": amount_kobo,
+            "amount": amount_for_embedly,
             "currencyId": cid,
             "customerTransactionReference": cref[:64],
             "webhookUrl": wh[:500],
@@ -387,13 +554,15 @@ class EmbedlyWalletPayoutView(APIView):
         payout_client = EmbedlyPayoutClient()
         logger.warning(
             "Embedly payout initiate: operator_id=%s target_user_id=%s transfer_id=%s "
-            "payout_base=%s customer_ref=%s body=%s",
+            "payout_base=%s customer_ref=%s dest_bank=%s amount=%s src_last4=%s",
             request.user.pk,
             target_id,
             transfer.id,
             payout_client.base,
             cref,
-            json.dumps(body, default=str),
+            dest_bank[:16],
+            amount_for_embedly,
+            (src_num or "")[-4:],
         )
         try:
             raw = payout_client.inter_bank_transfer(body)
