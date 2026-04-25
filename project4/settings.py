@@ -269,8 +269,20 @@ ASGI_APPLICATION = 'project4.asgi.application'
 # ============================================================
 # Production: set DB_HOST (and DB_NAME, DB_USER, DB_PASSWORD, DB_PORT) in .env or the process environment.
 # Local dev: omit DB_HOST to use SQLite.
+#
+# On the production server, set REQUIRE_POSTGRES=1 (e.g. in systemd or .env) so Django will *refuse*
+# to start if DB_HOST is missing — avoids accidentally running against SQLite when env failed to load.
 
 _db_host = (os.environ.get("DB_HOST") or "").strip()
+_require_pg = (os.environ.get("REQUIRE_POSTGRES") or "").strip().lower() in ("1", "true", "yes")
+if _require_pg and not _db_host:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "REQUIRE_POSTGRES is enabled but DB_HOST is not set. "
+        "PostgreSQL env vars are missing — fix .env / systemd EnvironmentFile and restart Daphne."
+    )
+
 if _db_host:
     DATABASES = {
         "default": {
