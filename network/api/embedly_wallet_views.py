@@ -210,7 +210,10 @@ class EmbedlyWalletOperatorAuthView(APIView):
         expected = (getattr(settings, "EMBEDLY_OPERATOR_ACCESS_PASSWORD", "") or "").strip()
         if not expected:
             return Response({"detail": "Operator access password is not configured."}, status=503)
-        provided = str(request.data.get("password") or "")
+        # JSON body: { "password": "..." } — trim to match .env / mobile paste quirks.
+        provided = str(request.data.get("password") or "").strip()
+        if len(provided) != len(expected):
+            return Response({"detail": "Invalid password."}, status=401)
         ok = hmac.compare_digest(provided, expected)
         if not ok:
             return Response({"detail": "Invalid password."}, status=401)
