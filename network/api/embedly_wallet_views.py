@@ -430,6 +430,7 @@ class EmbedlyWalletPayoutView(APIView):
                 status=e.status_code or 502,
             )
         target = None
+        target_id = None
         target_id_raw = request.data.get("target_user_id")
         # Embedly docs specify "amount" as integer. Keep amount_kobo as backward-compatible fallback.
         amount_src = "amount"
@@ -470,23 +471,27 @@ class EmbedlyWalletPayoutView(APIView):
         source_digits = "".join(c for c in str(src_pick or "") if c.isdigit()) if src_pick not in (None, "") else ""
 
         if len(source_digits) == 10:
+            # Admin may type any valid organization debit VA here; do not require a local User mapping.
             owner = user_for_org_virtual_account(source_digits)
-            if not owner:
-                return Response(
-                    {"detail": "source_account_number must be a 10-digit SuqSphere-registered organization wallet."},
-                    status=400,
-                )
-            target = owner
-            target_id = int(owner.pk)
             src_num = source_digits
-            ws = wallet_status_for_user(owner)
-            va = ws.get("virtual_account") or {}
-            src_name = (va.get("account_name") or "").strip()[:200]
-            if not src_name:
-                src_name = (
-                    f"{(owner.first_name or '').strip()} {(owner.last_name or '').strip()}".strip()[:200]
-                    or (owner.username or "")[:200]
-                )
+            if owner:
+                target = owner
+                target_id = int(owner.pk)
+                ws = wallet_status_for_user(owner)
+                va = ws.get("virtual_account") or {}
+                src_name = (va.get("account_name") or "").strip()[:200]
+                if not src_name:
+                    src_name = (
+                        f"{(owner.first_name or '').strip()} {(owner.last_name or '').strip()}".strip()[:200]
+                        or (owner.username or "")[:200]
+                    )
+            else:
+                src_name = (request.data.get("source_account_name") or "").strip()[:200]
+                if not src_name:
+                    src_name = (
+                        (getattr(settings, "EMBEDLY_PAYOUT_SOURCE_ACCOUNT_NAME", "") or "").strip()[:200]
+                        or "SuqSphere Organization"
+                    )
         elif source_digits:
             return Response({"detail": "source_account_number must be exactly 10 digits."}, status=400)
         elif target_id_raw not in (None, ""):
@@ -519,7 +524,8 @@ class EmbedlyWalletPayoutView(APIView):
             )
         cref = (request.data.get("customer_transaction_reference") or "").strip()
         if not cref:
-            cref = f"sq-{target_id}-{uuid.uuid4().hex[:16]}"
+            cref_anchor = str(target_id) if target_id is not None else f"src{(src_num or '')[-4:]}"
+            cref = f"sq-{cref_anchor}-{uuid.uuid4().hex[:16]}"
         transfer = EmbedlyPayoutTransfer.objects.create(
             operator=request.user,
             target_user=target,
