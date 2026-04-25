@@ -39,6 +39,12 @@ logger = logging.getLogger(__name__)
 WALLET_TERMS_VERSION = "2026-02-20"
 
 
+def _org_hub_account_digits() -> str:
+    """10-digit org hub VA from env (legacy fallback for older app builds)."""
+    raw = (getattr(settings, "EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER", None) or "").strip()
+    return "".join(c for c in str(raw) if c.isdigit())[:10]
+
+
 def _embedly_webhook_signing_key() -> str:
     return (
         (getattr(settings, "EMBEDLY_PAYOUT_API_KEY", None) or getattr(settings, "EMBEDLY_API_KEY", None) or "")
@@ -338,7 +344,8 @@ class EmbedlyWalletOperatorWalletToWalletView(APIView):
     Embedly WaaS wallet-to-wallet (operator only).
 
     ``from_account`` is chosen from SuqSphere-registered org VAs (same as the operator list).
-    ``to_account`` is the organization receive VA — entered by the admin per transfer (not from env/code).
+    ``to_account`` is the organization receive VA — entered by the admin per transfer.
+    Legacy fallback: when old clients omit it, use ``EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER`` if configured.
     """
 
     permission_classes = [IsAuthenticated]
@@ -351,8 +358,13 @@ class EmbedlyWalletOperatorWalletToWalletView(APIView):
             c for c in str(request.data.get("to_account") or request.data.get("to_account_number") or "") if c.isdigit()
         )[:10]
         if len(to_acct) != 10:
+            to_acct = _org_hub_account_digits()
+        if len(to_acct) != 10:
             return Response(
-                {"detail": "to_account (10-digit receive wallet) is required — enter the organization settlement VA."},
+                {
+                    "detail": "to_account (10-digit receive wallet) is required, or configure "
+                    "EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER for legacy clients."
+                },
                 status=400,
             )
         if len(from_acct) != 10:
@@ -406,8 +418,8 @@ class EmbedlyWalletPayoutView(APIView):
     """
     Initiate Embedly inter-bank payout from a source virtual account.
 
-    Organization debits: the operator must supply ``source_account_number`` (10-digit VA
-    registered on SuqSphere). Env-based default source accounts are not used here.
+    Organization debits: operator may supply ``source_account_number`` (10-digit VA).
+    Legacy fallback: when omitted by older app builds, use ``EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER``.
     Alternatively pass ``target_user_id`` to debit that user's Embedly VA (no org secret).
     """
 
@@ -468,6 +480,8 @@ class EmbedlyWalletPayoutView(APIView):
                 status=400,
             )
         src_pick = request.data.get("source_account_number") or request.data.get("source_virtual_account_number")
+        if src_pick in (None, ""):
+            src_pick = _org_hub_account_digits()
         source_digits = "".join(c for c in str(src_pick or "") if c.isdigit()) if src_pick not in (None, "") else ""
 
         if len(source_digits) == 10:
@@ -521,8 +535,9 @@ class EmbedlyWalletPayoutView(APIView):
         else:
             return Response(
                 {
-                    "detail": "Provide source_account_number (10-digit organization Embedly VA to debit) "
-                    "or target_user_id to debit that user's VA."
+                    "detail": "Provide source_account_number (10-digit organization Embedly VA to debit), "
+                    "configure EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER for legacy clients, "
+                    "or pass target_user_id to debit that user's VA."
                 },
                 status=400,
             )
