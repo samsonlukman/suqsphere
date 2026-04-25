@@ -140,40 +140,82 @@
   var statusEl = document.getElementById("status");
   var fallbackEl = document.getElementById("fallback");
   var spinnerEl = document.querySelector(".spinner");
+  var delayMs = 1600;
 
-  function pickStore() {
-    var ua = (navigator.userAgent || "").toLowerCase();
-    if (ua.indexOf("android") !== -1) {
-      return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
+  function playLine() {
+    return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
+  }
+  function appLine() {
+    return { url: APP_STORE, line: "Taking you to the App Store…" };
+  }
+
+  function looksIos(ua) {
+    return (
+      ua.indexOf("iphone") !== -1 ||
+      ua.indexOf("ipad") !== -1 ||
+      ua.indexOf("ipod") !== -1 ||
+      /crios\/|fxios\/|edgios\/|cpu iphone os|os [\d_]+ like mac os x/.test(ua)
+    );
+  }
+
+  /** Chrome / WebView often drops the word "android" from the frozen UA (Pixel, etc.). */
+  function looksAndroidFromUa(ua) {
+    if (ua.indexOf("android") !== -1) return true;
+    if (/;\s*wv\)|okhttp|dalvik|edga\//.test(ua)) return true;
+    if (
+      /\b(pixel|nexus [45]|galaxy nexus|sm-\w|gt-\w|sch-i\d|redmi|poco|xiaomi|oppo|vivo|oneplus|motorola|moto |nokia|huawei|honor|nothing phone|realme|asus_z|lenovo|lg-|sony|zte|fairphone)\b/i.test(
+        ua
+      )
+    ) {
+      return true;
     }
-    if (ua.indexOf("iphone") !== -1 || ua.indexOf("ipad") !== -1 || ua.indexOf("ipod") !== -1) {
-      return { url: APP_STORE, line: "Taking you to the App Store…" };
+    if (
+      ua.indexOf("linux") !== -1 &&
+      ua.indexOf("macintosh") === -1 &&
+      ua.indexOf("mobile") !== -1 &&
+      !looksIos(ua)
+    ) {
+      return true;
     }
+    return false;
+  }
+
+  function pickStoreSync(ua) {
+    if (looksIos(ua)) return appLine();
+    if (looksAndroidFromUa(ua)) return playLine();
     if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) {
-      return { url: APP_STORE, line: "Taking you to the App Store…" };
+      return appLine();
     }
     try {
       var d = navigator.userAgentData;
       if (d && d.platform) {
         var p = String(d.platform).toLowerCase();
-        if (p === "android") {
-          return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
-        }
-        if (p === "ios") {
-          return { url: APP_STORE, line: "Taking you to the App Store…" };
-        }
+        if (p === "android") return playLine();
+        if (p === "ios") return appLine();
+      }
+      if (d && d.mobile === true && !looksIos(ua)) {
+        return playLine();
       }
     } catch (e) {}
-    if (/;\s*wv\)|okhttp|dalvik|edga\//.test(ua)) {
-      return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
+    return null;
+  }
+
+  function heModelHints(model) {
+    var m = (model || "").toLowerCase();
+    if (!m) return null;
+    if (/pixel|galaxy|sm-|motorola|xiaomi|redmi|poco|oppo|vivo|oneplus|nokia|huawei|honor|nothing|realme|asus|lenovo|sony|zte|fairphone|hmd/.test(m)) {
+      return playLine();
     }
     return null;
   }
 
-  var choice = pickStore();
-  var delayMs = 1600;
-
-  if (choice) {
+  function applyChoice(choice) {
+    if (!choice) {
+      statusEl.textContent = "We could not detect your device. Pick a store:";
+      if (spinnerEl) spinnerEl.style.display = "none";
+      fallbackEl.hidden = false;
+      return;
+    }
     statusEl.textContent = choice.line;
     window.setTimeout(function () {
       window.location.href = choice.url;
@@ -181,11 +223,58 @@
     window.setTimeout(function () {
       fallbackEl.hidden = false;
     }, 4500);
-  } else {
-    statusEl.textContent = "We could not detect your device. Pick a store:";
-    if (spinnerEl) spinnerEl.style.display = "none";
-    fallbackEl.hidden = false;
   }
+
+  var ua = (navigator.userAgent || "").toLowerCase();
+  var sync = pickStoreSync(ua);
+  if (sync) {
+    applyChoice(sync);
+    return;
+  }
+
+  statusEl.textContent = "Detecting your device…";
+  var d = navigator.userAgentData;
+  if (!d || typeof d.getHighEntropyValues !== "function") {
+    applyChoice(null);
+    return;
+  }
+
+  var timed = new Promise(function (_, reject) {
+    window.setTimeout(function () {
+      reject(new Error("timeout"));
+    }, 1200);
+  });
+
+  Promise.race([d.getHighEntropyValues(["platform", "model", "platformVersion"]), timed])
+    .then(function (h) {
+      var platform = (h.platform || "").toLowerCase();
+      var model = h.model || "";
+      if (platform.indexOf("android") !== -1 || platform === "android") {
+        applyChoice(playLine());
+        return;
+      }
+      if (platform.indexOf("ios") !== -1 || platform === "ios") {
+        applyChoice(appLine());
+        return;
+      }
+      var fromModel = heModelHints(model);
+      if (fromModel) {
+        applyChoice(fromModel);
+        return;
+      }
+      if (d.mobile === true && !looksIos(ua)) {
+        applyChoice(playLine());
+        return;
+      }
+      applyChoice(null);
+    })
+    .catch(function () {
+      if (d.mobile === true && !looksIos(ua)) {
+        applyChoice(playLine());
+        return;
+      }
+      applyChoice(null);
+    });
 })();
   </script>
 </body>
