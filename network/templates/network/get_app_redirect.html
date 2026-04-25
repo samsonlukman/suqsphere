@@ -1,0 +1,192 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-store, max-age=0" />
+  <title>Get Suqsphere</title>
+  <style>
+    :root {
+      --bg: #0f0f12;
+      --card: #1a1a20;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #fee367;
+      --play: #01875f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(ellipse 120% 80% at 50% 0%, #252530 0%, var(--bg) 55%);
+      color: var(--text);
+      padding: 1.5rem;
+    }
+    .card {
+      max-width: 22rem;
+      width: 100%;
+      text-align: center;
+      background: var(--card);
+      border-radius: 1.25rem;
+      padding: 2rem 1.5rem 1.75rem;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .logo {
+      width: 4.5rem;
+      height: 4.5rem;
+      object-fit: contain;
+      margin-bottom: 0.75rem;
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.92; transform: scale(1.03); }
+    }
+    h1 {
+      font-size: 1.35rem;
+      font-weight: 600;
+      margin: 0 0 0.35rem;
+      letter-spacing: -0.02em;
+    }
+    .tagline {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin: 0 0 1.25rem;
+    }
+    #status {
+      font-size: 1rem;
+      line-height: 1.45;
+      margin: 0 0 1rem;
+      min-height: 2.9rem;
+    }
+    .spinner {
+      width: 2rem;
+      height: 2rem;
+      margin: 0 auto 1rem;
+      border: 3px solid rgba(254, 227, 103, 0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    #fallback {
+      margin-top: 0.5rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    #fallback[hidden] { display: none; }
+    #fallback p {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin: 0 0 0.75rem;
+    }
+    .btns {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .btns a {
+      display: block;
+      padding: 0.65rem 1rem;
+      border-radius: 0.65rem;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .btn-play {
+      background: var(--play);
+      color: #fff;
+    }
+    .btn-app {
+      background: #fff;
+      color: #111;
+    }
+    noscript { font-size: 0.85rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="{% static 'landing/logo.png' %}" width="72" height="72" alt="Suqsphere" />
+    <h1>Suqsphere</h1>
+    <p class="tagline">Get the app</p>
+    <p id="status">Redirecting…</p>
+    <div class="spinner" aria-hidden="true"></div>
+    <div id="fallback" hidden>
+      <p>Having trouble? Open the store directly:</p>
+      <div class="btns">
+        <a class="btn-play" href="{{ play_store_url }}">Google Play</a>
+        <a class="btn-app" href="{{ app_store_url }}">App Store</a>
+      </div>
+    </div>
+    <noscript>
+      <div class="btns" style="margin-top: 1rem">
+        <a class="btn-play" href="{{ play_store_url }}">Google Play</a>
+        <a class="btn-app" href="{{ app_store_url }}">App Store</a>
+      </div>
+    </noscript>
+  </div>
+  <script>
+(function () {
+  var APP_STORE = "{{ app_store_url|escapejs }}";
+  var PLAY_STORE = "{{ play_store_url|escapejs }}";
+  var statusEl = document.getElementById("status");
+  var fallbackEl = document.getElementById("fallback");
+  var spinnerEl = document.querySelector(".spinner");
+
+  function pickStore() {
+    var ua = (navigator.userAgent || "").toLowerCase();
+    if (ua.indexOf("android") !== -1) {
+      return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
+    }
+    if (ua.indexOf("iphone") !== -1 || ua.indexOf("ipad") !== -1 || ua.indexOf("ipod") !== -1) {
+      return { url: APP_STORE, line: "Taking you to the App Store…" };
+    }
+    if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) {
+      return { url: APP_STORE, line: "Taking you to the App Store…" };
+    }
+    try {
+      var d = navigator.userAgentData;
+      if (d && d.platform) {
+        var p = String(d.platform).toLowerCase();
+        if (p === "android") {
+          return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
+        }
+        if (p === "ios") {
+          return { url: APP_STORE, line: "Taking you to the App Store…" };
+        }
+      }
+    } catch (e) {}
+    if (/;\s*wv\)|okhttp|dalvik|edga\//.test(ua)) {
+      return { url: PLAY_STORE, line: "Taking you to the Google Play Store…" };
+    }
+    return null;
+  }
+
+  var choice = pickStore();
+  var delayMs = 1600;
+
+  if (choice) {
+    statusEl.textContent = choice.line;
+    window.setTimeout(function () {
+      window.location.href = choice.url;
+    }, delayMs);
+    window.setTimeout(function () {
+      fallbackEl.hidden = false;
+    }, 4500);
+  } else {
+    statusEl.textContent = "We could not detect your device. Pick a store:";
+    if (spinnerEl) spinnerEl.style.display = "none";
+    fallbackEl.hidden = false;
+  }
+})();
+  </script>
+</body>
+</html>

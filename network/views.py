@@ -1517,109 +1517,22 @@ APP_STORE_URL = "https://apps.apple.com/us/app/suqsphere/id6759906810"
 PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
 
 
-def _norm_client_hint(val):
-    return (val or "").strip().strip('"').strip("'").lower()
-
-
-def _store_redirect_for_request(request):
-    """
-    Return APP_STORE_URL, PLAY_STORE_URL, or None (unknown → show chooser page).
-    Uses Client Hints, X-Requested-With (Android WebView), then User-Agent heuristics.
-    """
-    meta = request.META
-    ua = (meta.get("HTTP_USER_AGENT") or "").lower()
-
-    sec_platform = _norm_client_hint(meta.get("HTTP_SEC_CH_UA_PLATFORM"))
-    sec_mobile = _norm_client_hint(meta.get("HTTP_SEC_CH_UA_MOBILE"))
-    ch_mobile = sec_mobile in ("?1", "1", "true", "yes")
-    sec_ua = (meta.get("HTTP_SEC_CH_UA") or "").lower()
-    if "android" in sec_ua:
-        # Sec-CH-UA often still names Android / WebView when the legacy UA string omits it.
-        return PLAY_STORE_URL
-
-    if sec_platform == "ios":
-        return APP_STORE_URL
-    if sec_platform == "android":
-        return PLAY_STORE_URL
-    # Some Chromium builds on phones report Linux + mobile without "Android" in UA (privacy / WebView).
-    if sec_platform == "linux" and ch_mobile and "iphone" not in ua and "ipad" not in ua:
-        if "macintosh" not in ua and ("chrome" in ua or "edg" in ua or "samsungbrowser" in ua or "wv" in ua):
-            return PLAY_STORE_URL
-
-    # Android WebView / hybrid apps often send the host app package name here.
-    xrw = (meta.get("HTTP_X_REQUESTED_WITH") or "").lower()
-    if xrw.startswith("com.android.") or ".android." in xrw:
-        return PLAY_STORE_URL
-
-    if "iphone" in ua or "ipod" in ua or "ipad" in ua:
-        return APP_STORE_URL
-    if "macintosh" in ua and "mobile/" in ua:
-        return APP_STORE_URL
-
-    if (
-        "android" in ua
-        or "okhttp" in ua
-        or "; wv)" in ua
-        or "dalvik" in ua
-        or "samsungbrowser" in ua
-        or "huaweibrowser" in ua
-    ):
-        return PLAY_STORE_URL
-    # Microsoft Edge on Android (token often contains "EdgA")
-    if "edga" in ua:
-        return PLAY_STORE_URL
-    if "edg/" in ua and "linux" in ua and "mobile" in ua:
-        return PLAY_STORE_URL
-
-    return None
-
-
 def smart_app_download(request):
     """
-    One URL for QR codes: send iOS users to the App Store, Android to Play,
-    others to a tiny page with both links (page includes a JS redirect fallback).
+    QR / universal get-app URL: always serve an interstitial page that detects the
+    device in JavaScript (avoids CDN or proxy caching a wrong server-side 302).
     """
-    target = _store_redirect_for_request(request)
-    if target:
-        resp = HttpResponseRedirect(target)
-        resp["Vary"] = "User-Agent, Sec-CH-UA, Sec-CH-UA-Platform, Sec-CH-UA-Mobile, X-Requested-With"
-        return resp
-
-    js_ios = json.dumps(APP_STORE_URL)
-    js_and = json.dumps(PLAY_STORE_URL)
-    # Client-side redirect when in-app browsers / stripped server-visible UA missed Android.
-    redirect_js = (
-        "<script>(function(){"
-        "function go(u){location.replace(u);}"
-        "var A=" + js_ios + ",G=" + js_and + ";"
-        "var ua=(navigator.userAgent||'').toLowerCase();"
-        r"if(/\bandroid\b|dalvik|;\s*wv\)|okhttp|samsungbrowser|huaweibrowser|edga\/|mobile[^\n;]*rv:\d|mobile[^\n;]*firefox/i.test(ua)){go(G);return;}"
-        "if(/iphone|ipad|ipod|cpu iphone os |cpu os [\d_]+ like mac os x|crios\/|fxios\/|edgios\//i.test(ua)){go(A);return;}"
-        "if(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1){go(A);return;}"
-        "try{var d=navigator.userAgentData;if(d&&d.platform){var p=String(d.platform).toLowerCase();"
-        "if(p==='android'){go(G);return;}if(p==='ios'){go(A);return;}"
-        "}}catch(e){}"
-        "})();</script>"
+    resp = render(
+        request,
+        "network/get_app_redirect.html",
+        {
+            "app_store_url": APP_STORE_URL,
+            "play_store_url": PLAY_STORE_URL,
+        },
     )
-    html = (
-        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>Get Suqsphere</title>"
-        f"{redirect_js}"
-        "</head><body style='font-family:system-ui;"
-        "max-width:28rem;margin:2rem auto;padding:0 1rem;text-align:center'>"
-        "<h1 style='font-size:1.25rem'>Get Suqsphere</h1>"
-        "<p style='color:#444'>Open this page on your phone, or choose a store:</p>"
-        f"<p><a href='{APP_STORE_URL}' style='display:inline-block;margin:.5rem;padding:.75rem 1.25rem;"
-        "background:#000;color:#fff;border-radius:8px;text-decoration:none'>"
-        "Download on the App Store</a></p>"
-        f"<p><a href='{PLAY_STORE_URL}' style='display:inline-block;margin:.5rem;padding:.75rem 1.25rem;"
-        "background:#01875f;color:#fff;border-radius:8px;text-decoration:none'>"
-        "Get it on Google Play</a></p>"
-        "<noscript><p style='color:#666'>Enable JavaScript for automatic store selection.</p></noscript>"
-        "</body></html>"
-    )
-    return HttpResponse(html)
+    resp["Cache-Control"] = "no-store, max-age=0, must-revalidate"
+    resp["Pragma"] = "no-cache"
+    return resp
 
 
 def assetlinks(request):
