@@ -58,7 +58,8 @@ class EmbedlyClient:
             organization_id if organization_id is not None else getattr(settings, "EMBEDLY_ORGANIZATION_ID", "") or ""
         ).strip()
         if use_staging is None:
-            use_staging = bool(getattr(settings, "EMBEDLY_USE_STAGING", True))
+            # Default False: production WaaS unless settings or caller opt into staging.
+            use_staging = bool(getattr(settings, "EMBEDLY_USE_STAGING", False))
         self.use_staging = use_staging
         self.host = _resolve_waas_host(use_staging)
         self.session = requests.Session()
@@ -340,3 +341,24 @@ class EmbedlyClient:
         if not isinstance(data, dict) or not data.get("success"):
             raise EmbedlyAPIError(f"wallets/list failed: {data!r}", status_code=resp.status_code, payload=data)
         return list(data.get("data") or [])
+
+    def wallet_to_wallet_transfer_v2(self, body: dict[str, Any]) -> dict[str, Any]:
+        """
+        PUT /api/v1/wallets/wallet/transaction/v2/wallet-to-wallet
+
+        Uses the same WaaS host as other calls (``waas-prod`` when not staging).
+        Body keys (Embedly): fromAccount, toAccount, amount, transactionReference, remarks.
+        """
+        url = f"{self.host}/api/v1/wallets/wallet/transaction/v2/wallet-to-wallet"
+        resp = self._request("PUT", url, json_body=body)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"wallet-to-wallet HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=resp.status_code or 400, payload=data)
+        return data if isinstance(data, dict) else {"data": data}
