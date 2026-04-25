@@ -486,6 +486,10 @@ class EmbedlyWalletPayoutView(APIView):
                         or (owner.username or "")[:200]
                     )
             else:
+                # DB schema requires target_user_id not null; when source VA is org-only and
+                # not mapped to a customer row, record this transfer under the operator user.
+                target = request.user
+                target_id = int(request.user.pk)
                 src_name = (request.data.get("source_account_name") or "").strip()[:200]
                 if not src_name:
                     src_name = (
