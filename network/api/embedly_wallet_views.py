@@ -314,7 +314,7 @@ class EmbedlyWalletVerifyAccountView(APIView):
 
 
 class EmbedlyWalletOperatorOrgWalletsView(APIView):
-    """Organization Embedly wallets (VA + balances) for operator pickers — no hardcoded accounts."""
+    """Embedly virtual accounts (org-linked users) for operator **from** wallet pickers."""
 
     permission_classes = [IsAuthenticated]
 
@@ -334,8 +334,8 @@ class EmbedlyWalletOperatorWalletToWalletView(APIView):
     """
     Embedly WaaS wallet-to-wallet (operator only).
 
-    The operator supplies both ``from_account`` and ``to_account`` (10-digit VAs registered on SuqSphere).
-    Organization receive accounts are not read from settings — avoids exposing them in deployment artifacts.
+    ``from_account`` is chosen from SuqSphere-registered org VAs (same as the operator list).
+    ``to_account`` is the organization receive VA — entered by the admin per transfer (not from env/code).
     """
 
     permission_classes = [IsAuthenticated]
@@ -358,11 +358,6 @@ class EmbedlyWalletOperatorWalletToWalletView(APIView):
             return Response({"detail": "from_account and to_account must be different."}, status=400)
         if not user_for_org_virtual_account(from_acct):
             return Response({"detail": "from_account must be a SuqSphere organization (user) wallet."}, status=400)
-        if not user_for_org_virtual_account(to_acct):
-            return Response(
-                {"detail": "to_account must be a 10-digit SuqSphere-registered virtual account (organization wallet)."},
-                status=400,
-            )
         try:
             if request.data.get("amount") not in (None, ""):
                 amount = int(request.data.get("amount"))
