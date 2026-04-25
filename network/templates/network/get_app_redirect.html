@@ -135,6 +135,7 @@
   </div>
   <script>
 (function () {
+  var SERVER = {% if initial_store == "android" %}"android"{% elif initial_store == "ios" %}"ios"{% else %}""{% endif %};
   var APP_STORE = "{{ app_store_url|escapejs }}";
   var PLAY_STORE = "{{ play_store_url|escapejs }}";
   var statusEl = document.getElementById("status");
@@ -223,6 +224,15 @@
     window.setTimeout(function () {
       fallbackEl.hidden = false;
     }, 4500);
+  }
+
+  if (SERVER === "android") {
+    applyChoice(playLine());
+    return;
+  }
+  if (SERVER === "ios") {
+    applyChoice(appLine());
+    return;
   }
 
   var ua = (navigator.userAgent || "").toLowerCase();

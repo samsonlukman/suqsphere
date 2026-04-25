@@ -1516,22 +1516,112 @@ def register(request):
 APP_STORE_URL = "https://apps.apple.com/us/app/suqsphere/id6759906810"
 PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
 
+# Ask Chrome to send high-entropy Client Hints (Sec-CH-UA-Model, etc.). Without these
+# headers, Pixel / Android often omit "android" from UA *and* JS getHighEntropyValues
+# stays empty until the document opts in — Critical-CH triggers one automatic retry.
+_ACCEPT_CH = (
+    "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version, "
+    "Sec-CH-UA-Mobile, Sec-CH-UA, Sec-CH-UA-Full-Version-List"
+)
+_PERMISSIONS_POLICY_CH = (
+    "ch-ua-model=(self), ch-ua-platform=(self), ch-ua-platform-version=(self), "
+    "ch-ua-arch=(self), ch-ua-mobile=(self), ch-ua-full-version-list=(self)"
+)
+
+
+def _ch_val(meta, header_key):
+    """Normalize a Client Hint request header (strip wrapping quotes)."""
+    return (meta.get(header_key) or "").strip().strip('"').strip("'")
+
+
+def detect_get_app_store_from_headers(request):
+    """
+    Best-effort store from Sec-CH-UA-* and User-Agent (after Critical-CH retry, Model
+    is usually present on Pixel / Chrome).
+    Returns 'ios', 'android', or None.
+    """
+    meta = request.META
+    ua = (meta.get("HTTP_USER_AGENT") or "").lower()
+    platform = _ch_val(meta, "HTTP_SEC_CH_UA_PLATFORM").lower()
+    model = _ch_val(meta, "HTTP_SEC_CH_UA_MODEL").lower()
+    sec_ua = (meta.get("HTTP_SEC_CH_UA") or "").lower()
+
+    if platform == "ios":
+        return "ios"
+    if platform == "android":
+        return "android"
+
+    if "iphone" in ua or "ipad" in ua or "ipod" in ua:
+        return "ios"
+    if "macintosh" in ua and "mobile/" in ua:
+        return "ios"
+
+    if "android" in ua or "android" in sec_ua:
+        return "android"
+
+    if model:
+        if any(x in model for x in ("iphone", "ipad", "ipod")):
+            return "ios"
+        if any(
+            x in model
+            for x in (
+                "pixel",
+                "nexus",
+                "galaxy",
+                "sm-",
+                "motorola",
+                "moto",
+                "xiaomi",
+                "redmi",
+                "poco",
+                "oneplus",
+                "oppo",
+                "vivo",
+                "nokia",
+                "huawei",
+                "honor",
+                "nothing",
+                "realme",
+                "sony",
+                "fairphone",
+                "black shark",
+                "iqoo",
+            )
+        ):
+            return "android"
+
+    if "; wv)" in ua or "okhttp" in ua or "dalvik" in ua or "edga" in ua:
+        return "android"
+
+    xrw = (meta.get("HTTP_X_REQUESTED_WITH") or "").lower()
+    if xrw.startswith("com.android.") or ".android." in xrw:
+        return "android"
+
+    return None
+
 
 def smart_app_download(request):
     """
-    QR / universal get-app URL: always serve an interstitial page that detects the
-    device in JavaScript (avoids CDN or proxy caching a wrong server-side 302).
+    QR / universal get-app: interstitial + JS, with server hints from Client Hints
+    after Chrome's Critical-CH retry (fixes Pixel / reduced UA without "android").
     """
+    initial = detect_get_app_store_from_headers(request)
     resp = render(
         request,
         "network/get_app_redirect.html",
         {
             "app_store_url": APP_STORE_URL,
             "play_store_url": PLAY_STORE_URL,
+            "initial_store": initial,
         },
     )
     resp["Cache-Control"] = "no-store, max-age=0, must-revalidate"
     resp["Pragma"] = "no-cache"
+    resp["Accept-CH"] = _ACCEPT_CH
+    resp["Permissions-Policy"] = _PERMISSIONS_POLICY_CH
+    resp["Vary"] = "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Mobile, User-Agent"
+    if initial is None:
+        resp["Critical-CH"] = "Sec-CH-UA-Model, Sec-CH-UA-Platform"
     return resp
 
 
