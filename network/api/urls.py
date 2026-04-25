@@ -180,6 +180,11 @@ urlpatterns = [
         name='api-embedly-wallet-operator-meta',
     ),
     path(
+        'wallet/embedly/operator/auth/',
+        embedly_wallet_views.EmbedlyWalletOperatorAuthView.as_view(),
+        name='api-embedly-wallet-operator-auth',
+    ),
+    path(
         'wallet/embedly/operator/users/',
         embedly_wallet_views.EmbedlyWalletPayoutUsersView.as_view(),
         name='api-embedly-wallet-payout-users',
@@ -188,6 +193,16 @@ urlpatterns = [
         'wallet/embedly/operator/banks/',
         embedly_wallet_views.EmbedlyWalletOperatorBanksView.as_view(),
         name='api-embedly-wallet-operator-banks',
+    ),
+    path(
+        'wallet/embedly/operator/org-wallets/',
+        embedly_wallet_views.EmbedlyWalletOperatorOrgWalletsView.as_view(),
+        name='api-embedly-wallet-operator-org-wallets',
+    ),
+    path(
+        'wallet/embedly/operator/wallet-to-wallet/',
+        embedly_wallet_views.EmbedlyWalletOperatorWalletToWalletView.as_view(),
+        name='api-embedly-wallet-operator-w2w',
     ),
     path(
         'wallet/embedly/operator/resolve-account/',
