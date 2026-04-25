@@ -323,7 +323,7 @@ class EmbedlyWalletVerifyAccountView(APIView):
 
 
 class EmbedlyWalletOperatorOrgWalletsView(APIView):
-    """Embedly virtual accounts (org-linked users) for operator **from** wallet pickers."""
+    """Embedly virtual accounts for operator **from** pickers (+ legacy hub metadata)."""
 
     permission_classes = [IsAuthenticated]
 
@@ -336,7 +336,15 @@ class EmbedlyWalletOperatorOrgWalletsView(APIView):
         except (TypeError, ValueError):
             lim = 80
         wallets = list_organization_wallets_for_operator(search=q, limit=lim, exclude_hub=True)
-        return Response({"wallets": wallets})
+        hub = _org_hub_account_digits()
+        # Legacy app compatibility: older builds read these fields to decide if W2W may proceed.
+        return Response(
+            {
+                "wallets": wallets,
+                "hub_account_configured": len(hub) == 10,
+                "hub_account_last4": hub[-4:] if len(hub) == 10 else None,
+            }
+        )
 
 
 class EmbedlyWalletOperatorWalletToWalletView(APIView):
