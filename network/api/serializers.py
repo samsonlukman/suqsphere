@@ -459,10 +459,30 @@ class EditProfileSerializer(serializers.ModelSerializer):
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, validators=[validate_password])
+    wallet_middle_name = serializers.CharField(write_only=True, required=True, max_length=80)
+    wallet_dob = serializers.CharField(write_only=True, required=True, max_length=10)
+    wallet_city = serializers.CharField(write_only=True, required=True, max_length=100)
+    wallet_address = serializers.CharField(write_only=True, required=True, max_length=255)
+    wallet_terms_accepted = serializers.BooleanField(write_only=True, required=True)
+    wallet_terms_version = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=32)
 
     class Meta:
         model = User
-        fields = ['username', 'first_name', 'last_name', 'email', 'phone_number', 'password', 'profile_pics']
+        fields = [
+            'username',
+            'first_name',
+            'last_name',
+            'email',
+            'phone_number',
+            'password',
+            'profile_pics',
+            'wallet_middle_name',
+            'wallet_dob',
+            'wallet_city',
+            'wallet_address',
+            'wallet_terms_accepted',
+            'wallet_terms_version',
+        ]
         
 
     def validate_email(self, value):
@@ -470,7 +490,40 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("This email is already registered.")
         return value
 
+    def validate_wallet_dob(self, value):
+        import re
+        from datetime import date
+
+        s = str(value or "").strip()
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
+        if not m:
+            raise serializers.ValidationError("Date of birth must be in YYYY-MM-DD format.")
+        y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            dob = date(y, mo, da)
+        except ValueError:
+            raise serializers.ValidationError("Date of birth is not a valid date.")
+        if dob >= date.today():
+            raise serializers.ValidationError("Date of birth must be in the past.")
+        if dob < date(1920, 1, 1):
+            raise serializers.ValidationError("Date of birth is too far in the past.")
+        return s
+
+    def validate(self, attrs):
+        if attrs.get("wallet_terms_accepted") is not True:
+            raise serializers.ValidationError(
+                {"wallet_terms_accepted": "You must accept wallet terms and consent to continue."}
+            )
+        return attrs
+
     def create(self, validated_data):
+        # Wallet provisioning is done by RegisterAPIView after user creation.
+        validated_data.pop("wallet_middle_name", None)
+        validated_data.pop("wallet_dob", None)
+        validated_data.pop("wallet_city", None)
+        validated_data.pop("wallet_address", None)
+        validated_data.pop("wallet_terms_accepted", None)
+        validated_data.pop("wallet_terms_version", None)
         user = User.objects.create_user(**validated_data)
         user.is_active = False  # disable account until email verified
         user.save()

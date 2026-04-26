@@ -85,9 +85,13 @@ from django.contrib.sites.shortcuts import get_current_site
 from django.template.loader import render_to_string
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from django.contrib.auth.views import PasswordResetView
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from network.embedly_client import EmbedlyAPIError
+from network.embedly_service import provision_embedly_wallet
 
 User = get_user_model()
 
@@ -2082,7 +2086,38 @@ class RegisterAPIView(generics.CreateAPIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def perform_create(self, serializer):
-        user = serializer.save(is_active=False)
+        wallet_middle_name = (serializer.validated_data.get("wallet_middle_name") or "").strip()
+        wallet_dob = (serializer.validated_data.get("wallet_dob") or "").strip()
+        wallet_city = (serializer.validated_data.get("wallet_city") or "").strip()
+        wallet_address = (serializer.validated_data.get("wallet_address") or "").strip()
+        wallet_terms_version = (
+            (serializer.validated_data.get("wallet_terms_version") or "").strip() or "2026-02-20"
+        )[:32]
+
+        with transaction.atomic():
+            user = serializer.save(is_active=False)
+            User.objects.filter(pk=user.pk).update(
+                embedly_wallet_terms_accepted_at=timezone.now(),
+                embedly_wallet_terms_version=wallet_terms_version,
+            )
+            user.refresh_from_db()
+            try:
+                provision_embedly_wallet(
+                    user,
+                    customer_profile={
+                        "middleName": wallet_middle_name,
+                        "dob": f"{wallet_dob}T00:00:00",
+                        "city": wallet_city,
+                        "address": wallet_address,
+                    },
+                )
+            except EmbedlyAPIError as e:
+                raise DRFValidationError(
+                    {
+                        "wallet": str(e),
+                        "wallet_payload": e.payload if isinstance(e.payload, dict) else None,
+                    }
+                )
 
         # Generate verification link
         uid = urlsafe_base64_encode(force_bytes(user.pk))
