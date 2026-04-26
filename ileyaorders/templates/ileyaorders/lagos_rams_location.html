@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lagos Rams Location</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f7f4ee; margin: 0; }
+    .wrap { max-width: 520px; margin: 40px auto; background: #fff; border-radius: 12px; padding: 20px; border: 1px solid #e8e0d8; }
+    h1 { margin: 0 0 12px; color: #4B3232; font-size: 24px; }
+    p { color: #444; margin: 0 0 14px; }
+    label { display: block; margin: 10px 0 6px; color: #4B3232; font-weight: 600; }
+    input, select { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; }
+    .btn { margin-top: 16px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #fee367; color: #4B3232; font-weight: 700; font-size: 16px; cursor: pointer; }
+    .err { color: #b00020; font-size: 13px; margin-top: 4px; }
+    .ok { background: #eaf8ea; border: 1px solid #b8e0b8; color: #1f6a1f; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Lagos Rams Location</h1>
+    <p>Where is your area in Lagos?</p>
+
+    {% if success %}
+      <div class="ok">Thank you. Your response has been recorded.</div>
+    {% endif %}
+
+    <form method="post" novalidate>
+      {% csrf_token %}
+
+      <label for="full_name">Name</label>
+      <input id="full_name" name="full_name" type="text" value="{{ values.full_name }}" required />
+      {% if errors.full_name %}<div class="err">{{ errors.full_name }}</div>{% endif %}
+
+      <label for="phone_number">Phone number</label>
+      <input id="phone_number" name="phone_number" type="tel" value="{{ values.phone_number }}" required />
+      {% if errors.phone_number %}<div class="err">{{ errors.phone_number }}</div>{% endif %}
+
+      <label for="area">Area in Lagos</label>
+      <select id="area" name="area" required>
+        <option value="">Select your area</option>
+        {% for area in areas %}
+          <option value="{{ area }}" {% if values.area == area %}selected{% endif %}>{{ area }}</option>
+        {% endfor %}
+      </select>
+      {% if errors.area %}<div class="err">{{ errors.area }}</div>{% endif %}
+
+      <button class="btn" type="submit">Submit</button>
+    </form>
+  </div>
+</body>
+</html>

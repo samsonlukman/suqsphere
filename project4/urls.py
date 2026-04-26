@@ -22,7 +22,7 @@ from network.api.assetlinks_views import assetlinks_json
 from network.api.apple_app_site_association_views import apple_app_site_association
 from network.api.app_ads_views import app_ads_txt
 from network.views import page_not_found
-from ileyaorders.views import WaitlistCreateAPIView, ileya2026_landing
+from ileyaorders.views import WaitlistCreateAPIView, ileya2026_landing, lagos_rams_location
 
 handler404 = page_not_found
 
@@ -42,6 +42,8 @@ urlpatterns = [
     path('app-ads.txt/', app_ads_txt, name='app_ads_txt_slash'),
     path("ileya-order", ileya2026_landing, name="ileya_order_noslash"),
     path("ileya-order/", ileya2026_landing, name="ileya_order"),
+    path("lagos-rams-location", lagos_rams_location, name="lagos_rams_location_noslash"),
+    path("lagos-rams-location/", lagos_rams_location, name="lagos_rams_location"),
     path("api/waitlist/", WaitlistCreateAPIView.as_view(), name="api_waitlist"),
     path("", include("network.urls")),
     path('', include('network.routing')),

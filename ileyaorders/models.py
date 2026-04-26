@@ -46,3 +46,39 @@ class WaitlistEntry(models.Model):
             parts.append("food")
         summary = ", ".join(parts) if parts else "—"
         return f"{self.full_name} — {summary} ({self.location})"
+
+
+class LagosRamsLocationLead(models.Model):
+    class Area(models.TextChoices):
+        OSHODI = "Oshodi", "Oshodi"
+        IYANA_IPAJA = "Iyana Ipaja", "Iyana Ipaja"
+        OJOTA = "Ojota", "Ojota"
+        MILE_12 = "Mile 12", "Mile 12"
+        MILE_2 = "Mile 2", "Mile 2"
+        IKOTUN = "Ikotun", "Ikotun"
+        YABA = "Yaba", "Yaba"
+        AGEGE = "Agege", "Agege"
+        OJUELEGBA = "Ojuelegba", "Ojuelegba"
+        AJAH = "Ajah", "Ajah"
+        CMS = "CMS", "CMS"
+        COASTAIN = "Coastain", "Coastain"
+        MUSHIN = "Mushin", "Mushin"
+        EBUTTE_METTA = "Ebutte Metta", "Ebutte Metta"
+        IKEJA = "Ikeja", "Ikeja"
+        APAPA = "Apapa", "Apapa"
+        FESTAC = "Festac", "Festac"
+        BADAGRY_IJANIKI = "Badagry(Ijaniki)", "Badagry(Ijaniki)"
+        ABULE_EGBA = "Abule Egba", "Abule Egba"
+
+    full_name = models.CharField(max_length=200)
+    phone_number = models.CharField(max_length=32)
+    area = models.CharField(max_length=40, choices=Area.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Lagos Rams location lead"
+        verbose_name_plural = "Lagos Rams location leads"
+
+    def __str__(self):
+        return f"{self.full_name} — {self.area}"
