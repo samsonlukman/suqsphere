@@ -220,6 +220,11 @@ urlpatterns = [
         name='api-embedly-wallet-operator-payout',
     ),
     path(
+        'wallet/embedly/operator/payout-transfer-status/',
+        embedly_wallet_views.EmbedlyWalletPayoutTransferStatusView.as_view(),
+        name='api-embedly-wallet-operator-payout-transfer-status',
+    ),
+    path(
         'wallet/embedly/payout-webhook/',
         embedly_wallet_views.EmbedlyPayoutWebhookView.as_view(),
         name='api-embedly-payout-webhook',

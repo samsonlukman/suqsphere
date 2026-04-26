@@ -636,8 +636,38 @@ class EmbedlyWalletPayoutView(APIView):
                 "customer_transaction_reference": cref,
                 "embedly_transaction_reference": tx,
                 "transfer_id": transfer.id,
+                "transfer_status": transfer.status,
             }
         )
+
+
+class EmbedlyWalletPayoutTransferStatusView(APIView):
+    """Poll stored payout transfer status (webhook updates success/failed after initiate)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        tid = (request.query_params.get("transfer_id") or "").strip()
+        if not tid:
+            return Response({"detail": "transfer_id is required."}, status=400)
+        try:
+            pk = int(tid)
+        except (TypeError, ValueError):
+            return Response({"detail": "transfer_id must be an integer."}, status=400)
+        t = EmbedlyPayoutTransfer.objects.filter(pk=pk, operator_id=request.user.pk).first()
+        if not t:
+            return Response({"detail": "Not found."}, status=404)
+        out = {
+            "transfer_id": t.id,
+            "status": t.status,
+            "webhook_received_at": t.webhook_received_at.isoformat() if t.webhook_received_at else None,
+            "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+        }
+        if t.status == EmbedlyPayoutTransfer.Status.FAILED and (t.error_message or "").strip():
+            out["error_message"] = (t.error_message or "")[:500]
+        return Response(out)
 
 
 class EmbedlyPayoutWebhookView(APIView):
@@ -683,12 +713,21 @@ class EmbedlyPayoutWebhookView(APIView):
         if obj:
             obj.raw_webhook_payload = payload
             obj.webhook_received_at = now
+            update_fields = ["raw_webhook_payload", "webhook_received_at", "status", "updated_at"]
             if ok:
                 obj.status = EmbedlyPayoutTransfer.Status.SUCCESS
             elif bad:
                 obj.status = EmbedlyPayoutTransfer.Status.FAILED
-            obj.save(
-                update_fields=("raw_webhook_payload", "webhook_received_at", "status", "updated_at")
-            )
+                fail_msg = (
+                    data.get("message")
+                    or data.get("Message")
+                    or data.get("reason")
+                    or data.get("failureReason")
+                    or ""
+                )
+                if fail_msg:
+                    obj.error_message = str(fail_msg)[:2000]
+                    update_fields.append("error_message")
+            obj.save(update_fields=tuple(update_fields))
 
         return Response({"received": True})
