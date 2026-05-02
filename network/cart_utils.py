@@ -55,13 +55,14 @@ def _count_distinct_sellers(cart_items):
 def delivery_fee_for_group(num_sellers: int, is_interstate: bool) -> Decimal:
     """
     Same state: 1 seller → ₦3,000; 2+ sellers → ₦1,000 + ₦2,000 each additional seller.
-    Interstate: TEMP testing → flat ₦100 per group (restore: 1 seller ₦10,000; 2+ → ₦10,000 + ₦8,000 each additional).
+    Interstate: 1 seller → ₦10,000; 2+ → ₦10,000 + ₦8,000 each additional seller.
     """
     if num_sellers < 1:
         return Decimal("0")
     if is_interstate:
-        # TEMP — testing only; revert to ₦10k / ₦10k+₦8k×(n-1) for production
-        return Decimal("100")
+        if num_sellers == 1:
+            return Decimal("10000")
+        return Decimal("10000") + Decimal("8000") * (num_sellers - 1)
     if num_sellers == 1:
         return Decimal("3000")
     return Decimal("1000") + Decimal("2000") * (num_sellers - 1)
