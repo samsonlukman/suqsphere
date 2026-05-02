@@ -153,6 +153,11 @@ urlpatterns = [
     path('checkout/', CheckoutView.as_view(), name='checkout'),
     path('checkout/complete/', market_views.complete_checkout, name='complete-checkout'),
     path('initialize-payment/', market_views.initialize_payment, name='initialize-payment'),
+    path(
+        'market/checkout-wallet/',
+        market_views.market_wallet_checkout,
+        name='api-market-wallet-checkout',
+    ),
     path('mark-order-paid/', market_views.mark_order_paid, name='mark-order-paid'),
     path('flutterwave/webhook/', market_views.flutterwave_webhook, name='flutterwave-webhook'),
     path('manual-checkout/', manual_checkout, name='manual-checkout'),

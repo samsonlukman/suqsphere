@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.shortcuts import render, get_object_or_404, redirect
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from network.models import *
 from network.moderation_utils import filter_product_reviews_for_viewer, filter_products_for_viewer
 from django.core.mail import send_mail
@@ -32,6 +32,9 @@ from network.cart_utils import (
     compute_cart_pricing,
     group_cart_items_by_state,
 )
+from network.embedly_client import EmbedlyAPIError, EmbedlyClient
+from network.embedly_service import _org_hub_account_digits, wallet_status_for_user
+import uuid
 # Ensure Product, ProductSerializer are imported from their respective locations
 from django.db.models import Q
 from rest_framework import generics
@@ -609,132 +612,263 @@ def manual_checkout(request):
         print("=== MANUAL CHECKOUT ENDED ===\n")
 
 
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def initialize_payment(request):
-    from decimal import Decimal
-    import traceback
-
-    print("\n=== INITIALIZE PAYMENT STARTED ===")
-
+def _wallet_available_decimal(wallet_status):
+    balances = wallet_status.get("balances") if isinstance(wallet_status, dict) else None
+    if not isinstance(balances, dict):
+        return None
+    av = balances.get("available")
+    if av is None:
+        return None
     try:
-        print("✅ AUTHENTICATED USER:", request.user)
-        print("📩 RAW REQUEST DATA:", request.data)
+        return Decimal(str(av))
+    except Exception:
+        return None
 
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def market_wallet_checkout(request):
+    """
+    Pay for the current cart by moving funds from the buyer's Embedly wallet VA to the
+    organization hub VA (EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER — never hardcoded).
+    """
+    print("\n=== MARKET WALLET CHECKOUT STARTED ===")
+    try:
         user = request.user
-        data = request.data
-        total = Decimal(data.get('total', '0'))
+        data = request.data or {}
+        client_total = data.get("total")
 
-        # Use submitted email/phone or fall back to user's stored values
-        buyer_email = (data.get('buyer_email') or data.get('email') or getattr(user, 'email', '') or '').strip()
-        buyer_phone = (data.get('buyer_phone') or data.get('phone') or getattr(user, 'phone_number', '') or '').strip()
-        if buyer_email and (not getattr(user, 'email', None) or not user.email):
-            user.email = buyer_email
-            user.save(update_fields=['email'])
-        if buyer_phone and (not getattr(user, 'phone_number', None) or not user.phone_number):
-            user.phone_number = buyer_phone
-            user.save(update_fields=['phone_number'])
+        buyer_email = (data.get("buyer_email") or data.get("email") or getattr(user, "email", "") or "").strip()
+        buyer_phone = (data.get("buyer_phone") or data.get("phone") or getattr(user, "phone_number", "") or "").strip()
+        if buyer_email and (not getattr(user, "email", None) or not user.email):
+            user.email = buyer_email[:254]
+            user.save(update_fields=["email"])
+        if buyer_phone and (not getattr(user, "phone_number", None) or not user.phone_number):
+            user.phone_number = buyer_phone[:32]
+            user.save(update_fields=["phone_number"])
 
-        if total <= 0:
-            print("❌ Invalid total amount:", total)
-            return Response({"error": "Invalid total amount"}, status=400)
-
-        cart_items = list(
-            CartItem.objects.filter(cart__user=user).select_related(
-                'product', 'product__currency', 'product__seller'
-            )
+        cart_items_qs = CartItem.objects.filter(cart__user=user).select_related(
+            "product", "product__seller", "product__currency"
         )
-        if not cart_items:
+        if not cart_items_qs.exists():
             return Response({"error": "Your cart is empty."}, status=400)
 
+        cart_items = list(cart_items_qs)
         pricing = compute_cart_pricing(user, cart_items)
-        computed_total = pricing['grand_total']
-        if abs(total - computed_total) > Decimal('0.02'):
-            print("❌ Total mismatch:", total, computed_total)
+        grand_total = pricing["grand_total"]
+        if not isinstance(grand_total, Decimal):
+            grand_total = Decimal(str(grand_total))
+        grand_total = grand_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        if client_total is not None and client_total != "":
+            try:
+                ct = Decimal(str(client_total)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            except Exception:
+                return Response({"error": "Invalid total."}, status=400)
+            if ct != grand_total:
+                return Response(
+                    {"error": "Cart total does not match. Please refresh your cart."},
+                    status=400,
+                )
+
+        from_acct = "".join(c for c in str(getattr(user, "embedly_virtual_account_number", "") or "") if c.isdigit())[
+            :10
+        ]
+        if len(from_acct) != 10:
             return Response(
-                {"error": "Cart total does not match. Please refresh your cart."},
+                {"error": "Your SuqSphere wallet virtual account is not set up. Open Wallet and complete provisioning first."},
                 status=400,
             )
 
-        tx_ref = f"TX-{user.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
-        print("🧾 Transaction Reference:", tx_ref)
+        to_acct = _org_hub_account_digits()
+        if len(to_acct) != 10:
+            return Response(
+                {"detail": "Market wallet payments are not configured (organization receive account)."},
+                status=503,
+            )
+        if from_acct == to_acct:
+            return Response({"error": "Invalid wallet configuration."}, status=400)
 
-        payload = {
-            "tx_ref": tx_ref,
-            "amount": str(total),
-            "currency": "NGN",
-            "redirect_url": "suqsphere://payment-success",
-            "customer": {
-                "email": buyer_email or user.email or "buyer@suqsphere.com",
-                "name": user.get_full_name() or user.username,
-                "phone_number": buyer_phone or getattr(user, "phone_number", None) or "",
-            },
-            "customizations": {
-                "title": "Suqsphere Purchase",
-                "description": "Payment for items",
-            },
+        ws = wallet_status_for_user(user)
+        available = _wallet_available_decimal(ws)
+        if available is None:
+            return Response(
+                {"error": "Could not read your wallet balance. Try again shortly or open Wallet to refresh."},
+                status=503,
+            )
+        available = available.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if available < grand_total:
+            return Response(
+                {
+                    "error": "Insufficient wallet balance for this cart total.",
+                    "code": "insufficient_balance",
+                    "available_balance": str(available),
+                    "required_total": str(grand_total),
+                },
+                status=400,
+            )
+
+        amount_naira = int(grand_total.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        if amount_naira < 1:
+            return Response({"error": "Invalid payment amount."}, status=400)
+
+        batch_ts = timezone.now().strftime("%Y%m%d%H%M%S")
+        batch_ref = f"MKTW-{user.id}-{batch_ts}"
+        tx_ref = f"{batch_ref}-{uuid.uuid4().hex[:10]}"[:120]
+
+        body = {
+            "fromAccount": from_acct,
+            "toAccount": to_acct,
+            "amount": amount_naira,
+            "transactionReference": tx_ref,
+            "remarks": (data.get("remarks") or "Market checkout").strip()[:240],
         }
 
-        print("📦 Payload Sent to Flutterwave:", payload)
+        try:
+            raw = EmbedlyClient().wallet_to_wallet_transfer_v2(body)
+        except EmbedlyAPIError as e:
+            code = e.status_code or 502
+            if code < 400:
+                code = 502
+            return Response(
+                {"error": str(e), "payload": e.payload if isinstance(e.payload, dict) else None},
+                status=code,
+            )
 
-        headers = {
-            "Authorization": f"Bearer {settings.FLW_SECRET_KEY}",
-            "Content-Type": "application/json",
-        }
+        total_items = sum(item.quantity for item in cart_items)
+        orders_payload = []
+        line_items = []
 
-        print("🔐 Headers:", headers)
+        for g in pricing["groups"]:
+            group_items = g["items"]
+            group_total = Decimal(str(g["order_total"])).quantize(Decimal("0.01"))
+            group_qty = sum(i.quantity for i in group_items)
+            state_code = g["state_code"]
+            ref = f"{batch_ref}-{state_code}"[:100]
 
-        response = requests.post("https://api.flutterwave.com/v3/payments", json=payload, headers=headers)
-        print("🌍 Flutterwave Response Code:", response.status_code)
-        print("📨 Flutterwave Response Body:", response.text)
-
-        res_data = response.json()
-
-        if res_data.get("status") == "success":
-            print("✅ Payment initialized successfully!")
-
-            order_ids = []
-            for g in pricing['groups']:
-                order_currency = g['items'][0].product.currency
-                order = Order.objects.create(
-                    buyer=user,
-                    total_amount=g['order_total'],
-                    shipping_cost=g['delivery_fee'],
-                    flutterwave_tx_ref=tx_ref,
-                    delivery_type="manual",
-                    order_currency=order_currency,
-                    state=g['state_code'],
+            order = Order.objects.create(
+                buyer=user,
+                total_amount=group_total,
+                shipping_cost=g["delivery_fee"],
+                flutterwave_tx_ref=tx_ref,
+                transaction_id=str(tx_ref)[:200],
+                delivery_type="manual",
+                order_currency=group_items[0].product.currency,
+                state=state_code,
+                payment_status="Successful",
+                status="Paid",
+            )
+            for item in group_items:
+                OrderItem.objects.create(
+                    order=order,
+                    product=item.product,
+                    seller=item.product.seller,
+                    quantity=item.quantity,
+                    price_at_purchase=item.product.price,
                 )
-                for item in g['items']:
-                    OrderItem.objects.create(
-                        order=order,
-                        product=item.product,
-                        seller=item.product.seller,
-                        quantity=item.quantity,
-                        price_at_purchase=item.product.price,
-                    )
-                order_ids.append(order.id)
-                print(f"🛒 Order #{order.id} created ({g['state_label']})")
+                line_total = (item.product.price or Decimal("0")) * Decimal(item.quantity)
+                line_items.append(
+                    {
+                        "product_title": item.product.title if item.product else "—",
+                        "quantity": item.quantity,
+                        "unit_price": str(item.product.price),
+                        "line_total": str(line_total.quantize(Decimal("0.01"))),
+                        "state_label": g.get("state_label") or state_code,
+                    }
+                )
 
-            deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
-            print(f"🧹 Cleared {deleted_count} items from user's cart after order creation")
+            ManualDelivery.objects.create(
+                user=user,
+                order=order,
+                full_name=user.get_full_name() or user.username,
+                email=user.email,
+                phone_number=user.phone_number,
+                total_items=group_qty,
+                total_amount=group_total,
+                reference=ref,
+            )
+            orders_payload.append(
+                {
+                    "order_id": order.id,
+                    "reference": ref,
+                    "state": state_code,
+                    "state_label": g.get("state_label") or "",
+                    "total_amount": str(group_total),
+                    "total_items": group_qty,
+                }
+            )
 
-            return Response({
-                "payment_link": res_data["data"]["link"],
-                "order_ids": order_ids,
-            })
+        CartItem.objects.filter(cart__user=user).delete()
 
-        else:
-            print("❌ Flutterwave responded with error:", res_data)
-            return Response({"error": res_data}, status=400)
+        buyer_name = user.get_full_name() or user.username
+        buyer_email = (user.email or "").strip() or ((data.get("buyer_email") or data.get("email") or "")[:254])
+        buyer_phone = (user.phone_number or "").strip() or ((data.get("buyer_phone") or data.get("phone") or "")[:32])
+        support_to = getattr(settings, "SUPPORT_EMAIL", None) or "support@suqsphere.com"
 
+        order_lines_txt = []
+        for li in line_items:
+            order_lines_txt.append(
+                f"- {li['product_title']} x{li['quantity']} @ ₦{li['unit_price']} = ₦{li['line_total']} ({li['state_label']})"
+            )
+        additional_details = {
+            "Batch reference": batch_ref,
+            "Wallet transaction ref": tx_ref,
+            "Buyer name": buyer_name,
+            "Username": user.username,
+            "Email": buyer_email or "—",
+            "Phone": buyer_phone or "—",
+            "Total paid (wallet)": f"₦{grand_total:,.2f}",
+            "Order IDs": ", ".join(str(o["order_id"]) for o in orders_payload),
+            "Items": "\n".join(order_lines_txt) if order_lines_txt else "—",
+        }
+        try:
+            EmailService.send_html_email(
+                subject=f"Market wallet order: {batch_ref}",
+                template_name="emails/admin_notification.html",
+                context={
+                    "message": "A customer paid for marketplace items using their SuqSphere wallet.",
+                    "additional_details": additional_details,
+                    "site_name": "Suqsphere",
+                },
+                recipient_list=[support_to],
+            )
+        except Exception as email_error:
+            print(f"Market wallet checkout email error: {email_error}")
+            print(traceback.format_exc())
+
+        return Response(
+            {
+                "ok": True,
+                "payment_method": "wallet",
+                "reference": batch_ref,
+                "transaction_reference": tx_ref,
+                "total_amount": str(grand_total),
+                "total_items": total_items,
+                "orders": orders_payload,
+                "line_items": line_items,
+                "embedly": raw if isinstance(raw, dict) else {"data": raw},
+                "available_balance_after_note": "Balance on device may refresh after a short delay.",
+            },
+            status=201,
+        )
     except Exception as e:
-        print("🔥 Exception occurred during payment initialization:")
-        print(traceback.format_exc())
+        print("Exception in market_wallet_checkout:", traceback.format_exc())
         return Response({"error": str(e)}, status=500)
-
     finally:
-        print("=== INITIALIZE PAYMENT ENDED ===\n")
+        print("=== MARKET WALLET CHECKOUT ENDED ===\n")
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def initialize_payment(request):
+    print("\n=== INITIALIZE PAYMENT (disabled) ===")
+    return Response(
+        {
+            "error": "This payment method is no longer available. Please pay with your SuqSphere wallet from checkout.",
+            "code": "flutterwave_disabled",
+        },
+        status=400,
+    )
 
 
 @api_view(['POST'])
