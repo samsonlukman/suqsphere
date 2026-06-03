@@ -37,10 +37,8 @@ if not (os.environ.get("SSL_CERT_FILE") or "").strip():
 # ⚙️ SECURITY SETTINGS
 # ============================================================
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
-DEBUG = False
+DEBUG = os.environ.get("DEBUG", "0").strip().lower() in ("1", "true", "yes")
 
-FLW_PUBLIC_KEY = "FLWPUBK-05cb790b5c33add2020b30978854f845-X"
-FLW_SECRET_KEY = "FLWSECK-cf00bbcdd961f8dc3a2cecba91111e1e-19b6d12e962vt-X"
 FRONTEND_URL = "https://suqsphere.com"
 
 # Embedly (wallet / virtual account). Auth uses x-api-key from the merchant dashboard (APIs & Integration),
@@ -177,6 +175,8 @@ INSTALLED_APPS = [
 # ============================================================
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'network.middleware.security_headers.SecurityHeadersMiddleware',
+    'network.middleware.admin_ip_restrict.AdminIPRestrictMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -204,12 +204,24 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
+        'rest_framework.throttling.ScopedRateThrottle',
     ],
     'DEFAULT_THROTTLE_RATES': {
         'anon': '60/minute',
         'user': '120/minute',
+        'checkout': '20/hour',
+        'account_export': '3/day',
     },
 }
+
+if not DEBUG:
+    REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = [
+        'rest_framework.renderers.JSONRenderer',
+    ]
+
+# Comma-separated IPs allowed to access /admin/ (empty = no extra restriction).
+_admin_ips = (os.environ.get("ADMIN_ALLOWED_IPS") or "").strip()
+ADMIN_ALLOWED_IPS = [ip.strip() for ip in _admin_ips.split(",") if ip.strip()]
 
 CSRF_TRUSTED_ORIGINS = [
     'https://suqsphere.com',
@@ -224,7 +236,18 @@ CSRF_TRUSTED_ORIGINS = [
     # Note: These values must include the scheme (http:// or https://)
 ]
 
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGINS = [
+    "https://suqsphere.com",
+    "https://www.suqsphere.com",
+]
+if DEBUG:
+    CORS_ALLOWED_ORIGINS += [
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8081",
+        "http://localhost:8081",
+    ]
 CORS_ALLOW_HEADERS = [
     'access-control-allow-origin', 
     'content-type', 
@@ -313,6 +336,11 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
+
+# Django admin: email OTP (second step after password). See network/admin_login_views.py
+ADMIN_LOGIN_OTP_DIGITS = int((os.environ.get("ADMIN_LOGIN_OTP_DIGITS") or "6").strip() or "6")
+ADMIN_LOGIN_OTP_TTL_SECONDS = int((os.environ.get("ADMIN_LOGIN_OTP_TTL_SECONDS") or "600").strip() or "600")
+ADMIN_LOGIN_OTP_RESEND_SECONDS = int((os.environ.get("ADMIN_LOGIN_OTP_RESEND_SECONDS") or "45").strip() or "45")
 
 # ============================================================
 # 🌍 INTERNATIONALIZATION
@@ -406,26 +434,55 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TIMEZONE = "Africa/Lagos"
 CELERY_ENABLE_UTC = True
 
-CELERY_BEAT_SCHEDULE = {
-    'send-ai-daily-notifications': {
-        'task': 'network.notifications.tasks.send_ai_motivation_notifications',  # Fixed: task name matches function name
-        'schedule': timedelta(seconds=20),  # Runs every 20 seconds for testing (change back to crontab(hour=9, minute=0) for daily at 9 AM)
-    },
-    "send_market_update_notifications": {
-        "task": "network.notifications.tasks.send_market_update_notifications",
-        "schedule": crontab(hour=12, minute=0),
-    },
-    "send_ramadan_reminder_10am": {
-        "task": "network.notifications.tasks.send_ramadan_reminder",
-        "schedule": crontab(hour=10, minute=0),
-        "kwargs": {"run_slot": "10am"},
-    },
-    "send_ramadan_reminder_9pm": {
-        "task": "network.notifications.tasks.send_ramadan_reminder",
-        "schedule": crontab(hour=21, minute=0),
-        "kwargs": {"run_slot": "9pm"},
-    },
-}
+# Community bot beat tasks disabled (set COMMUNITY_AUTOMATION_ENABLED=1 to re-enable).
+COMMUNITY_AUTOMATION_ENABLED = os.environ.get("COMMUNITY_AUTOMATION_ENABLED", "false").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+
+CELERY_BEAT_SCHEDULE = {}
+if COMMUNITY_AUTOMATION_ENABLED:
+    CELERY_BEAT_SCHEDULE.update(
+        {
+            "community-publish-due": {
+                "task": "network.community.tasks.publish_due_community_posts_periodic",
+                "schedule": crontab(minute="*/15"),
+            },
+            "community-ensure-daily": {
+                "task": "network.community.tasks.ensure_community_automation_daily",
+                "schedule": crontab(hour=5, minute=30),
+            },
+            "community-celery-healthcheck": {
+                "task": "network.community.tasks.celery_community_healthcheck",
+                "schedule": crontab(hour=6, minute=0),
+            },
+        }
+    )
+
+# Max posts queued per 15-minute beat tick (protects EC2).
+COMMUNITY_MAX_QUEUE_PER_RUN = int(os.environ.get("COMMUNITY_MAX_QUEUE_PER_RUN", "25"))
+# Set true to schedule another 400 posts after the current batch is fully published.
+COMMUNITY_AUTO_RESCHEDULE = os.environ.get("COMMUNITY_AUTO_RESCHEDULE", "false").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+# Uneven social graph per bot (friends ≠ following ≠ followers; varies per account).
+COMMUNITY_BOT_FRIENDS_MIN = int(os.environ.get("COMMUNITY_BOT_FRIENDS_MIN", "380"))
+COMMUNITY_BOT_FRIENDS_MAX = int(os.environ.get("COMMUNITY_BOT_FRIENDS_MAX", "890"))
+COMMUNITY_BOT_EXTRA_FOLLOWING_MIN = int(os.environ.get("COMMUNITY_BOT_EXTRA_FOLLOWING_MIN", "22"))
+COMMUNITY_BOT_EXTRA_FOLLOWING_MAX = int(os.environ.get("COMMUNITY_BOT_EXTRA_FOLLOWING_MAX", "248"))
+COMMUNITY_BOT_EXTRA_FOLLOWERS_MIN = int(os.environ.get("COMMUNITY_BOT_EXTRA_FOLLOWERS_MIN", "17"))
+COMMUNITY_BOT_EXTRA_FOLLOWERS_MAX = int(os.environ.get("COMMUNITY_BOT_EXTRA_FOLLOWERS_MAX", "262"))
+COMMUNITY_BOT_SOCIAL_MIN_GAP = int(os.environ.get("COMMUNITY_BOT_SOCIAL_MIN_GAP", "18"))
+
+# In-app notifications only for community posts (set true to also send FCM push).
+COMMUNITY_POST_SEND_PUSH = os.environ.get("COMMUNITY_POST_SEND_PUSH", "false").lower() in (
+    "1",
+    "true",
+    "yes",
+)
 
 # ============================================================
 # 🔌 Channels / WebSocket Layer (Production with Redis)

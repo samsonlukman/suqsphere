@@ -174,6 +174,14 @@ class CommentSerializer(serializers.ModelSerializer):
         # For update, message should be provided
         if self.instance is not None and 'message' in data and not data['message']:
             raise serializers.ValidationError({'message': 'This field cannot be empty.'})
+        if "message" in data and data["message"] is not None:
+            from network.utils.content_filter import validate_user_text
+            from network.utils.html_sanitize import sanitize_user_text
+
+            err = validate_user_text(data["message"])
+            if err:
+                raise serializers.ValidationError(err.get("detail", "Invalid content"))
+            data["message"] = sanitize_user_text(data["message"], max_length=10000)
         return data
 
     def get_likes_count(self, obj):
@@ -259,13 +267,15 @@ class PostSerializer(serializers.ModelSerializer):
         return obj.postShock.count()
 
     def get_total_reactions(self, obj):
-        return (
+        base = (
             obj.post_like.count() +
             obj.postSad.count() +
             obj.postLove.count() +
             obj.postHaha.count() +
             obj.postShock.count()
         )
+        boost = getattr(obj, "reaction_display_boost", 0) or 0
+        return base + boost
 
     def get_total_comments(self, obj):
         return obj.postComment.count()
@@ -487,7 +497,16 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
 
     def validate_email(self, value):
         if User.objects.filter(email=value).exists():
-            raise serializers.ValidationError("This email is already registered.")
+            raise serializers.ValidationError(
+                "Unable to complete registration with the details provided."
+            )
+        return value
+
+    def validate_username(self, value):
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError(
+                "Unable to complete registration with the details provided."
+            )
         return value
 
     def validate_wallet_dob(self, value):
@@ -580,7 +599,31 @@ class ProductSerializer(serializers.ModelSerializer):
     # Product rating fields
     average_rating = serializers.DecimalField(max_digits=3, decimal_places=2, read_only=True)
     total_reviews = serializers.IntegerField(read_only=True)
-    
+    is_suqsphere_shirt = serializers.SerializerMethodField()
+
+    def get_is_suqsphere_shirt(self, obj):
+        from network.suqsphere_shirt import is_suqsphere_shirt_product
+
+        return is_suqsphere_shirt_product(obj)
+
+    def _viewer_may_see_address(self, user, product):
+        if not user or not getattr(user, "is_authenticated", False):
+            return False
+        if getattr(user, "is_staff", False) or product.seller_id == user.id:
+            return True
+        from network.utils.purchase_verification import user_may_review_product
+
+        return user_may_review_product(user, product)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        if not self._viewer_may_see_address(user, instance):
+            for field in ("country", "city", "address_line1", "address_line2", "postal_code"):
+                data.pop(field, None)
+        return data
+
     class Meta:
         model = Product
         fields = [
@@ -591,6 +634,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'currency_id', 'category_id', # Writable fields for input
             'created_at', 'updated_at', 'weight',
             'average_rating', 'total_reviews', # Product rating fields
+            'is_suqsphere_shirt',
             # Address fields for Terminal Africa
             'country', 'city', 'address_line1', 'address_line2', 'postal_code',
         ]
@@ -642,7 +686,7 @@ class CartItemSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = CartItem
-        fields = ['id', 'product', 'quantity']
+        fields = ['id', 'product', 'quantity', 'shirt_size', 'shirt_color']
 
 class CartSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True)
@@ -731,7 +775,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = OrderItem
-        fields = ['id', 'product', 'quantity', 'price_at_purchase', 'seller_id']
+        fields = ['id', 'product', 'quantity', 'price_at_purchase', 'seller_id', 'shirt_size', 'shirt_color']
 
 
 class OrderSerializer(serializers.ModelSerializer):
@@ -784,10 +828,12 @@ class ReviewSerializer(serializers.ModelSerializer):
 
     def validate_comment(self, value):
         from network.utils.content_filter import validate_user_text
-        err = validate_user_text(value or '')
+        from network.utils.html_sanitize import sanitize_user_text
+
+        err = validate_user_text(value or "")
         if err:
-            raise serializers.ValidationError(err.get('detail', 'Invalid content'))
-        return value
+            raise serializers.ValidationError(err.get("detail", "Invalid content"))
+        return sanitize_user_text(value or "", max_length=500)
 
 class NotificationSerializer(serializers.ModelSerializer):
     sender_username = serializers.SerializerMethodField()
@@ -840,6 +886,8 @@ class GigSerializer(serializers.ModelSerializer):
     currency = CurrencySerializer(read_only=True)
     applications_count = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
+    funding_tx_ref = serializers.CharField(source="flutterwave_payment_ref", read_only=True)
+    funding_transaction_id = serializers.CharField(source="flutterwave_transaction_id", read_only=True)
     
     def get_status_display(self, obj):
         """Custom status display - show 'Completed' for completed_pending_admin"""
@@ -853,11 +901,50 @@ class GigSerializer(serializers.ModelSerializer):
             'id', 'listing_type', 'title', 'description', 'category', 'required_skills',
             'client', 'budget', 'currency', 'deadline', 'status', 'status_display',
             'selected_freelancer', 'escrow_amount', 'escrow_status',
-            'is_funded', 'funded_at', 'flutterwave_payment_ref', 'flutterwave_transaction_id', 'funded_amount',
+            'is_funded', 'funded_at', 'funding_tx_ref', 'funding_transaction_id', 'funded_amount',
             'applications_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['client', 'created_at', 'updated_at']
     
+    def get_applications_count(self, obj):
+        return obj.applications.count()
+
+
+class GigPublicSerializer(serializers.ModelSerializer):
+    """Marketplace listing without financial / payment identifiers."""
+
+    client = UserSerializer(read_only=True)
+    category = ServiceCategorySerializer(read_only=True)
+    currency = CurrencySerializer(read_only=True)
+    applications_count = serializers.SerializerMethodField()
+    status_display = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Gig
+        fields = [
+            "id",
+            "listing_type",
+            "title",
+            "description",
+            "category",
+            "required_skills",
+            "client",
+            "budget",
+            "currency",
+            "deadline",
+            "status",
+            "status_display",
+            "applications_count",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_status_display(self, obj):
+        if obj.status == "completed_pending_admin":
+            return "Completed"
+        return obj.get_status_display()
+
     def get_applications_count(self, obj):
         return obj.applications.count()
 
@@ -1392,7 +1479,7 @@ class DonationCreateSerializer(serializers.ModelSerializer):
         validated_data['consent_accepted_at'] = timezone.now()
         # Generate unique transaction reference
         import uuid
-        validated_data['flutterwave_tx_ref'] = f"CF_{uuid.uuid4().hex[:16]}"
+        validated_data['flutterwave_tx_ref'] = f"SQ_{uuid.uuid4().hex[:16]}"
         validated_data['status'] = 'pending'
         return super().create(validated_data)
 
@@ -1537,12 +1624,14 @@ class EscrowTransactionSerializer(serializers.ModelSerializer):
     freelancer = UserSerializer(read_only=True)
     currency = CurrencySerializer(read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
-    
+    payment_tx_ref = serializers.CharField(source='flutterwave_tx_ref', read_only=True)
+    payment_transaction_id = serializers.CharField(source='flutterwave_transaction_id', read_only=True)
+
     class Meta:
         model = EscrowTransaction
         fields = [
             'id', 'gig', 'client', 'freelancer', 'amount', 'currency',
-            'flutterwave_tx_ref', 'flutterwave_transaction_id',
+            'payment_tx_ref', 'payment_transaction_id',
             'status', 'status_display', 'released_at', 'refunded_at',
             'release_reason', 'created_at', 'updated_at'
         ]

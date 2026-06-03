@@ -3,9 +3,12 @@ import hmac
 import json
 import logging
 import uuid
+from decimal import Decimal
+from datetime import datetime, time
 
 from django.conf import settings
 from django.db.models import Q
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -31,12 +34,87 @@ from network.embedly_service import (
     wallet_status_for_user,
 )
 
-from network.models import EmbedlyPayoutTransfer, User
+from network.models import EmbedlyPayoutTransfer, User, WalletHistoryEvent
 
 logger = logging.getLogger(__name__)
 
 # Bump when legal text changes; client sends this on consent + provision.
 WALLET_TERMS_VERSION = "2026-02-20"
+
+
+def _parse_date_range(request):
+    start_raw = (request.query_params.get("start_date") or "").strip()
+    end_raw = (request.query_params.get("end_date") or "").strip()
+    start_dt = None
+    end_dt = None
+    try:
+        if start_raw:
+            start_dt = timezone.make_aware(datetime.combine(datetime.strptime(start_raw, "%Y-%m-%d").date(), time.min))
+        if end_raw:
+            end_dt = timezone.make_aware(datetime.combine(datetime.strptime(end_raw, "%Y-%m-%d").date(), time.max))
+    except ValueError:
+        raise ValueError("Date format must be YYYY-MM-DD.")
+    if start_dt and end_dt and start_dt > end_dt:
+        raise ValueError("start_date cannot be after end_date.")
+    return start_dt, end_dt
+
+
+def _history_rows(qs):
+    rows = []
+    for e in qs:
+        rows.append(
+            {
+                "id": e.id,
+                "direction": e.direction,
+                "amount": str(e.amount),
+                "currency": e.currency,
+                "source": e.source,
+                "reference": e.reference,
+                "note": e.note,
+                "metadata": e.metadata if isinstance(e.metadata, dict) else {},
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+            }
+        )
+    return rows
+
+
+def _map_embedly_history_rows(payload_rows):
+    out = []
+    for idx, r in enumerate(payload_rows or []):
+        if not isinstance(r, dict):
+            continue
+        indicator = str(r.get("debitCreditIndicator") or "").strip().upper()
+        direction = "debit" if indicator == "D" else "credit"
+        created_raw = r.get("dateCreated")
+        created_at = None
+        if isinstance(created_raw, str) and created_raw.strip():
+            s = created_raw.strip().replace("Z", "+00:00")
+            try:
+                dt = datetime.fromisoformat(s)
+                if timezone.is_naive(dt):
+                    dt = timezone.make_aware(dt)
+                created_at = dt.isoformat()
+            except ValueError:
+                created_at = created_raw
+        ref = str(r.get("transactionReference") or r.get("transactionId") or "")[:128]
+        out.append(
+            {
+                "id": f"embedly-{idx}-{ref or 'ref'}",
+                "direction": direction,
+                "amount": str(r.get("amount") if r.get("amount") is not None else ""),
+                "currency": "NGN",
+                "source": "embedly_wallet_history",
+                "reference": ref,
+                "note": (str(r.get("remarks") or "").strip() or "Wallet transaction"),
+                "metadata": {
+                    "embedly_id": r.get("id"),
+                    "account_number": r.get("accountNumber"),
+                    "balance": r.get("balance"),
+                },
+                "created_at": created_at,
+            }
+        )
+    return out
 
 
 def _org_hub_account_digits() -> str:
@@ -96,28 +174,11 @@ class EmbedlyWalletPrefillView(APIView):
         state_label = _state_display(u)
         country = (u.country or "Nigeria").strip()
         default_addr = ", ".join(x for x in [state_label, country] if x)
-        default_dob = (getattr(settings, "EMBEDLY_DEFAULT_DOB", None) or "1990-01-15T00:00:00").strip()
         return Response(
             {
                 "terms_version": WALLET_TERMS_VERSION,
                 "terms_accepted": bool(getattr(u, "embedly_wallet_terms_accepted_at", None)),
-                "merchant_dashboard_url": getattr(settings, "EMBEDLY_MERCHANT_DASHBOARD_URL", ""),
                 "nigerian_states": nigerian_states_for_api(),
-                "required_customer_fields": [
-                    "organizationId",
-                    "firstName",
-                    "lastName",
-                    "middleName",
-                    "emailAddress",
-                    "mobileNumber",
-                    "dob",
-                    "customerTypeId",
-                    "address",
-                    "city",
-                    "countryId",
-                    "alias",
-                ],
-                "required_wallet_fields": ["customerId", "currencyId", "name"],
                 "suggested": {
                     "firstName": (u.first_name or "").strip(),
                     "middleName": "NMN",
@@ -125,11 +186,13 @@ class EmbedlyWalletPrefillView(APIView):
                     "emailAddress": (u.email or "").strip(),
                     "mobileNumber": (u.phone_number or "").strip(),
                     "city": (getattr(u, "state", None) or "").strip(),
-                    "address": default_addr or f"Lagos, {country}",
-                    "dob": default_dob[:32],
                     "walletName": (u.username or "").strip(),
                 },
-                "wallet": wallet_status_for_user(u),
+                "wallet": {
+                    "provisioned": bool(u.embedly_wallet_id),
+                    "virtual_account_number": u.embedly_virtual_account_number,
+                    "virtual_bank_name": u.embedly_virtual_bank_name,
+                },
             }
         )
 
@@ -262,6 +325,149 @@ class EmbedlyWalletPayoutUsersView(APIView):
                 }
             )
         return Response({"users": users})
+
+
+class EmbedlyWalletHistoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        direction = (request.query_params.get("direction") or "all").strip().lower()
+        if direction not in ("all", "credit", "debit"):
+            return Response({"detail": "direction must be one of: all, credit, debit."}, status=400)
+        try:
+            start_dt, end_dt = _parse_date_range(request)
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=400)
+
+        account_number = (request.user.embedly_virtual_account_number or "").strip()
+        rows = []
+        if len("".join(c for c in account_number if c.isdigit())) == 10:
+            try:
+                effective_start = start_dt or timezone.make_aware(datetime(2020, 1, 1, 0, 0, 0))
+                effective_end = end_dt or timezone.now()
+                partner = EmbedlyClient().get_wallet_history_by_account(
+                    account_number=account_number,
+                    from_dt=effective_start,
+                    to_dt=effective_end,
+                    page_number=1,
+                    page_size=100,
+                )
+                payload_rows = ((partner.get("data") or {}).get("walletHistories") or []) if isinstance(partner, dict) else []
+                rows = _map_embedly_history_rows(payload_rows)
+            except EmbedlyAPIError as e:
+                rows = []
+                logger.warning("Embedly wallet history failed for user_id=%s: %s", request.user.pk, e)
+        if not rows:
+            qs = WalletHistoryEvent.objects.filter(user=request.user).order_by("-created_at", "-id")
+            if direction != "all":
+                qs = qs.filter(direction=direction)
+            if start_dt:
+                qs = qs.filter(created_at__gte=start_dt)
+            if end_dt:
+                qs = qs.filter(created_at__lte=end_dt)
+            qs = qs[:500]
+            rows = _history_rows(qs)
+        else:
+            if direction != "all":
+                rows = [r for r in rows if r.get("direction") == direction]
+            if start_dt or end_dt:
+                clipped = []
+                for r in rows:
+                    c = r.get("created_at")
+                    if not c:
+                        continue
+                    try:
+                        dt = datetime.fromisoformat(str(c).replace("Z", "+00:00"))
+                        if timezone.is_naive(dt):
+                            dt = timezone.make_aware(dt)
+                    except ValueError:
+                        continue
+                    if start_dt and dt < start_dt:
+                        continue
+                    if end_dt and dt > end_dt:
+                        continue
+                    clipped.append(r)
+                rows = clipped
+        if (request.query_params.get("format") or "").strip().lower() == "csv":
+            lines = ["date,direction,amount,currency,source,reference,note"]
+            for r in rows:
+                note = (r["note"] or "").replace('"', '""')
+                lines.append(
+                    f'{r["created_at"] or ""},{r["direction"]},{r["amount"]},{r["currency"]},'
+                    f'{r["source"]},{r["reference"]},"{note}"'
+                )
+            content = "\n".join(lines)
+            resp = HttpResponse(content, content_type="text/csv; charset=utf-8")
+            resp["Content-Disposition"] = 'attachment; filename="wallet-history.csv"'
+            return resp
+        return Response({"count": len(rows), "results": rows})
+
+
+class EmbedlyWalletOperatorHistoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not user_can_embedly_wallet_payout(request.user):
+            return Response({"detail": "Forbidden."}, status=403)
+        q = (request.query_params.get("q") or "").strip()
+        account_number = "".join(c for c in str(request.query_params.get("account_number") or "") if c.isdigit())
+        user_id_raw = (request.query_params.get("user_id") or "").strip()
+
+        users_base_qs = User.objects.filter(embedly_wallet_id__isnull=False).exclude(embedly_wallet_id="")
+        if q:
+            users_base_qs = users_base_qs.filter(
+                Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(username__icontains=q)
+            )
+        if account_number:
+            users_base_qs = users_base_qs.filter(embedly_virtual_account_number__icontains=account_number)
+
+        selected_user = None
+        if user_id_raw:
+            try:
+                selected_user = users_base_qs.filter(pk=int(user_id_raw)).first()
+            except ValueError:
+                return Response({"detail": "user_id must be an integer."}, status=400)
+        users_qs = users_base_qs.order_by("-id")[:100]
+        if selected_user is None and users_qs:
+            selected_user = users_qs[0]
+
+        events_qs = WalletHistoryEvent.objects.none()
+        history_rows = []
+        if selected_user:
+            account_number = (selected_user.embedly_virtual_account_number or "").strip()
+            if len("".join(c for c in account_number if c.isdigit())) == 10:
+                try:
+                    partner = EmbedlyClient().get_wallet_history_by_account(
+                        account_number=account_number,
+                        from_dt=timezone.make_aware(datetime(2020, 1, 1, 0, 0, 0)),
+                        to_dt=timezone.now(),
+                        page_number=1,
+                        page_size=100,
+                    )
+                    payload_rows = ((partner.get("data") or {}).get("walletHistories") or []) if isinstance(partner, dict) else []
+                    history_rows = _map_embedly_history_rows(payload_rows)
+                except EmbedlyAPIError:
+                    history_rows = []
+            if not history_rows:
+                events_qs = WalletHistoryEvent.objects.filter(user=selected_user).order_by("-created_at", "-id")[:500]
+                history_rows = _history_rows(events_qs)
+        users_out = [
+            {
+                "id": u.id,
+                "username": u.username,
+                "first_name": u.first_name or "",
+                "last_name": u.last_name or "",
+                "account_number": u.embedly_virtual_account_number or "",
+            }
+            for u in users_qs
+        ]
+        return Response(
+            {
+                "users": users_out,
+                "selected_user_id": selected_user.id if selected_user else None,
+                "history": history_rows,
+            }
+        )
 
 
 class EmbedlyWalletOperatorBanksView(APIView):
@@ -716,6 +922,22 @@ class EmbedlyPayoutWebhookView(APIView):
             update_fields = ["raw_webhook_payload", "webhook_received_at", "status", "updated_at"]
             if ok:
                 obj.status = EmbedlyPayoutTransfer.Status.SUCCESS
+                WalletHistoryEvent.objects.get_or_create(
+                    user=obj.target_user,
+                    direction=WalletHistoryEvent.Direction.DEBIT,
+                    reference=(obj.embedly_transaction_reference or obj.customer_transaction_reference or "")[:128],
+                    source="operator_interbank_payout",
+                    defaults={
+                        "amount": (Decimal(obj.amount_kobo or 0) / Decimal("100")).quantize(Decimal("0.01")),
+                        "currency": "NGN",
+                        "note": "Operator interbank payout",
+                        "metadata": {
+                            "transfer_id": obj.id,
+                            "destination_bank_code": obj.destination_bank_code,
+                            "destination_account_number": obj.destination_account_number,
+                        },
+                    },
+                )
             elif bad:
                 obj.status = EmbedlyPayoutTransfer.Status.FAILED
                 fail_msg = (

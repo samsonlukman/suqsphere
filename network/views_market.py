@@ -132,7 +132,7 @@ def closedDetails(request, id):
         "listing": product,
         "isListingInWatchList": isCart,
         "isOwner": isOwner,
-        "flutterwaveCurrencies": currencies,
+        "checkout_currencies": currencies,
         "allComments": allComments,
     })
 
@@ -224,7 +224,7 @@ def display_cart(request):
 
     context = {
         "cart_items": cart_items,
-        "flutterwaveCurrencies": currencies,
+        "checkout_currencies": currencies,
         "amount": amount,
     }
 

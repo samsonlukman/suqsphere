@@ -22,7 +22,8 @@ from network.api.assetlinks_views import assetlinks_json
 from network.api.apple_app_site_association_views import apple_app_site_association
 from network.api.app_ads_views import app_ads_txt
 from network.views import page_not_found
-from ileyaorders.views import WaitlistCreateAPIView, ileya2026_landing, lagos_rams_location
+from network.admin_login_views import admin_login
+from ileyaorders.views import WaitlistCreateAPIView, ileya2026_landing, ileya26_dev, lagos_rams_location
 
 handler404 = page_not_found
 
@@ -31,6 +32,7 @@ urlpatterns = [
     path("favicon.ico", RedirectView.as_view(url="/static/landing/favicon.png", permanent=True)),
     path("apple-touch-icon.png", RedirectView.as_view(url="/static/landing/apple-touch-icon.png", permanent=True)),
     path("site.webmanifest", RedirectView.as_view(url="/static/landing/site.webmanifest", permanent=True)),
+    path("admin/login/", admin_login, name="admin_login"),
     path("admin/", admin.site.urls),
     # Android App Links verification (must be before other includes)
     path('.well-known/assetlinks.json', assetlinks_json, name='assetlinks_json'),
@@ -44,6 +46,8 @@ urlpatterns = [
     path("ileya-order/", ileya2026_landing, name="ileya_order"),
     path("lagos-rams-location", lagos_rams_location, name="lagos_rams_location_noslash"),
     path("lagos-rams-location/", lagos_rams_location, name="lagos_rams_location"),
+    path("ileya26-dev", ileya26_dev, name="ileya26_dev_noslash"),
+    path("ileya26-dev/", ileya26_dev, name="ileya26_dev"),
     path("api/waitlist/", WaitlistCreateAPIView.as_view(), name="api_waitlist"),
     path("", include("network.urls")),
     path('', include('network.routing')),

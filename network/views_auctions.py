@@ -88,7 +88,7 @@ def closedDetails(request, id):
         "listing": listingData,
         "isListingInWatchList": isListingInWatchList,
         "isOwner": isOwner,
-        "flutterwaveCurrencies": currencies,
+        "checkout_currencies": currencies,
         "allComments": allComments,
     })
 

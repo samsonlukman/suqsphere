@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Deploy backend to production: sync network/ (models, API, migrations, templates, commands),
+# Deploy backend to production: sync network/, ileyaorders/, project4/urls.py,
 # then migrate, collectstatic, reload nginx, restart daphne.
 #
 # Usage:
 #   SSH_KEY=~/path/to/key.pem ./scripts/deploy-backend-changes.sh
 #   SSH_KEY=... SSH_HOST=ubuntu@suqsphere.com REMOTE_APP_DIR=/home/ubuntu/suqsphere ./scripts/deploy-backend-changes.sh
 #
-# Optional: also push project4 settings/urls (off by default — production may override settings locally):
+# Optional: also push project4/settings.py + celery.py (Celery beat / community tasks):
 #   DEPLOY_PROJECT4=1 SSH_KEY=... ./scripts/deploy-backend-changes.sh
+#
+# DEPLOY_PROJECT4=1 also restarts Celery (community automation is fully automatic via Beat).
 
 set -euo pipefail
 
@@ -17,6 +19,7 @@ SSH_HOST="${SSH_HOST:-ubuntu@suqsphere.com}"
 SSH_KEY="${SSH_KEY:-}"
 REMOTE_APP_DIR="${REMOTE_APP_DIR:-/home/ubuntu/suqsphere}"
 DEPLOY_PROJECT4="${DEPLOY_PROJECT4:-0}"
+COMMUNITY_SETUP="${COMMUNITY_SETUP:-0}"
 
 if [[ -z "$SSH_KEY" || ! -f "$SSH_KEY" ]]; then
   if [[ -f "$HOME/Downloads/Tamedo@697.pem" ]]; then
@@ -36,12 +39,19 @@ echo "--- Deploying from $BACKEND_ROOT → $SSH_HOST:$REMOTE_APP_DIR ---"
 echo "Syncing network/ ..."
 "${RSYNC_E[@]}" "$BACKEND_ROOT/network/" "$SSH_HOST:$REMOTE_APP_DIR/network/"
 
+echo "Syncing ileyaorders/ (landing, Lagos rams, ileya26-dev, waitlist API models) ..."
+"${RSYNC_E[@]}" "$BACKEND_ROOT/ileyaorders/" "$SSH_HOST:$REMOTE_APP_DIR/ileyaorders/"
+
+echo "Syncing project4/urls.py (root paths: ileya-order, lagos-rams-location, ileya26-dev, …) ..."
+scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
+  "$BACKEND_ROOT/project4/urls.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/urls.py"
+
 if [[ "$DEPLOY_PROJECT4" == "1" ]]; then
-  echo "Syncing project4/urls.py and project4/settings.py ..."
-  scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
-    "$BACKEND_ROOT/project4/urls.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/urls.py"
+  echo "Syncing project4/settings.py and project4/celery.py ..."
   scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
     "$BACKEND_ROOT/project4/settings.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/settings.py"
+  scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
+    "$BACKEND_ROOT/project4/celery.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/celery.py"
 fi
 
 echo "--- migrate · collectstatic · reload services ---"
@@ -54,6 +64,12 @@ python manage.py migrate --noinput
 python manage.py collectstatic --noinput
 sudo systemctl reload nginx
 sudo systemctl restart daphne
+if [[ "$DEPLOY_PROJECT4" == "1" ]]; then
+  python manage.py clear_celery_queues --purge --yes || true
+  sudo systemctl restart celery-worker celery-beat 2>/dev/null \
+    || sudo systemctl restart celery-worker.service celery-beat.service
+  echo "Celery restarted (community bot beat tasks disabled unless COMMUNITY_AUTOMATION_ENABLED=1)."
+fi
 echo "Done: migrations applied, static collected, nginx reloaded, daphne restarted."
 REMOTE
 

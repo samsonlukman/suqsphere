@@ -10,7 +10,6 @@ from django.utils import timezone
 from django.db.models import Q, Count, Sum, F
 from django.shortcuts import get_object_or_404
 from django.conf import settings
-import requests
 import json
 from decimal import Decimal
 import uuid
@@ -308,175 +307,35 @@ class DonationListView(ListAPIView):
 
 
 class DonationCreateView(CreateAPIView):
-    """Create donation and initialize Flutterwave payment"""
+    """Create donation — online card checkout is not available."""
     permission_classes = [IsAuthenticated]
     serializer_class = DonationCreateSerializer
-    
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        
-        campaign = serializer.validated_data['campaign']
-        amount = serializer.validated_data['amount']
-        
-        # Create donation record
-        donation = serializer.save()
-        
-        # Initialize Flutterwave payment
-        payment_data = self._initialize_flutterwave_payment(donation, campaign, amount)
-        
-        return Response({
-            'donation': DonationSerializer(donation, context={'request': request}).data,
-            'payment_init': payment_data
-        }, status=status.HTTP_201_CREATED)
-    
-    def _initialize_flutterwave_payment(self, donation, campaign, amount):
-        """Initialize Flutterwave payment"""
-        FLW_SECRET_KEY = getattr(settings, 'FLW_SECRET_KEY', '')
-        
-        if not FLW_SECRET_KEY:
-            return {'error': 'Payment gateway not configured'}
-        
-        # Get currency code
-        currency_code = campaign.currency.currencyName if campaign.currency else 'NGN'
-        
-        # Prepare payment data
-        payment_data = {
-            "tx_ref": donation.flutterwave_tx_ref,
-            "amount": str(amount),
-            "currency": currency_code,
-            "redirect_url": f"{settings.ALLOWED_HOSTS[0] if settings.ALLOWED_HOSTS else 'http://localhost:8000'}/api/crowdfunding/donations/{donation.id}/verify/",
-            "payment_options": "card,account,banktransfer",
-            "meta": {
-                "donation_id": donation.id,
-                "campaign_id": campaign.id,
-                "donor_id": donation.donor.id,
+        return Response(
+            {
+                "error": "Online donations are not available. Use supported payment options in the SuqSphere app.",
+                "code": "donations_unavailable",
             },
-            "customer": {
-                "email": donation.donor.email,
-                "name": donation.donor.get_full_name() or donation.donor.username,
-            },
-            "customizations": {
-                "title": f"Donation to {campaign.title}",
-                "description": f"Supporting {campaign.title}",
-            }
-        }
-        
-        # Call Flutterwave API
-        headers = {
-            'Authorization': f'Bearer {FLW_SECRET_KEY}',
-            'Content-Type': 'application/json'
-        }
-        
-        try:
-            response = requests.post(
-                'https://api.flutterwave.com/v3/payments',
-                headers=headers,
-                json=payment_data,
-                timeout=10
-            )
-            response.raise_for_status()
-            result = response.json()
-            
-            if result.get('status') == 'success':
-                return {
-                    'payment_link': result['data']['link'],
-                    'tx_ref': donation.flutterwave_tx_ref,
-                }
-            else:
-                return {'error': 'Failed to initialize payment'}
-        except Exception as e:
-            return {'error': str(e)}
+            status=status.HTTP_410_GONE,
+        )
 
 
 class DonationVerifyView(APIView):
-    """Verify Flutterwave payment via webhook or redirect"""
     permission_classes = [AllowAny]
-    
+
     def post(self, request, donation_id):
-        """Webhook endpoint for Flutterwave"""
-        donation = get_object_or_404(Donation, pk=donation_id)
-        
-        # Verify webhook signature (implement proper verification)
-        tx_ref = request.data.get('tx_ref')
-        transaction_id = request.data.get('transaction_id')
-        status_code = request.data.get('status')
-        
-        if tx_ref != donation.flutterwave_tx_ref:
-            return Response({'error': 'Invalid transaction reference'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Only process if still pending
-        if donation.status != 'pending':
-            return Response({'message': 'Donation already processed'}, status=status.HTTP_200_OK)
-        
-        # Verify with Flutterwave
-        verification_result = self._verify_flutterwave_payment(tx_ref)
-        
-        if verification_result.get('status') == 'success':
-            payment_data = verification_result.get('data', {})
-            
-            if payment_data.get('status') == 'successful' and payment_data.get('amount') >= donation.amount:
-                # Update donation
-                donation.status = 'confirmed'
-                donation.flutterwave_transaction_id = payment_data.get('id')
-                donation.confirmed_at = timezone.now()
-                donation.save()
-                
-                # Update campaign escrow
-                escrow = donation.campaign.escrow_balance
-                if escrow:
-                    escrow.update_balance()
-                
-                # Create notification for campaign creator
-                Notification.objects.create(
-                    recipient=donation.campaign.creator,
-                    sender=donation.donor,
-                    notification_type='campaign_donation',
-                    message=f"{'Anonymous' if donation.is_anonymous else donation.donor.username} donated {donation.amount} to your campaign",
-                    url=f"/campaigns/{donation.campaign.id}/",
-                    metadata={
-                        'campaign_id': donation.campaign.id,
-                        'donation_id': donation.id,
-                    }
-                )
-                
-                return Response({
-                    'message': 'Payment verified successfully',
-                    'donation': DonationSerializer(donation).data
-                }, status=status.HTTP_200_OK)
-        
-        # Payment failed
-        donation.status = 'failed'
-        donation.save()
-        
-        return Response({'error': 'Payment verification failed'}, status=status.HTTP_400_BAD_REQUEST)
-    
-    def _verify_flutterwave_payment(self, tx_ref):
-        """Verify payment with Flutterwave"""
-        FLW_SECRET_KEY = getattr(settings, 'FLW_SECRET_KEY', '')
-        
-        if not FLW_SECRET_KEY:
-            return {'status': 'error', 'message': 'Payment gateway not configured'}
-        
-        headers = {
-            'Authorization': f'Bearer {FLW_SECRET_KEY}',
-            'Content-Type': 'application/json'
-        }
-        
-        try:
-            response = requests.get(
-                f'https://api.flutterwave.com/v3/transactions/{tx_ref}/verify',
-                headers=headers,
-                timeout=10
-            )
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            return {'status': 'error', 'message': str(e)}
-    
+        return Response(
+            {
+                "message": "This callback URL is no longer used.",
+                "code": "donation_verify_unavailable",
+            },
+            status=status.HTTP_410_GONE,
+        )
+
     def get(self, request, donation_id):
-        """Handle redirect from Flutterwave"""
-        # Same logic as POST
         return self.post(request, donation_id)
 
 

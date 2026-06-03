@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.core.mail import send_mail
 
 from network.embedly_client import EmbedlyAPIError, EmbedlyClient
-from network.models import NIGERIAN_STATES, User
+from network.models import NIGERIAN_STATES, User, WalletHistoryEvent
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,16 @@ def _notify_wallet_credit_if_needed(user, available_balance: Any) -> None:
     updates: dict[str, Any] = {"embedly_last_available_balance": curr}
     credit_delta = curr - prev_dec
     if credit_delta > 0:
+        WalletHistoryEvent.objects.create(
+            user=user,
+            direction=WalletHistoryEvent.Direction.CREDIT,
+            amount=credit_delta.quantize(Decimal("0.01")),
+            currency="NGN",
+            source="wallet_balance_refresh",
+            reference="",
+            note="Wallet credited",
+            metadata={"previous_available": str(prev_dec), "current_available": str(curr)},
+        )
         recipients = list(getattr(settings, "EMBEDLY_WALLET_CREDIT_ALERT_EMAILS", []) or [])
         if recipients:
             subject = "Wallet credit alert"
@@ -900,6 +910,19 @@ def _account_name_from_virtual_account(va: Any) -> Optional[str]:
     return None
 
 
+def _public_wallet_error(user) -> str | None:
+    """Never expose internal env flag names or stack traces to clients."""
+    raw = (user.embedly_last_error or "").strip()
+    if not raw:
+        return None
+    lowered = raw.lower()
+    if "embedly_synthetic" in lowered or "staging sample" in lowered:
+        return "Wallet setup needs a valid Nigerian mobile number on your profile."
+    if len(raw) > 200:
+        return "Wallet setup could not be completed. Try again or contact support."
+    return raw[:200]
+
+
 def wallet_status_for_user(user) -> dict[str, Any]:
     """Read-only status for API (optionally refreshes balances from Embedly)."""
     terms_at = getattr(user, "embedly_wallet_terms_accepted_at", None)
@@ -913,7 +936,7 @@ def wallet_status_for_user(user) -> dict[str, Any]:
         "provisioned_at": user.embedly_wallet_provisioned_at.isoformat()
         if user.embedly_wallet_provisioned_at
         else None,
-        "last_error": (user.embedly_last_error or "").strip() or None,
+        "last_error": _public_wallet_error(user),
         "registered_with_email": (user.embedly_registered_email or "").strip() or None,
         "registered_with_phone": (user.embedly_registered_phone or "").strip() or None,
         "terms_accepted": bool(terms_at),
@@ -993,10 +1016,10 @@ def _org_hub_account_digits() -> str:
 
 def list_organization_wallets_for_operator(*, search: str = "", limit: int = 80, exclude_hub: bool = True) -> list[dict[str, Any]]:
     """
-    SuqSphere users with an Embedly virtual account, enriched with live balances from Embedly.
+    SuqSphere users with an Embedly virtual account for operator pickers.
 
-    When ``exclude_hub`` and ``EMBEDLY_ORGAN_HUB_ACCOUNT_NUMBER`` are set, omits the hub VA from the list
-    (so it is not offered as a wallet-to-wallet **from** account). Bounded by ``limit``.
+    Fast path: uses DB-backed wallet/account fields only (no per-row live Embedly API calls),
+    so the wallet-to-wallet list opens quickly for operators.
     """
     if not embedly_configured():
         return []
@@ -1024,14 +1047,11 @@ def list_organization_wallets_for_operator(*, search: str = "", limit: int = 80,
 
     out: list[dict[str, Any]] = []
     for u in qs:
-        st = wallet_status_for_user(u)
-        va = st.get("virtual_account") if isinstance(st.get("virtual_account"), dict) else {}
-        acct = (va.get("account_number") or u.embedly_virtual_account_number or "").strip()
+        acct = (u.embedly_virtual_account_number or "").strip()
         if not acct:
             continue
         if len(hub) == 10 and acct == hub:
             continue
-        bal = st.get("balances") if isinstance(st.get("balances"), dict) else {}
         out.append(
             {
                 "user_id": u.pk,
@@ -1041,8 +1061,9 @@ def list_organization_wallets_for_operator(*, search: str = "", limit: int = 80,
                 "wallet_id": u.embedly_wallet_id or None,
                 "customer_id": u.embedly_customer_id or None,
                 "account_number": acct,
-                "available_balance": bal.get("available"),
-                "ledger_balance": bal.get("ledger"),
+                # Keep balances optional in picker response; use last observed DB value for quick display.
+                "available_balance": getattr(u, "embedly_last_available_balance", None),
+                "ledger_balance": None,
             }
         )
     return out

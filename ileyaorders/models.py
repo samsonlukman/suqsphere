@@ -69,6 +69,13 @@ class LagosRamsLocationLead(models.Model):
         FESTAC = "Festac", "Festac"
         BADAGRY_IJANIKI = "Badagry(Ijaniki)", "Badagry(Ijaniki)"
         ABULE_EGBA = "Abule Egba", "Abule Egba"
+        IKORODU = "Ikorodu", "Ikorodu"
+        LASU = "Lasu", "Lasu"
+        OJO = "Ojo", "Ojo"
+        IDIMU = "Idimu", "Idimu"
+        OKOTA_ISOLO = "Okota-Isolo", "Okota-Isolo"
+        SURULERE = "Surulere", "Surulere"
+        TOLL_GATE_BEFORE_SANGO = "Toll Gate Before Sango", "Toll Gate Before Sango"
 
     full_name = models.CharField(max_length=200)
     phone_number = models.CharField(max_length=32)
@@ -82,3 +89,60 @@ class LagosRamsLocationLead(models.Model):
 
     def __str__(self):
         return f"{self.full_name} — {self.area}"
+
+
+class Ileya26AccessCode(models.Model):
+    """SUQ-####### access codes for /ileya26-dev (pool of 100; unused = not yet claimed)."""
+
+    code = models.CharField(max_length=16, unique=True, db_index=True)
+    claimed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        ordering = ["code"]
+        verbose_name = "Ileya26 dev access code"
+        verbose_name_plural = "Ileya26 dev access codes"
+
+    def __str__(self):
+        return self.code
+
+    @property
+    def is_unused(self) -> bool:
+        return self.claimed_at is None
+
+
+class Ileya26DevRegistration(models.Model):
+    """Registration tied to a single access code (create on first save; update afterwards)."""
+
+    class Location(models.TextChoices):
+        ILORIN = "Ilorin", "Ilorin"
+        OFFA = "Offa", "Offa"
+        IBADAN = "Ibadan", "Ibadan"
+        OSOGBO = "Osogbo", "Osogbo"
+        ABEOKUTA = "Abeokuta", "Abeokuta"
+        LAGOS = "Lagos", "Lagos"
+
+    access_code = models.OneToOneField(
+        Ileya26AccessCode,
+        on_delete=models.CASCADE,
+        related_name="registration",
+    )
+    full_name = models.CharField(max_length=200)
+    location = models.CharField(max_length=32, choices=Location.choices)
+    orders = models.TextField(blank=True, default="")
+    livestock_tags = models.TextField(
+        blank=True,
+        default="",
+        help_text="Ram, goat, cow tag(s) or identifiers",
+    )
+    phone_number = models.CharField(max_length=32)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        verbose_name = "Ileya26 dev registration"
+        verbose_name_plural = "Ileya26 dev registrations"
+
+    def __str__(self):
+        return f"{self.full_name} ({self.access_code.code})"
+

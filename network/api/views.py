@@ -217,7 +217,8 @@ class GlobalSearchAPIView(APIView):
     API view for global search across users and posts based on a query string.
     Endpoint: /api/search/?q=<query>
     """
-    
+    permission_classes = [IsAuthenticated]
+
     def get(self, request, *args, **kwargs):
         query = request.query_params.get('q', None)
         
@@ -533,6 +534,13 @@ class CreatePostAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+            from network.utils.upload_validation import validate_uploaded_image
+
+            for image in post_images:
+                img_err = validate_uploaded_image(image)
+                if img_err:
+                    return Response({"error": img_err}, status=status.HTTP_400_BAD_REQUEST)
+
             # 📝 Create Post
             post = Post.objects.create(
                 postContent=post_content,
@@ -649,7 +657,7 @@ class CommentListCreateView(ListCreateAPIView):
     pagination_class = None
     filter_backends = [OrderingFilter]
     ordering = ['timestamp']
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         """
@@ -1066,6 +1074,12 @@ def get_users_by_ids(request):
         user_ids = [int(id_str) for id_str in ids_param.split(',') if id_str.strip()]
     except ValueError:
         return Response({"error": "Invalid ID format. Must be comma-separated integers."}, status=status.HTTP_400_BAD_REQUEST)
+
+    if len(user_ids) > 20:
+        return Response(
+            {"error": "At most 20 user IDs per request."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     users = User.objects.filter(id__in=user_ids)
     serializer = UserSerializer(users, many=True)
@@ -1793,11 +1807,13 @@ class ConversationView(APIView):
         if conversation.status != 'accepted':
             # If current user is not the requester, they can't view messages yet
             if conversation.requested_by != request.user:
-                return Response({
-                    'error': 'This conversation is pending approval',
-                    'conversation_id': conversation.id,
-                    'status': conversation.status
-                }, status=status.HTTP_403_FORBIDDEN)
+                return Response(
+                    {
+                        "error": "This conversation is pending approval",
+                        "status": conversation.status,
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
         
         messages_queryset = Message.objects.filter(conversation=conversation).order_by('-timestamp')
         
@@ -2131,7 +2147,14 @@ class RegisterAPIView(generics.CreateAPIView):
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            return Response(
+                {
+                    "message": "Unable to complete registration with the details provided.",
+                    "errors": {"non_field_errors": ["Check your details and try again."]},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         user = self.perform_create(serializer)
         headers = self.get_success_headers(serializer.data)
         return Response(
@@ -2206,12 +2229,17 @@ class LoginView(ObtainAuthToken):
                 and user_lookup.check_password(password)
                 and not user_lookup.is_active
             ):
+                if user_lookup.last_login:
+                    return Response(
+                        {
+                            "detail": "Your account is on a break. Use Reactivate account on the login screen to return.",
+                            "code": "account_paused",
+                        },
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
                 return Response(
-                    {
-                        'detail': 'Your account is on a break. Use Reactivate account on the login screen to return.',
-                        'code': 'account_paused',
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
+                    {"detail": "Invalid credentials."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
         if login_value and '@' in login_value:
             try:
@@ -2220,7 +2248,13 @@ class LoginView(ObtainAuthToken):
             except User.DoesNotExist:
                 pass  # Let the serializer fail with invalid credentials
         serializer = self.serializer_class(data=data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except Exception:
+            return Response(
+                {"detail": "Invalid credentials."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         user = serializer.validated_data['user']
 
         login(request, user)

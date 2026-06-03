@@ -6,6 +6,7 @@ import io
 import json
 import zipfile
 from django.conf import settings
+from django.core.cache import cache
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from django.http import HttpResponse
 from django.contrib.auth import get_user_model, login, logout
@@ -20,41 +21,60 @@ from rest_framework.authtoken.models import Token
 from network.models import Comment, DeviceToken, Post, Reel, ReelComment
 from network.api.serializers import UserSerializer
 from network.embedly_operator import augment_user_api_dict
+from network.utils.export_tokens import (
+    EXPORT_TTL_SECONDS,
+    mint_export_download_token,
+    resolve_export_download_token,
+)
 
 User = get_user_model()
 
-# Short-lived signed token so the mobile app can open the ZIP URL in the system browser
-# (browsers cannot send the app's Authorization header).
-EXPORT_ZIP_BROWSER_TOKEN_SALT = "suqsphere.account-export-zip"
-EXPORT_ZIP_BROWSER_TOKEN_MAX_AGE = 600
+EXPORT_RATE_CACHE_PREFIX = "acct_export_rate:"
+EXPORT_MAX_PER_DAY = 3
 
 
-def _resolve_user_for_zip_export(request):
-    if getattr(request.user, "is_authenticated", False):
-        return request.user
-    raw = request.GET.get("t") or request.GET.get("token")
-    if not raw:
-        return None
-    try:
-        signer = TimestampSigner(salt=EXPORT_ZIP_BROWSER_TOKEN_SALT)
-        uid = int(signer.unsign(raw, max_age=EXPORT_ZIP_BROWSER_TOKEN_MAX_AGE))
-        return User.objects.get(pk=uid)
-    except (BadSignature, SignatureExpired, ValueError, User.DoesNotExist):
-        return None
+def _export_rate_ok(user_id: int) -> bool:
+    key = f"{EXPORT_RATE_CACHE_PREFIX}{user_id}"
+    count = cache.get(key, 0)
+    return count < EXPORT_MAX_PER_DAY
+
+
+def _record_export(user_id: int) -> None:
+    key = f"{EXPORT_RATE_CACHE_PREFIX}{user_id}"
+    count = cache.get(key, 0)
+    cache.set(key, count + 1, 60 * 60 * 24)
+
+
+def _verify_export_password(user, password: str) -> bool:
+    if not password:
+        return False
+    return user.check_password(password)
 
 
 class AccountExportZipBrowserTokenView(APIView):
-    """Mint a short-lived token for GET /api/account/export-zip/?t=... in an external browser."""
+    """Mint a short-lived opaque token for browser ZIP download (requires password re-check)."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "account_export"
 
     def post(self, request):
-        signer = TimestampSigner(salt=EXPORT_ZIP_BROWSER_TOKEN_SALT)
-        token = signer.sign(str(request.user.pk))
+        password = (request.data.get("password") or "").strip()
+        if not _verify_export_password(request.user, password):
+            return Response(
+                {"detail": "Password confirmation required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not _export_rate_ok(request.user.pk):
+            return Response(
+                {"detail": "Export limit reached. Try again tomorrow."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        token = mint_export_download_token(request.user, request)
+        _record_export(request.user.pk)
         return Response(
             {
                 "token": token,
-                "expires_in_seconds": EXPORT_ZIP_BROWSER_TOKEN_MAX_AGE,
+                "expires_in_seconds": EXPORT_TTL_SECONDS,
             }
         )
 
@@ -136,10 +156,23 @@ class AccountDataExportZipView(APIView):
     """
 
     permission_classes = [AllowAny]
+    throttle_scope = "account_export"
 
     def get(self, request):
-        user = _resolve_user_for_zip_export(request)
-        if user is None:
+        raw = request.GET.get("t") or request.GET.get("token")
+        if raw:
+            user = resolve_export_download_token(raw, request)
+            if user is None:
+                return HttpResponse("Unauthorized", status=401, content_type="text/plain")
+        elif getattr(request.user, "is_authenticated", False):
+            password = (request.GET.get("password") or "").strip()
+            if not _verify_export_password(request.user, password):
+                return HttpResponse("Unauthorized", status=401, content_type="text/plain")
+            if not _export_rate_ok(request.user.pk):
+                return HttpResponse("Too many requests", status=429, content_type="text/plain")
+            user = request.user
+            _record_export(user.pk)
+        else:
             return HttpResponse("Unauthorized", status=401, content_type="text/plain")
 
         # Build the same structured payload as JSON export.

@@ -2,7 +2,9 @@
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.shortcuts import render, get_object_or_404, redirect
 from decimal import ROUND_HALF_UP, Decimal
@@ -18,12 +20,8 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
 from rest_framework import generics
 from network.notifications.service import NotificationService
-import requests
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
 from django.conf import settings
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
 from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication
 from .authentication import LenientTokenAuthentication
@@ -32,6 +30,14 @@ from network.cart_utils import (
     compute_cart_pricing,
     group_cart_items_by_state,
 )
+from network.suqsphere_shirt import (
+    ALLOWED_SHIRT_COLORS,
+    ALLOWED_SHIRT_SIZES,
+    is_suqsphere_shirt_product,
+    normalize_shirt_color,
+    normalize_shirt_size,
+    suqsphere_shirt_cart_validation_error,
+)
 from network.embedly_client import EmbedlyAPIError, EmbedlyClient
 from network.embedly_service import _org_hub_account_digits, wallet_status_for_user
 import uuid
@@ -39,6 +45,65 @@ import uuid
 from django.db.models import Q
 from rest_framework import generics
 # Ensure Product, ProductSerializer are imported from their respective locations
+
+
+def _friendly_market_wallet_checkout_error(raw: str) -> str | None:
+    """
+    Embedly/partner APIs sometimes return a generic “payment method no longer available” style
+    message when the app or channel is outdated. Replace with copy that tells users to update.
+    """
+    if not raw or not isinstance(raw, str):
+        return None
+    low = raw.strip().lower()
+    if "no longer available" not in low:
+        return None
+    if (
+        "payment method" in low
+        or "suqsphere wallet" in low
+        or ("pay" in low and "wallet" in low)
+        or ("checkout" in low and "wallet" in low)
+    ):
+        return (
+            "Your SuqSphere app version does not support this checkout. "
+            "Update SuqSphere from the Play Store or App Store, then pay with your SuqSphere wallet at checkout."
+        )
+    return None
+
+
+# --- Legacy marketplace routes (still wired on some servers’ urls.py) -----------------
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def complete_checkout(request):
+    """Legacy card/Flutterwave completion path; market checkout is wallet-based now."""
+    return Response(
+        {"error": "This checkout path is no longer available."},
+        status=status.HTTP_410_GONE,
+    )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def initialize_payment(request):
+    """Legacy card payment init; removed in favour of wallet checkout."""
+    return Response(
+        {"error": "This payment option is no longer available."},
+        status=status.HTTP_410_GONE,
+    )
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def flutterwave_webhook(request):
+    """Acknowledge legacy webhooks so gateways stop retries; wallet checkout does not use this."""
+    secret = (getattr(settings, "FLW_SECRET_KEY", None) or "").strip()
+    if secret and "PLACEHOLDER" not in secret.upper():
+        verif = request.headers.get("verif-hash") or request.META.get("HTTP_VERIF_HASH")
+        if verif != secret:
+            return Response({"status": "unauthorized"}, status=status.HTTP_401_UNAUTHORIZED)
+    return Response(
+        {"status": "ignored"},
+        status=status.HTTP_200_OK,
+    )
 
 
 class CategoryListView(ListAPIView):
@@ -53,6 +118,7 @@ class ProductListView(generics.ListAPIView):
     # NOTE: Keep the base queryset clean for safety and performance
     queryset = Product.objects.filter(is_active=True, is_sold_out=False).order_by('-created_at')
     serializer_class = ProductSerializer
+    permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -291,11 +357,33 @@ class CartView(APIView):
 
         product_id = request.data.get('product_id')
         quantity = request.data.get('quantity', 1)
+        try:
+            quantity = int(quantity)
+        except (TypeError, ValueError):
+            quantity = 1
+        if quantity < 1:
+            return Response({'error': 'quantity must be at least 1'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             product = Product.objects.get(id=product_id, is_active=True, is_sold_out=False)
         except Product.DoesNotExist:
             return Response({'error': 'Product not found or unavailable'}, status=status.HTTP_404_NOT_FOUND)
+
+        size_norm = ""
+        color_norm = ""
+        if is_suqsphere_shirt_product(product):
+            size_norm = normalize_shirt_size(request.data.get("shirt_size"))
+            color_norm = normalize_shirt_color(request.data.get("shirt_color"))
+            if size_norm not in ALLOWED_SHIRT_SIZES:
+                return Response(
+                    {"error": "Choose a shirt size: L or XL."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if color_norm not in ALLOWED_SHIRT_COLORS:
+                return Response(
+                    {"error": "Choose a shirt color: Green, Yellow, or Brown."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         cart, created = Cart.objects.get_or_create(user=request.user)
         different_state_notice = None
@@ -304,7 +392,13 @@ class CartView(APIView):
                 'This item is from a different location. It will be processed as a separate order.'
             )
 
-        cart_item, item_created = CartItem.objects.get_or_create(cart=cart, product=product, defaults={'quantity': quantity})
+        cart_item, item_created = CartItem.objects.get_or_create(
+            cart=cart,
+            product=product,
+            shirt_size=size_norm,
+            shirt_color=color_norm,
+            defaults={"quantity": quantity},
+        )
 
         if not item_created:
             cart_item.quantity += quantity
@@ -316,29 +410,66 @@ class CartView(APIView):
         return Response(payload, status=status.HTTP_200_OK)
 
     def delete(self, request):
-        product_id = request.data.get('product_id')
-        try:
-            cart_item = CartItem.objects.get(cart__user=request.user, product_id=product_id)
-            cart_item.delete()
+        cart_item_id = request.data.get("cart_item_id")
+        product_id = request.data.get("product_id")
+        if cart_item_id is not None:
+            qs = CartItem.objects.filter(cart__user=request.user, pk=cart_item_id)
+            if not qs.exists():
+                return Response({'error': 'Item not found in cart'}, status=status.HTTP_404_NOT_FOUND)
+            qs.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
-        except CartItem.DoesNotExist:
-            return Response({'error': 'Item not found in cart'}, status=status.HTTP_404_NOT_FOUND)
+        if product_id is not None:
+            qs = CartItem.objects.filter(cart__user=request.user, product_id=product_id)
+            n = qs.count()
+            if n == 0:
+                return Response({'error': 'Item not found in cart'}, status=status.HTTP_404_NOT_FOUND)
+            if n > 1:
+                return Response(
+                    {
+                        'error': 'Multiple variants of this product are in your cart. '
+                        'Open the cart and remove the line using the remove button for that variant.'
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            qs.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response({'error': 'cart_item_id or product_id is required'}, status=status.HTTP_400_BAD_REQUEST)
         
 
 class CartItemUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, *args, **kwargs):
+        cart_item_id = request.data.get("cart_item_id")
+        product_id = request.data.get("product_id")
         try:
-            cart_item = CartItem.objects.get(
-                cart__user=request.user,
-                product__id=request.data.get('product_id')
-            )
+            if cart_item_id is not None:
+                cart_item = CartItem.objects.get(cart__user=request.user, pk=cart_item_id)
+            elif product_id is not None:
+                qs = CartItem.objects.filter(cart__user=request.user, product_id=product_id)
+                if qs.count() > 1:
+                    return Response(
+                        {
+                            'error': 'Multiple cart lines for this product. Open the cart and use quantity controls there, '
+                            'or pass cart_item_id from each line.'
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                cart_item = qs.get()
+            else:
+                return Response(
+                    {'error': 'cart_item_id or product_id is required'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         except CartItem.DoesNotExist:
             return Response({'error': 'Cart item not found'}, status=status.HTTP_404_NOT_FOUND)
 
         new_quantity = request.data.get('quantity')
-        if new_quantity is None or new_quantity < 1:
+        try:
+            new_quantity = int(new_quantity)
+        except (TypeError, ValueError):
+            return Response({'error': 'Quantity must be a number'}, status=status.HTTP_400_BAD_REQUEST)
+        if new_quantity < 1:
             return Response({'error': 'Quantity must be at least 1'}, status=status.HTTP_400_BAD_REQUEST)
 
         if new_quantity > cart_item.product.stock_quantity:
@@ -353,14 +484,25 @@ class CheckoutView(APIView):
     Handles the checkout process.
     """
     permission_classes = [IsAuthenticated]
+    throttle_scope = "checkout"
 
+    @transaction.atomic
     def post(self, request):
-        cart = request.user.cart
+        if not request.data:
+            return Response({"error": "Invalid request."}, status=status.HTTP_400_BAD_REQUEST)
+
+        from network.models import Cart
+
+        cart = Cart.objects.select_for_update().get(user=request.user)
         cart_items = list(
-            cart.items.select_related('product', 'product__seller', 'product__currency').all()
+            cart.items.select_related("product", "product__seller", "product__currency").all()
         )
         if not cart_items:
-            return Response({'error': 'Cart is empty'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Cart is empty"}, status=status.HTTP_400_BAD_REQUEST)
+
+        shirt_err = suqsphere_shirt_cart_validation_error(cart_items)
+        if shirt_err:
+            return Response({'error': shirt_err}, status=status.HTTP_400_BAD_REQUEST)
 
         pricing = compute_cart_pricing(request.user, cart_items)
         orders_created = []
@@ -381,6 +523,8 @@ class CheckoutView(APIView):
                     seller=item.product.seller,
                     quantity=item.quantity,
                     price_at_purchase=item.product.price,
+                    shirt_size=item.shirt_size or "",
+                    shirt_color=item.shirt_color or "",
                 )
 
                 seller = item.product.seller
@@ -484,21 +628,43 @@ class CreateCompletedPurchaseView(generics.CreateAPIView):
 class ReviewViewSet(viewsets.ModelViewSet):
     queryset = Review.objects.all()
     serializer_class = ReviewSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        # Filter reviews by product ID
         qs = self.queryset.filter(moderation_removed=False)
-        product_id = self.request.query_params.get('product_id')
+        product_id = self.request.query_params.get("product_id")
         if product_id:
             qs = qs.filter(product__id=product_id)
-        return filter_product_reviews_for_viewer(qs, self.request.user if self.request.user.is_authenticated else None)
+        return filter_product_reviews_for_viewer(qs, self.request.user)
 
     def perform_create(self, serializer):
-        # Set the author and product for the new review
-        product_id = self.request.data.get('product')
+        from django.db import IntegrityError
+        from network.utils.purchase_verification import user_may_review_product
+
+        product_id = self.request.data.get("product")
         product = Product.objects.get(id=product_id)
-        serializer.save(author=self.request.user, product=product)
+        if not user_may_review_product(self.request.user, product):
+            raise PermissionDenied(
+                "You can only review products you have purchased and received."
+            )
+        try:
+            serializer.save(author=self.request.user, product=product)
+        except IntegrityError:
+            from rest_framework.exceptions import ValidationError
+
+            raise ValidationError(
+                {"detail": "You have already reviewed this product."}
+            )
+
+    def perform_update(self, serializer):
+        if serializer.instance.author_id != self.request.user.id:
+            raise PermissionDenied("You can only edit your own reviews.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.author_id != self.request.user.id:
+            raise PermissionDenied("You can only delete your own reviews.")
+        instance.delete()
 
 
 class CurrencyListView(ListAPIView):
@@ -519,6 +685,10 @@ def manual_checkout(request):
             return Response({"error": "Your cart is empty."}, status=400)
 
         cart_items = list(cart_items_qs)
+        shirt_err = suqsphere_shirt_cart_validation_error(cart_items)
+        if shirt_err:
+            return Response({"error": shirt_err}, status=400)
+
         pricing = compute_cart_pricing(user, cart_items)
         batch_ts = timezone.now().strftime('%Y%m%d%H%M%S')
         batch_ref = f"MD-{user.id}-{batch_ts}"
@@ -550,6 +720,8 @@ def manual_checkout(request):
                     seller=item.product.seller,
                     quantity=item.quantity,
                     price_at_purchase=item.product.price,
+                    shirt_size=item.shirt_size or "",
+                    shirt_color=item.shirt_color or "",
                 )
 
             ManualDelivery.objects.create(
@@ -654,6 +826,10 @@ def market_wallet_checkout(request):
             return Response({"error": "Your cart is empty."}, status=400)
 
         cart_items = list(cart_items_qs)
+        shirt_err = suqsphere_shirt_cart_validation_error(cart_items)
+        if shirt_err:
+            return Response({"error": shirt_err}, status=400)
+
         pricing = compute_cart_pricing(user, cart_items)
         grand_total = pricing["grand_total"]
         if not isinstance(grand_total, Decimal):
@@ -730,10 +906,14 @@ def market_wallet_checkout(request):
             code = e.status_code or 502
             if code < 400:
                 code = 502
-            return Response(
-                {"error": str(e), "payload": e.payload if isinstance(e.payload, dict) else None},
-                status=code,
-            )
+            raw_msg = str(e)
+            friendly = _friendly_market_wallet_checkout_error(raw_msg)
+            err_payload = {"error": friendly or raw_msg}
+            if friendly:
+                err_payload["code"] = "app_update_required_for_checkout"
+            elif isinstance(e.payload, dict):
+                err_payload["payload"] = e.payload
+            return Response(err_payload, status=code)
 
         total_items = sum(item.quantity for item in cart_items)
         orders_payload = []
@@ -765,11 +945,18 @@ def market_wallet_checkout(request):
                     seller=item.product.seller,
                     quantity=item.quantity,
                     price_at_purchase=item.product.price,
+                    shirt_size=item.shirt_size or "",
+                    shirt_color=item.shirt_color or "",
                 )
                 line_total = (item.product.price or Decimal("0")) * Decimal(item.quantity)
+                ptitle = item.product.title if item.product else "—"
+                if is_suqsphere_shirt_product(item.product) and (
+                    (item.shirt_size or "").strip() or (item.shirt_color or "").strip()
+                ):
+                    ptitle = f"{ptitle} (Size {item.shirt_size or '—'}, Color {item.shirt_color or '—'})"
                 line_items.append(
                     {
-                        "product_title": item.product.title if item.product else "—",
+                        "product_title": ptitle,
                         "quantity": item.quantity,
                         "unit_price": str(item.product.price),
                         "line_total": str(line_total.quantize(Decimal("0.01"))),
@@ -799,6 +986,16 @@ def market_wallet_checkout(request):
             )
 
         CartItem.objects.filter(cart__user=user).delete()
+        WalletHistoryEvent.objects.create(
+            user=user,
+            direction=WalletHistoryEvent.Direction.DEBIT,
+            amount=grand_total,
+            currency="NGN",
+            source="market_wallet_checkout",
+            reference=tx_ref,
+            note=f"Marketplace checkout ({batch_ref})",
+            metadata={"batch_ref": batch_ref, "orders_count": len(orders_payload)},
+        )
 
         buyer_name = user.get_full_name() or user.username
         buyer_email = (user.email or "").strip() or ((data.get("buyer_email") or data.get("email") or "")[:254])
@@ -860,19 +1057,6 @@ def market_wallet_checkout(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
-def initialize_payment(request):
-    print("\n=== INITIALIZE PAYMENT (disabled) ===")
-    return Response(
-        {
-            "error": "This payment method is no longer available. Please pay with your SuqSphere wallet from checkout.",
-            "code": "flutterwave_disabled",
-        },
-        status=400,
-    )
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
 def mark_order_paid(request):
     """
     Manually mark an order as paid (e.g. after bank transfer or external payment).
@@ -896,120 +1080,6 @@ def mark_order_paid(request):
         order.transaction_id = str(request.data.get('transaction_id'))
     order.save(update_fields=['payment_status', 'status', 'transaction_id'])
     return Response({'detail': 'Order marked as paid.', 'order_id': order.id}, status=status.HTTP_200_OK)
-
-
-@csrf_exempt
-@require_http_methods(["POST"])
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def flutterwave_webhook(request):
-    """
-    Flutterwave server-to-server webhook (e.g. charge.completed).
-    Payload may include: event type, data.tx_ref, data.id, data.status.
-    Marks the order paid if status is successful and order exists for tx_ref.
-    Always returns 200 so Flutterwave does not retry.
-    """
-    try:
-        payload = request.data if isinstance(request.data, dict) else {}
-    except Exception:
-        payload = {}
-    event_type = payload.get("event") or payload.get("type") or ""
-    data = payload.get("data") or {}
-    tx_ref = data.get("tx_ref") or payload.get("tx_ref")
-    transaction_id = str(data.get("id") or data.get("transaction_id") or "")
-    status_val = (data.get("status") or "").lower()
-
-    if not tx_ref:
-        return Response({"status": "ignored", "message": "No tx_ref"}, status=status.HTTP_200_OK)
-
-    if event_type not in ("charge.completed", "completed") and status_val not in ("successful", "success"):
-        return Response({"status": "ignored", "message": "Not a successful payment event"}, status=status.HTTP_200_OK)
-
-    orders = list(Order.objects.filter(flutterwave_tx_ref=tx_ref).order_by("id"))
-    if not orders:
-        return Response({"status": "ignored", "message": "Order not found"}, status=status.HTTP_200_OK)
-
-    if all(o.payment_status == "Successful" for o in orders):
-        return Response({"status": "ok", "message": "Already paid"}, status=status.HTTP_200_OK)
-
-    if transaction_id:
-        verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-        headers = {"Authorization": f"Bearer {settings.FLW_SECRET_KEY}"}
-        try:
-            verify_resp = requests.get(verify_url, headers=headers, timeout=10)
-            verify_data = verify_resp.json()
-            if verify_data.get("status") != "success" or verify_data.get("data", {}).get("status") != "successful":
-                return Response({"status": "ignored", "message": "Verification failed"}, status=status.HTTP_200_OK)
-        except Exception:
-            return Response({"status": "ignored", "message": "Verification error"}, status=status.HTTP_200_OK)
-
-    for order in orders:
-        if order.payment_status == "Successful":
-            continue
-        order.transaction_id = transaction_id or order.transaction_id
-        order.payment_status = "Successful"
-        order.status = "Paid"
-        order.save(update_fields=["transaction_id", "payment_status", "status"])
-        try:
-            EmailService.send_payment_success_admin_notification(order)
-        except Exception:
-            pass
-    return Response(
-        {
-            "status": "ok",
-            "order_ids": [o.id for o in orders],
-            "order_id": orders[0].id if orders else None,
-        },
-        status=status.HTTP_200_OK,
-    )
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def complete_checkout(request):
-    import json
-    tx_ref = request.data.get('tx_ref')  # Flutterwave tx_ref generated in initialize_payment (Order.flutterwave_tx_ref)
-    transaction_id = request.data.get('transaction_id')  # Flutterwave transaction id for verification
-
-    # ✅ Verify payment with Flutterwave
-    headers = {'Authorization': f'Bearer {settings.FLW_SECRET_KEY}'}
-    if not transaction_id or not tx_ref:
-        return Response({'detail': 'transaction_id and tx_ref are required.'}, status=400)
-
-    verify_url = f"https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-    response = requests.get(verify_url, headers=headers)
-    data = response.json()
-
-    if data['status'] == 'success' and data['data']['status'] == 'successful':
-        # Ensure tx_ref matches
-        if data.get('data', {}).get('tx_ref') != tx_ref:
-            return Response({'detail': 'Payment verification tx_ref mismatch.'}, status=400)
-
-        orders = list(
-            Order.objects.filter(buyer=request.user, flutterwave_tx_ref=tx_ref).order_by('id')
-        )
-        if not orders:
-            return Response({'detail': 'Order not found for this tx_ref.'}, status=404)
-
-        for order in orders:
-            order.transaction_id = str(transaction_id)
-            order.payment_status = 'Successful'
-            order.status = 'Paid'
-            order.save(update_fields=['transaction_id', 'payment_status', 'status'])
-
-        try:
-            for order in orders:
-                EmailService.send_payment_success_admin_notification(order)
-        except Exception as e:
-            print("⚠️ Failed to send admin payment email (non-critical):", e)
-
-        return Response({
-            'detail': 'Payment verified. Order(s) marked paid.',
-            'order_ids': [o.id for o in orders],
-            'order_id': orders[0].id,
-        })
-    else:
-        return Response({'detail': 'Payment verification failed.'}, status=400)
 
 
 class SalesHistoryView(generics.ListAPIView):

@@ -1,4 +1,6 @@
 """REST API for community groups, group posts, comments, and reactions."""
+import random
+
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework.views import APIView
@@ -104,14 +106,21 @@ class MyGroupsListView(APIView):
         )
         created_list = list(created)
         joined_list = list(joined)
-        suggested_list = []
-        if not created_list and not joined_list:
-            suggested_list = list(
-                Group.objects.select_related('category', 'creator')
-                .prefetch_related('members')
-                .exclude(members=request.user)
-                .order_by('?')[:10]
-            )
+        # Discovery on the hub: groups the user is not a member of (same idea as group detail).
+        suggested_qs = (
+            Group.objects.select_related('category', 'creator')
+            .prefetch_related('members')
+            .exclude(members=request.user)
+        )
+        candidate_ids = list(suggested_qs.values_list('pk', flat=True))
+        pick_ids = random.sample(candidate_ids, min(10, len(candidate_ids))) if candidate_ids else []
+        suggested_list = list(
+            Group.objects.select_related('category', 'creator')
+            .prefetch_related('members')
+            .filter(pk__in=pick_ids)
+        )
+        order = {gid: i for i, gid in enumerate(pick_ids)}
+        suggested_list.sort(key=lambda g: order.get(g.pk, 0))
         ctx = {'request': request}
         return Response({
             'created': CommunityGroupListSerializer(created_list, many=True, context=ctx).data,
@@ -128,9 +137,33 @@ class GroupDetailAPIView(APIView):
             Group.objects.select_related('category', 'creator').prefetch_related('members'),
             pk=pk,
         )
-        data = CommunityGroupListSerializer(group, context={'request': request}).data
+        ctx = {'request': request}
+        # Use a plain dict so extra keys (suggested_groups) always serialize; older API clients ignore them.
+        data = dict(CommunityGroupListSerializer(group, context=ctx).data)
         data['creator_username'] = group.creator.username if group.creator else None
         data['creator_id'] = group.creator_id
+
+        # Other groups this user is not in (exclude current); random sample up to 10 for discovery.
+        suggested_qs = (
+            Group.objects.select_related('category', 'creator')
+            .prefetch_related('members')
+            .exclude(pk=pk)
+        )
+        if request.user.is_authenticated:
+            suggested_qs = suggested_qs.exclude(members=request.user)
+        candidate_ids = list(suggested_qs.values_list('pk', flat=True))
+        pick_ids = random.sample(candidate_ids, min(10, len(candidate_ids))) if candidate_ids else []
+        suggested_groups = list(
+            Group.objects.select_related('category', 'creator')
+            .prefetch_related('members')
+            .filter(pk__in=pick_ids)
+        )
+        # Preserve random order from pick_ids
+        order = {gid: i for i, gid in enumerate(pick_ids)}
+        suggested_groups.sort(key=lambda g: order.get(g.pk, 0))
+        data['suggested_groups'] = CommunityGroupListSerializer(
+            suggested_groups, many=True, context=ctx
+        ).data
         return Response(data)
 
 

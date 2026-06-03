@@ -78,7 +78,16 @@ def _product_image_url(product_id):
 
 class NotificationService:
     @staticmethod
-    def create(recipient, sender=None, notification_type='system', message='', metadata=None, push_extra=None, url=None):
+    def create(
+        recipient,
+        sender=None,
+        notification_type='system',
+        message='',
+        metadata=None,
+        push_extra=None,
+        url=None,
+        send_push=True,
+    ):
         """
         Create a notification and send a push to all recipient devices.
         url: optional deep-link path (e.g. "post/123"). If not set, built from metadata.
@@ -144,6 +153,9 @@ class NotificationService:
             push_title = metadata.get('push_title') or 'SuqSphere Market'
         else:
             push_title = f"New {notification_type.replace('_', ' ').title()}!"
+        if not send_push:
+            return notification
+
         print(f"📱 Sending push to {device_tokens.count()} device(s) for {recipient.username}")
         print(f"[Notification payload] title={push_title!r} message={message!r} data={data}")
         for dt in device_tokens:

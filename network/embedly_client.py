@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime
 from typing import Any, Optional
 
 import requests
@@ -362,3 +363,47 @@ class EmbedlyClient:
             msg = data.get("message") or json.dumps(data)
             raise EmbedlyAPIError(msg, status_code=resp.status_code or 400, payload=data)
         return data if isinstance(data, dict) else {"data": data}
+
+    def get_wallet_history_by_account(
+        self,
+        *,
+        account_number: str,
+        from_dt: Optional[datetime] = None,
+        to_dt: Optional[datetime] = None,
+        page_number: int = 1,
+        page_size: int = 100,
+    ) -> dict[str, Any]:
+        """
+        GET wallet history by account number and time range.
+        Docs: Embedly "Get Wallet History by Account Number".
+        """
+        acct = "".join(c for c in str(account_number or "") if c.isdigit())
+        if len(acct) != 10:
+            raise EmbedlyAPIError("account_number must be exactly 10 digits", status_code=400)
+        # Wallet history MUST use production host (ignore staging / custom host for this endpoint).
+        base = f"{PRODUCTION_HOST}/api/v1/wallets/account-number/history"
+        q = [f"AccountNumber={acct}", f"PageNumber={max(1, int(page_number))}", f"PageSize={max(1, int(page_size))}"]
+        # Partner currently validates date-only format: yyyy-MM-dd (despite some docs showing date-time).
+        if from_dt is None or to_dt is None:
+            raise EmbedlyAPIError("From and To are required for wallet history.", status_code=400)
+        q.append(f"From={from_dt.strftime('%Y-%m-%d')}")
+        q.append(f"To={to_dt.strftime('%Y-%m-%d')}")
+        url = f"{base}?{'&'.join(q)}"
+        resp = self._request("GET", url)
+        data = self._json_or_text(resp)
+        if resp.status_code >= 400:
+            raise EmbedlyAPIError(
+                f"wallet history HTTP {resp.status_code}: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if not isinstance(data, dict):
+            raise EmbedlyAPIError(
+                f"wallet history unexpected body: {data!r}",
+                status_code=resp.status_code,
+                payload=data,
+            )
+        if data.get("success") is False:
+            msg = data.get("message") or json.dumps(data)
+            raise EmbedlyAPIError(msg, status_code=resp.status_code or 400, payload=data)
+        return data

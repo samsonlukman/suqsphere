@@ -1,4 +1,7 @@
+import secrets
+
 from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
 from django.utils import timezone
 
@@ -86,6 +89,48 @@ class User(AbstractUser):
     embedly_last_credit_notified_at = models.DateTimeField(null=True, blank=True)
 
 
+class AdminLoginChallenge(models.Model):
+    """
+    Short-lived email OTP for Django admin login (step 2 after password).
+    Stored in DB so it works with multiple app workers (unlike default LocMem cache).
+    """
+
+    user = models.OneToOneField("User", on_delete=models.CASCADE, related_name="admin_login_challenge")
+    code_hash = models.CharField(max_length=255)
+    expires_at = models.DateTimeField(db_index=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Admin login challenge"
+        verbose_name_plural = "Admin login challenges"
+
+    def __str__(self):
+        return f"AdminLoginChallenge(user_id={self.user_id})"
+
+    @classmethod
+    def issue_for_user(cls, user, *, digits: int, ttl_seconds: int):
+        cls.objects.filter(user=user).delete()
+        upper = 10**digits
+        code = f"{secrets.randbelow(upper):0{digits}d}"
+        now = timezone.now()
+        obj = cls.objects.create(
+            user=user,
+            code_hash=make_password(code),
+            expires_at=now + timezone.timedelta(seconds=ttl_seconds),
+            last_sent_at=now,
+        )
+        return obj, code
+
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    def verify_code(self, raw_code: str) -> bool:
+        if self.is_expired():
+            return False
+        return check_password(raw_code.strip(), self.code_hash)
+
+
 class EmbedlyPayoutTransfer(models.Model):
     """Operator-initiated Embedly inter-bank payout (debit a user's VA → external bank)."""
 
@@ -136,6 +181,32 @@ class EmbedlyPayoutTransfer(models.Model):
         return f"EmbedlyPayout {self.customer_transaction_reference} ({self.status})"
 
 
+class WalletHistoryEvent(models.Model):
+    class Direction(models.TextChoices):
+        CREDIT = "credit", "Credit"
+        DEBIT = "debit", "Debit"
+
+    user = models.ForeignKey(
+        "User",
+        on_delete=models.CASCADE,
+        related_name="wallet_history_events",
+    )
+    direction = models.CharField(max_length=10, choices=Direction.choices, db_index=True)
+    amount = models.DecimalField(max_digits=20, decimal_places=2)
+    currency = models.CharField(max_length=8, default="NGN")
+    source = models.CharField(max_length=64, blank=True, default="")
+    reference = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    note = models.CharField(max_length=255, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+
+    def __str__(self):
+        return f"{self.user_id} {self.direction} {self.amount} {self.currency}"
+
+
 class Post(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, blank=True, null=True, related_name="post_user")
     postContent = models.TextField(blank=True)
@@ -143,6 +214,8 @@ class Post(models.Model):
     pinned = models.BooleanField(default=False)
     moderation_removed = models.BooleanField(default=False, help_text="Hidden from feeds when True (admin moderation)")
     moderation_notes = models.TextField(blank=True)
+    # Community automation: added to API reaction totals (see PostSerializer.get_total_reactions).
+    reaction_display_boost = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ['-pinned', '-timestamp']
@@ -825,6 +898,8 @@ class OrderItem(models.Model):
     seller = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="order_sales")  # 🧩 NEW FIELD
     quantity = models.PositiveIntegerField(default=1)
     price_at_purchase = models.DecimalField(max_digits=10, decimal_places=2)  # locked price
+    shirt_size = models.CharField(max_length=4, blank=True, default="")
+    shirt_color = models.CharField(max_length=16, blank=True, default="")
 
     def subtotal(self):
         return self.quantity * self.price_at_purchase
@@ -846,6 +921,16 @@ class CartItem(models.Model):
     cart = models.ForeignKey('Cart', on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey('Product', on_delete=models.CASCADE)
     quantity = models.PositiveIntegerField(default=1)
+    shirt_size = models.CharField(max_length=4, blank=True, default="")
+    shirt_color = models.CharField(max_length=16, blank=True, default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cart", "product", "shirt_size", "shirt_color"],
+                name="network_cartitem_cart_product_shirt_variant_uniq",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.quantity} x {self.product.title} in cart"
@@ -2407,3 +2492,70 @@ class CampaignAdminAction(models.Model):
     
     def __str__(self):
         return f"{self.get_action_type_display()} on {self.campaign.title} by {self.admin.username if self.admin else 'System'}"
+
+
+class CommunityBotAccount(models.Model):
+    """Backend-only community personas for scheduled posts (not staff accounts)."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="community_bot")
+    is_active = models.BooleanField(default=True)
+    display_order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["display_order", "id"]
+        verbose_name = "Community bot account"
+        verbose_name_plural = "Community bot accounts"
+
+    def __str__(self):
+        return self.user.username
+
+
+class CommunityScheduledPost(models.Model):
+    """Queued post copy; published by Celery at scheduled_at (Africa/Lagos slots)."""
+
+    class Slot(models.TextChoices):
+        MORNING = "morning", "Morning"
+        EVENING = "evening", "Evening"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PUBLISHING = "publishing", "Publishing"
+        PUBLISHED = "published", "Published"
+        FAILED = "failed", "Failed"
+
+    author = models.ForeignKey(
+        CommunityBotAccount,
+        on_delete=models.CASCADE,
+        related_name="scheduled_posts",
+    )
+    content = models.TextField()
+    slot = models.CharField(max_length=16, choices=Slot.choices)
+    scheduled_at = models.DateTimeField(db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    published_post = models.ForeignKey(
+        Post,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="community_scheduled_source",
+    )
+    error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["scheduled_at"]
+        verbose_name = "Community scheduled post"
+        verbose_name_plural = "Community scheduled posts"
+        indexes = [
+            models.Index(fields=["status", "scheduled_at"]),
+            models.Index(fields=["slot", "scheduled_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.author.user.username} @ {self.scheduled_at:%Y-%m-%d %H:%M} ({self.status})"

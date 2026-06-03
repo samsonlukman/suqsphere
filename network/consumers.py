@@ -27,13 +27,27 @@ class ChatConsumer(AsyncWebsocketConsumer):
             self.channel_name
         )
 
-        if self.scope["user"].is_authenticated:
-            await self.accept()
-            print(f"✅ WebSocket connected for {self.scope['user'].username} "
-                  f"to conversation {self.conversation_id}")
-        else:
+        if not self.scope["user"].is_authenticated:
             print("❌ WebSocket rejected: user not authenticated")
             await self.close(code=4001)
+            return
+
+        is_participant = await self._user_is_participant(
+            self.scope["user"].id, self.conversation_id
+        )
+        if not is_participant:
+            print(
+                f"❌ WebSocket rejected: user {self.scope['user'].username} "
+                f"not in conversation {self.conversation_id}"
+            )
+            await self.close(code=4003)
+            return
+
+        await self.accept()
+        print(
+            f"✅ WebSocket connected for {self.scope['user'].username} "
+            f"to conversation {self.conversation_id}"
+        )
 
     async def disconnect(self, close_code):
         print(f"🔌 WebSocket disconnected (code {close_code})")
@@ -75,6 +89,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
         await self.send(text_data=json.dumps(event))
 
     @sync_to_async
+    def _user_is_participant(self, user_id, conversation_id):
+        from .models import Conversation
+
+        return Conversation.objects.filter(
+            pk=conversation_id, participants__id=user_id
+        ).exists()
+
+    @sync_to_async
     def save_message(self, user, message):
         """Save message to database and trigger notification"""
         from .models import Message, Conversation
@@ -82,6 +104,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         from django.shortcuts import get_object_or_404
 
         conversation = get_object_or_404(Conversation, id=self.conversation_id)
+        if not conversation.participants.filter(pk=user.pk).exists():
+            raise PermissionError("Not a participant in this conversation")
         
         # Check if conversation is accepted or if sender is the requester (they can send initial message)
         if conversation.status != 'accepted':

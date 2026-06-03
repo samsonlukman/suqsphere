@@ -12,6 +12,7 @@ app.config_from_object('django.conf:settings', namespace='CELERY')
 app.autodiscover_tasks([
     'network',
     'network.notifications',
+    'network.community',
 ])
 
 @app.task(bind=True)

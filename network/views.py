@@ -1367,8 +1367,13 @@ def newPost(request):
         # Create the Post instance with content and user
         post = Post.objects.create(postContent=post_content, user=user)
         
-        # Create the PostImage instances for each image
+        from network.utils.upload_validation import validate_uploaded_image
+
         for image in post_images:
+            img_err = validate_uploaded_image(image)
+            if img_err:
+                messages.error(request, img_err)
+                return HttpResponseRedirect(reverse("newPost"))
             PostImage.objects.create(postContent=post, post_image=image)
         
         return HttpResponseRedirect(reverse("profile", args=[user.id]))

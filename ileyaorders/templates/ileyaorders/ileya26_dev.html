@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ileya 26 — Dev</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f7f4ee; margin: 0; }
+    .wrap { max-width: 520px; margin: 40px auto; background: #fff; border-radius: 12px; padding: 20px; border: 1px solid #e8e0d8; }
+    h1 { margin: 0 0 12px; color: #4B3232; font-size: 24px; }
+    p { color: #444; margin: 0 0 14px; }
+    label { display: block; margin: 10px 0 6px; color: #4B3232; font-weight: 600; }
+    input, select, textarea { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; }
+    textarea { min-height: 120px; resize: vertical; }
+    .btn { margin-top: 16px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #fee367; color: #4B3232; font-weight: 700; font-size: 16px; cursor: pointer; }
+    .btn-secondary { margin-top: 10px; background: #eee; color: #333; font-weight: 600; }
+    .err { color: #b00020; font-size: 13px; margin-top: 4px; }
+    .ok { background: #eaf8ea; border: 1px solid #b8e0b8; color: #1f6a1f; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+    .hint { font-size: 13px; color: #666; margin-top: 4px; }
+    .code-pill { display: inline-block; background: #eee; padding: 6px 12px; border-radius: 8px; font-family: ui-monospace, monospace; font-weight: 700; color: #4B3232; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    {% if step == "code" %}
+    <h1>Ileya 26 — Access</h1>
+    <p>Enter your <strong>SUQ-#######</strong> code to continue.</p>
+    {% if errors.code %}<p class="err">{{ errors.code }}</p>{% endif %}
+    <form method="post" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="verify_code" />
+      <label for="code">Your code</label>
+      <input id="code" name="code" type="text" autocomplete="one-time-code" placeholder="SUQ-1234567" value="{{ code_value|default:'' }}" required />
+      <p class="hint">Format: SUQ followed by a hyphen and seven digits (e.g. SUQ-1029384).</p>
+      <button class="btn" type="submit">Continue</button>
+    </form>
+    {% else %}
+    <h1>Ileya 26 — Your details</h1>
+    <p>Code: <span class="code-pill">{{ verified_code }}</span></p>
+    <form method="post" style="display:inline;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="clear_code" />
+      <button type="submit" class="btn btn-secondary" style="width:auto;margin-top:0;padding:8px 14px;font-size:14px;">Use a different code</button>
+    </form>
+
+    {% if success %}
+      <div class="ok" style="margin-top:14px;">Saved. You can update your information any time with the same code.</div>
+    {% endif %}
+
+    <form method="post" novalidate style="margin-top:16px;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_registration" />
+
+      <label for="full_name">Name</label>
+      <input id="full_name" name="full_name" type="text" autocomplete="name" value="{{ values.full_name }}" placeholder="Your full name" required />
+      {% if errors.full_name %}<div class="err">{{ errors.full_name }}</div>{% endif %}
+
+      <label for="location">Location</label>
+      <select id="location" name="location" required>
+        <option value="">Select location</option>
+        {% for loc in locations %}
+          <option value="{{ loc }}" {% if values.location == loc %}selected{% endif %}>{{ loc }}</option>
+        {% endfor %}
+      </select>
+      {% if errors.location %}<div class="err">{{ errors.location }}</div>{% endif %}
+
+      <label for="orders">Orders</label>
+      <textarea id="orders" name="orders" rows="5" placeholder="Describe what you are ordering (saved answers appear here when you return)">{{ values.orders }}</textarea>
+      {% if errors.orders %}<div class="err">{{ errors.orders }}</div>{% endif %}
+
+      <label for="livestock_tags">Ram / goat / cow tag(s)</label>
+      <textarea id="livestock_tags" name="livestock_tags" rows="3" placeholder="e.g. Ram TAG-001, Goat ear-tag 44, Cow — blue rope">{{ values.livestock_tags }}</textarea>
+      {% if errors.livestock_tags %}<div class="err">{{ errors.livestock_tags }}</div>{% endif %}
+
+      <label for="phone_number">Phone number</label>
+      <input id="phone_number" name="phone_number" type="tel" inputmode="tel" autocomplete="tel" value="{{ values.phone_number }}" placeholder="e.g. 0803 000 0000" required />
+      {% if errors.phone_number %}<div class="err">{{ errors.phone_number }}</div>{% endif %}
+
+      <button class="btn" type="submit">Save</button>
+    </form>
+    {% endif %}
+  </div>
+</body>
+</html>

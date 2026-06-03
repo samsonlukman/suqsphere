@@ -3,6 +3,8 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Optional
 
+from network.suqsphere_shirt import is_suqsphere_shirt_product
+
 # Soft minimum for interstate orders (warning only; checkout is never blocked)
 MIN_INTERSTATE_ORDER_SOFT = Decimal("20000")
 
@@ -80,6 +82,13 @@ def is_interstate_delivery(buyer_state: Optional[str], group_state_code: str) ->
     return a != b
 
 
+def group_is_only_suqsphere_shirts(items) -> bool:
+    """Delivery fee is waived when every line in the state group is the SuqSphere Shirt listing."""
+    if not items:
+        return False
+    return all(is_suqsphere_shirt_product(getattr(i, "product", None)) for i in items)
+
+
 def interstate_order_warning(subtotal: Decimal, is_interstate: bool) -> str | None:
     """Soft warning only; never blocks checkout."""
     if not is_interstate or subtotal >= MIN_INTERSTATE_ORDER_SOFT:
@@ -112,11 +121,15 @@ def compute_cart_pricing(user, cart_items):
 
     for g in raw_groups:
         items = g["items"]
+        sub = g["subtotal"]
         n_sellers = _count_distinct_sellers(items)
         interstate = is_interstate_delivery(buyer_state, g["state_code"])
-        fee = delivery_fee_for_group(n_sellers, interstate)
-        sub = g["subtotal"]
-        warn = interstate_order_warning(sub, interstate)
+        if group_is_only_suqsphere_shirts(items):
+            fee = Decimal("0")
+            warn = None
+        else:
+            fee = delivery_fee_for_group(n_sellers, interstate)
+            warn = interstate_order_warning(sub, interstate)
         order_total = sub + fee
         grand_total += order_total
         enriched.append(

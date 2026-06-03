@@ -158,12 +158,17 @@ urlpatterns = [
         market_views.market_wallet_checkout,
         name='api-market-wallet-checkout',
     ),
-    path('mark-order-paid/', market_views.mark_order_paid, name='mark-order-paid'),
     path('flutterwave/webhook/', market_views.flutterwave_webhook, name='flutterwave-webhook'),
+    path('mark-order-paid/', market_views.mark_order_paid, name='mark-order-paid'),
     path('manual-checkout/', manual_checkout, name='manual-checkout'),
 
     # Embedly wallet (virtual account) — see EMBEDLY_USE_STAGING / EMBEDLY_WAAS_API_HOST
     path('wallet/embedly/', embedly_wallet_views.EmbedlyWalletStatusView.as_view(), name='api-embedly-wallet-status'),
+    path(
+        'wallet/embedly/history/',
+        embedly_wallet_views.EmbedlyWalletHistoryView.as_view(),
+        name='api-embedly-wallet-history',
+    ),
     path(
         'wallet/embedly/prefill/',
         embedly_wallet_views.EmbedlyWalletPrefillView.as_view(),
@@ -193,6 +198,11 @@ urlpatterns = [
         'wallet/embedly/operator/users/',
         embedly_wallet_views.EmbedlyWalletPayoutUsersView.as_view(),
         name='api-embedly-wallet-payout-users',
+    ),
+    path(
+        'wallet/embedly/operator/user-history/',
+        embedly_wallet_views.EmbedlyWalletOperatorHistoryView.as_view(),
+        name='api-embedly-wallet-operator-user-history',
     ),
     path(
         'wallet/embedly/operator/banks/',

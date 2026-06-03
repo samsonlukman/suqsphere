@@ -5,6 +5,25 @@ from .models import *
 admin.site.register(LibraryImage)
 admin.site.register(SharePost)
 admin.site.register(GroupShare)
+
+
+@admin.register(CommunityBotAccount)
+class CommunityBotAccountAdmin(admin.ModelAdmin):
+    list_display = ("user", "is_active", "display_order", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("user__username", "user__first_name", "user__last_name")
+    ordering = ("display_order",)
+
+
+@admin.register(CommunityScheduledPost)
+class CommunityScheduledPostAdmin(admin.ModelAdmin):
+    list_display = ("author", "slot", "scheduled_at", "status", "published_post")
+    list_filter = ("status", "slot", "scheduled_at")
+    search_fields = ("content", "author__user__username")
+    readonly_fields = ("published_post", "error_message", "created_at")
+    ordering = ("-scheduled_at",)
+
+
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
     list_display = (

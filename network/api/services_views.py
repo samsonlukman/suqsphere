@@ -22,6 +22,7 @@ from network.models import (
 from network.moderation_utils import filter_service_reviews_for_viewer
 from network.notifications.service import NotificationService
 from network.api.serializers import (
+    GigPublicSerializer,
     ServiceCategorySerializer, GigSerializer, GigCreateSerializer,
     GigApplicationSerializer, GigApplicationCreateSerializer,
     JobCategorySerializer, JobListingSerializer, JobListingCreateSerializer,
@@ -32,6 +33,14 @@ from network.api.serializers import (
     ServiceReviewSerializer, ServiceReviewCreateSerializer
 )
 from network.api.gig_funding_views import GigFundingInitializeView, GigFundingCallbackView, GigFundingVerifyView
+
+def _user_sees_gig_financials(user, gig) -> bool:
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_staff", False):
+        return True
+    return gig.client_id == user.id or gig.selected_freelancer_id == user.id
+
 
 # Policy warning message
 PLATFORM_POLICY_WARNING = (
@@ -107,8 +116,14 @@ class GigListView(APIView):
             # Not authenticated, just order by time
             ordered_gigs = queryset.order_by('-created_at')
         
-        serializer = GigSerializer(ordered_gigs, many=True, context={'request': request})
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        ctx = {"request": request}
+        payload = []
+        for gig in ordered_gigs:
+            if _user_sees_gig_financials(request.user, gig):
+                payload.append(GigSerializer(gig, context=ctx).data)
+            else:
+                payload.append(GigPublicSerializer(gig, context=ctx).data)
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class GigCreateView(APIView):
@@ -133,8 +148,10 @@ class GigDetailView(APIView):
     def get(self, request, pk):
         try:
             gig = Gig.objects.select_related('client', 'category', 'currency', 'selected_freelancer').prefetch_related('applications').get(pk=pk)
-            serializer = GigSerializer(gig, context={'request': request})
-            data = serializer.data
+            if _user_sees_gig_financials(request.user, gig):
+                data = GigSerializer(gig, context={"request": request}).data
+            else:
+                data = GigPublicSerializer(gig, context={"request": request}).data
             # Add policy warning
             data['policy_warning'] = PLATFORM_POLICY_WARNING
             return Response(data, status=status.HTTP_200_OK)

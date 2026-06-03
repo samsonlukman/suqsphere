@@ -1,27 +1,19 @@
-#OOP object oriented programming
+count = 0
+limit = 3
+out = False
+guess = ''
+response = ''
 
-class Person:
-    def __init__(self, name, age):
-        self.name = name
-        self.age = age
-    
-    #validate name and age
-    def validate_name(self):
-        if not self.name:
-            raise ValueError("Name is required")
-        return self.name
+while response != guess and count < limit:
+    guess = input("Guess what is on my mind: ")
+    count += 1
+    response = input("What is on your mind?: ")
 
-    def validate_age(self):
-        if not self.age:
-            raise ValueError("Age is required")
-        return self.age
+    if count == limit:
+        out = True
 
-    def get_person(self):
-        return f"HI {self.name}, You are {self.age} years old."
-    
-    def __str__(self): #returns a string representation of the object
-        return f"Person(name={self.name}, age={self.age})"
+if out:
+    print("Now, your guess is over")
 
-
-human = Person("John", 20)
-print(human)
+else:
+    print("You are a smart ass")
