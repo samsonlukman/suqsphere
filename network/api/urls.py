@@ -8,6 +8,7 @@ from network.api import market_views
 from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views, bug_report_views
 from network.api import location_views
 from network.api import artisan_views
+from network.api import gigs_hire_views
 from network.api import embedly_wallet_views
 from network.api import group_views
 from rest_framework.routers import DefaultRouter
@@ -252,6 +253,9 @@ urlpatterns = [
     
     # Services Marketplace (Gigs) URLs
     path('service-categories/', services_views.ServiceCategoryListView.as_view(), name='service-categories'),
+    path('experts/', gigs_hire_views.ExpertListView.as_view(), name='experts-list'),
+    path('experts/<int:user_id>/', gigs_hire_views.ExpertDetailView.as_view(), name='experts-detail'),
+    path('gigs/book/', gigs_hire_views.GigDirectBookView.as_view(), name='gig-direct-book'),
     path('gigs/', services_views.GigListView.as_view(), name='gig-list'),
     path('gigs/create/', services_views.GigCreateView.as_view(), name='gig-create'),
     path('gigs/my-gigs/', services_views.MyGigsView.as_view(), name='my-gigs'),
@@ -259,6 +263,7 @@ urlpatterns = [
     path('gigs/<int:pk>/fund/', services_views.GigFundingInitializeView.as_view(), name='gig-fund'),
     path('gigs/<int:pk>/fund/callback/', services_views.GigFundingCallbackView.as_view(), name='gig-fund-callback'),
     path('gigs/<int:pk>/fund/verify/', services_views.GigFundingVerifyView.as_view(), name='gig-fund-verify'),
+    path('gigs/<int:pk>/respond/', gigs_hire_views.GigDirectRespondView.as_view(), name='gig-direct-respond'),
     path('gigs/<int:pk>/complete/', services_views.GigMarkCompletedView.as_view(), name='gig-complete'),
     path('gigs/<int:pk>/report/', services_views.GigReportView.as_view(), name='gig-report'),
     path('gigs/<int:pk>/dispute/', services_views.GigDisputeCreateView.as_view(), name='gig-dispute-create'),

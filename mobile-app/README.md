@@ -1,79 +1,87 @@
-# Mobile App - Services Marketplace & Job Board
+# Mobile App — SuqSphere Hire (Gigs) + Job Board
 
-Complete React Native implementation for Services Marketplace (Gigs) and Job Board features.
+React Native modules for the **SuqSphere Hire** vocational marketplace (ported from `handy-pros-africa`) and the existing job board.
 
-## 📦 Installation
+## SuqSphere Hire (Gigs)
 
-```bash
-# Install required dependencies
-npm install axios @expo/vector-icons @react-native-community/datetimepicker
-npm install @react-native-picker/picker expo-document-picker
-```
+Expert discovery, direct booking, escrow payments, and role-based dashboards — backed by the **Django REST API** and main app **Token auth** (not Supabase).
 
-## 🚀 Quick Start
+### Quick start
 
-1. **Copy all files** from `mobile-app/` to your React Native project
-
-2. **Update API configuration** in `config/api.js`:
+1. Copy `mobile-app/` into your Expo / React Native project.
+2. Set API base URL in [`config/api.js`](config/api.js):
    ```javascript
-   export const API_BASE_URL = 'https://suqsphere.com/api';
+   export const API_BASE_URL = 'https://suqsphere.com';
+   ```
+3. Ensure `contexts/AuthContext.js` exposes `{ token, user }`.
+4. Mount [`navigation/GigsNavigator.js`](navigation/GigsNavigator.js) as the **Hire** tab — see [`NAVIGATION_EXAMPLE.js`](NAVIGATION_EXAMPLE.js).
+5. On the Django server, run migrations and seed skills:
+   ```bash
+   python manage.py migrate
+   python manage.py seed_artisan_skills
    ```
 
-3. **Add navigation routes** - See `NAVIGATION_EXAMPLE.js`
+### Hire feature structure
 
-4. **Set up AuthContext** - Ensure your app has an AuthContext providing `token` and `user`
+```
+mobile-app/
+├── config/api.js              # API_BASE_URL (site root, paths use /api/...)
+├── theme/brand.js             # SuqSphere colors
+├── constants/hireConstants.js
+├── services/api/gigsApi.js    # Typed API client
+├── navigation/GigsNavigator.js
+├── components/gigs/           # Shared UI
+└── gigs/                      # Hire screens
+```
 
-5. **Test the screens** - Navigate to `GigsList` or `JobsList`
+### Main screens
 
-## 📱 Features Implemented
+| Screen | Route | Purpose |
+|--------|-------|---------|
+| GigsHome | `GigsHome` | Hire home — search, top experts |
+| ExpertsDirectory | `ExpertsDirectory` | Filter/search experts |
+| ExpertProfile | `ExpertProfile` | Profile + book CTA |
+| Categories | `Categories` | Vocational categories |
+| GigsDashboard | `GigsDashboard` | Client / expert bookings |
+| GigJobDetail | `GigJobDetail` | Job status, chat, payments |
+| ExpertOnboarding | `ExpertOnboarding` | Become an expert |
+| EscrowPayment | `EscrowPayment` | Fund escrow |
+| ReviewForm | `ReviewForm` | Post-job review |
 
-### Services Marketplace
-- ✅ Browse gigs with search and filters
-- ✅ Create new gigs
-- ✅ View gig details
-- ✅ Apply for gigs with proposals
-- ✅ Manage applications (accept/reject)
-- ✅ Escrow payment system
-- ✅ Policy warnings and acceptance
+### API endpoints (Django)
 
-### Job Board
-- ✅ Browse jobs with search and filters
-- ✅ Create job listings
-- ✅ View job details
-- ✅ Apply with cover letter and resume
-- ✅ Manage applications (shortlist/reject)
-- ✅ Policy warnings and acceptance
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /api/experts/` | Expert directory |
+| `GET /api/experts/:userId/` | Expert detail |
+| `POST /api/gigs/book/` | Direct expert booking |
+| `POST /api/gigs/:id/respond/` | Expert accept/decline |
+| `GET /api/gigs/my-gigs/?role=client\|expert\|all` | User bookings |
+| `GET /api/artisan-skills/` | Categories |
+| `PUT /api/artisan-profile/` | Expert profile |
+| `POST /api/gigs/:id/fund/` | Escrow funding |
 
-### Safety Features
-- ✅ Policy warning modal
-- ✅ Fraud reporting system
-- ✅ Mandatory policy acceptance
+### Deep links & notifications
 
-## 🎨 Brand Colors
+- Deep link: `https://suqsphere.com/gig/:gigId` → `GigJobDetail`
+- Use `resolveGigsNotificationRoute()` from `GigsNavigator.js` for push handling.
 
-All screens use your brand colors:
-- Dark Green: `#354b32`
+### Legacy marketplace
+
+Upwork-style open gig listings remain under `GigsList` / `CreateGig` / `ApplyGig` for backward compatibility.
+
+## Job board
+
+See [`jobs/`](jobs/) and [`NAVIGATION_EXAMPLE.js`](NAVIGATION_EXAMPLE.js).
+
+## Dependencies
+
+```bash
+npm install axios @expo/vector-icons @react-native-community/datetimepicker @react-native-picker/picker expo-document-picker @react-navigation/native @react-navigation/stack @react-navigation/bottom-tabs
+```
+
+## Brand colors
+
+- Dark green: `#354b32`
 - Yellow: `#fee367`
 - Brown: `#654321`
-
-## 📚 Documentation
-
-- **FRONTEND_INTEGRATION_GUIDE.md** - Complete integration guide
-- **NAVIGATION_EXAMPLE.js** - Navigation setup examples
-- **SERVICES_AND_JOBS_IMPLEMENTATION.md** - Backend API documentation
-
-## ⚠️ Important Notes
-
-1. Replace `useAuth()` hook with your actual auth context
-2. Update `API_BASE_URL` with your backend URL
-3. Test with real API endpoints
-4. Handle network errors appropriately
-5. Add proper error boundaries
-
-## 🔧 Customization
-
-All screens are fully customizable:
-- Colors in constants at top of each file
-- Styles in `StyleSheet.create()`
-- Layout and component structure
-

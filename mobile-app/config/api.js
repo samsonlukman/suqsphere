@@ -1,7 +1,9 @@
 // API Configuration
 // Update this with your actual API base URL
 
-export const API_BASE_URL = 'https://suqsphere.com/api'; // or your local development URL: 'http://your-ip:8000/api'
+// Base site URL — API paths include `/api/` (e.g. `${API_BASE_URL}/api/gigs/`).
+export const API_BASE_URL = 'https://suqsphere.com';
+// Local dev: 'http://YOUR_IP:8000'
 
 // Helper function to get auth token from storage
 export const getAuthToken = async () => {
