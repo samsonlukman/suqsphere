@@ -1,0 +1,15 @@
+{
+  "name": "artisan",
+  "private": true,
+  "workspaces": [
+    "apps/mobile",
+    "packages/*"
+  ],
+  "scripts": {
+    "mobile": "npm run start --workspace=apps/mobile",
+    "types:generate": "openapi-typescript apps/api/openapi.json -o packages/shared-types/src/schema.d.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

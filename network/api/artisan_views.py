@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 
 from network.models import (
     ArtisanSkill,
@@ -16,6 +17,7 @@ from network.models import (
 )
 from network.api.serializers import (
     ArtisanSkillSerializer,
+    ArtisanListItemSerializer,
     ArtisanProfileSerializer,
     ArtisanProfileCreateUpdateSerializer,
     ArtisanWorkPhotoSerializer,
@@ -36,18 +38,57 @@ class ArtisanSkillListView(APIView):
         return Response(serializer.data)
 
 
+class ArtisanDirectoryListView(APIView):
+    """Public browse of active artisan profiles."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        qs = (
+            ArtisanProfile.objects.filter(is_active=True)
+            .select_related('user')
+            .prefetch_related('skills', 'work_photos')
+        )
+        skill_id = request.query_params.get('skill')
+        state = request.query_params.get('state', '').strip()
+        city = request.query_params.get('city', '').strip()
+        search = request.query_params.get('search', '').strip()
+
+        if skill_id:
+            qs = qs.filter(skills__id=skill_id)
+        if state and state.lower() != 'all':
+            qs = qs.filter(state__iexact=state)
+        if city:
+            qs = qs.filter(city__icontains=city)
+        if search:
+            qs = qs.filter(
+                Q(user__username__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+                | Q(skills_description__icontains=search)
+                | Q(skills__name__icontains=search)
+            )
+        qs = qs.distinct().order_by('-updated_at')[:100]
+        serializer = ArtisanListItemSerializer(qs, many=True, context={'request': request})
+        return Response(serializer.data)
+
+
 class ArtisanProfileView(APIView):
-    permission_classes = [IsAuthenticated]
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [AllowAny()]
+        return [IsAuthenticated()]
 
     def get(self, request, user_id=None):
         if user_id is None:
+            if not request.user.is_authenticated:
+                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
             user_id = request.user.id
         try:
             profile = ArtisanProfile.objects.select_related('user').prefetch_related(
                 'skills', 'work_photos', 'work_videos'
-            ).get(user_id=user_id)
+            ).get(user_id=user_id, is_active=True)
         except ArtisanProfile.DoesNotExist:
-            if user_id != request.user.id:
+            if not request.user.is_authenticated or user_id != request.user.id:
                 return Response({'detail': 'Artisan profile not found.'}, status=status.HTTP_404_NOT_FOUND)
             profile = ArtisanProfile.objects.create(user=request.user)
         serializer = ArtisanProfileSerializer(profile, context={'request': request})
@@ -68,6 +109,7 @@ class ArtisanProfileView(APIView):
 
 class ArtisanWorkPhotoListCreateView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
         profile = ArtisanProfile.objects.filter(user=request.user).first()
@@ -105,6 +147,7 @@ class ArtisanWorkPhotoDeleteView(APIView):
 
 class ArtisanWorkVideoListCreateView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
         profile = ArtisanProfile.objects.filter(user=request.user).first()
@@ -148,10 +191,13 @@ class ClientRequestListView(APIView):
         country = request.query_params.get('country', '')
         state = request.query_params.get('state', '')
         my_requests = request.query_params.get('my_requests', '').lower() in ('1', 'true', 'yes')
+        my_applications = request.query_params.get('my_applications', '').lower() in ('1', 'true', 'yes')
 
         qs = ClientRequest.objects.select_related('client', 'skill').prefetch_related('applications').all()
         if my_requests:
             qs = qs.filter(client=request.user)
+        elif my_applications:
+            qs = qs.filter(applications__artisan=request.user).distinct()
         if skill_id:
             qs = qs.filter(skill_id=skill_id)
         if country:

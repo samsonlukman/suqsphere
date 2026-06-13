@@ -66,6 +66,10 @@ urlpatterns = [
     path('password-reset/complete/', CustomPasswordResetCompleteView.as_view(), name='password_reset_complete'),
     path('register/', RegisterAPIView.as_view(), name='api_register'),
     path("verify-email/<uidb64>/<token>/", VerifyEmailAPIView.as_view(), name="verify-email"),
+
+    # Artisan mobile auth (JWT) — uses network.User + users.ArtisanAccount
+    path('auth/', include('users.auth_urls')),
+    path('me/', include('users.me_urls')),
     
     path('profile/<int:user_id>/', ProfileView.as_view(), name='api_profile'),
     path('profile/edit/', UserProfileUpdateView.as_view(), name='profile-edit'),
@@ -285,6 +289,7 @@ urlpatterns = [
     path('service-reviews/create/', services_views.ServiceReviewListView.as_view(), name='service-reviews-create'),
     
     # Artisans URLs (artisan profiles, client requests, match & notify)
+    path('artisans/', artisan_views.ArtisanDirectoryListView.as_view(), name='artisan-directory'),
     path('artisan-skills/', artisan_views.ArtisanSkillListView.as_view(), name='artisan-skills'),
     path('artisan-profile/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile'),
     path('artisan-profile/<int:user_id>/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile-user'),
@@ -353,6 +358,6 @@ urlpatterns = [
     path('admin/withdrawals/<int:pk>/reject/', crowdfunding_views.WithdrawalRequestAdminRejectView.as_view(), name='admin-withdrawal-reject'),
     
     path('app-version/', views.get_app_version, name='app-version'),
-    
+
     path('', include(router.urls)),
 ]

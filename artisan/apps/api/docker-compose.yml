@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: artisan
+      POSTGRES_PASSWORD: artisan
+      POSTGRES_DB: artisan
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U artisan -d artisan"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    command: daphne -b 0.0.0.0 -p 8000 artisan.asgi:application
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_SETTINGS_MODULE: artisan.settings.dev
+      DEBUG: "True"
+      SECRET_KEY: dev-docker-secret
+      DATABASE_URL: postgres://artisan:artisan@postgres:5432/artisan
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_HOSTS: localhost,127.0.0.1,web
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: celery -A artisan worker -l info
+    environment:
+      DJANGO_SETTINGS_MODULE: artisan.settings.dev
+      DEBUG: "True"
+      SECRET_KEY: dev-docker-secret
+      DATABASE_URL: postgres://artisan:artisan@postgres:5432/artisan
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

@@ -3,11 +3,17 @@ Django settings for project4 project.
 """
 
 import os
+import sys
 from celery.schedules import crontab
 from datetime import timedelta
 
 # --- BASE DIR ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Artisan API apps (users auth, catalog, …) live under artisan/apps/api/
+_ARTISAN_API_ROOT = os.path.join(BASE_DIR, "artisan", "apps", "api")
+if os.path.isdir(_ARTISAN_API_ROOT) and _ARTISAN_API_ROOT not in sys.path:
+    sys.path.insert(0, _ARTISAN_API_ROOT)
 
 # Load .env from project root (e.g. DB_* on production). python-dotenv is in requirements.txt.
 try:
@@ -163,6 +169,9 @@ INSTALLED_APPS = [
     'corsheaders',
     'rest_framework',
     'rest_framework.authtoken',
+    'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
+    'users',
 ]
 
 # ============================================================
@@ -188,9 +197,9 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'project4.urls'
 
 REST_FRAMEWORK = {
-    # Token first so the mobile app (Authorization: Token …) is authenticated even when
-    # session cookies are not sent; Session still works for the browser.
+    # JWT for Artisan mobile; Token for legacy SuqSphere clients; Session for browser.
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
         'rest_framework.authentication.TokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
@@ -324,6 +333,21 @@ else:
 # 👥 AUTH CONFIGURATION
 # ============================================================
 AUTH_USER_MODEL = "network.User"
+
+# Artisan mobile JWT (simplejwt) — complements legacy DRF Token auth
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=14),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
+}
+
+FEATURE_SOCIAL_LOGIN = (os.environ.get("FEATURE_SOCIAL_LOGIN") or "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},

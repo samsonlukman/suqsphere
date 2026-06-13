@@ -335,6 +335,13 @@ class ClientRequestAdmin(admin.ModelAdmin):
     list_display = ('client', 'skill', 'city', 'state', 'client_phone', 'status', 'created_at')
     list_filter = ('skill', 'status', 'state')
 
+
+@admin.register(ClientRequestApplication)
+class ClientRequestApplicationAdmin(admin.ModelAdmin):
+    list_display = ('client_request', 'artisan', 'created_at')
+    list_filter = ('created_at',)
+    search_fields = ('artisan__username', 'client_request__client_name')
+
 # Job Board Models
 @admin.register(JobCategory)
 class JobCategoryAdmin(admin.ModelAdmin):

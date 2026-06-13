@@ -1648,6 +1648,52 @@ class ArtisanSkillSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'slug', 'description', 'icon', 'created_at']
 
 
+class ArtisanListItemSerializer(serializers.ModelSerializer):
+    """Public artisan card for directory browse (no private contact fields)."""
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
+    name = serializers.SerializerMethodField()
+    avatar = serializers.SerializerMethodField()
+    skills = ArtisanSkillSerializer(many=True, read_only=True)
+    primary_skill = serializers.SerializerMethodField()
+    portfolio_preview = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ArtisanProfile
+        fields = [
+            'id', 'user_id', 'name', 'avatar', 'country', 'state', 'city',
+            'skills_description', 'skills', 'primary_skill', 'is_active',
+            'portfolio_preview', 'updated_at',
+        ]
+
+    def get_name(self, obj):
+        u = obj.user
+        full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+        return full or u.username
+
+    def get_avatar(self, obj):
+        request = self.context.get('request')
+        if obj.user.profile_pics:
+            if request:
+                return request.build_absolute_uri(obj.user.profile_pics.url)
+            return obj.user.profile_pics.url
+        return None
+
+    def get_primary_skill(self, obj):
+        skill = obj.skills.first()
+        return ArtisanSkillSerializer(skill).data if skill else None
+
+    def get_portfolio_preview(self, obj):
+        photos = obj.work_photos.all()[:3]
+        request = self.context.get('request')
+        out = []
+        for p in photos:
+            url = None
+            if p.image:
+                url = request.build_absolute_uri(p.image.url) if request else p.image.url
+            out.append({'id': p.id, 'image_url': url})
+        return out
+
+
 class ArtisanWorkPhotoSerializer(serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField()
 
