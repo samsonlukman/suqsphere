@@ -194,12 +194,29 @@ class GigDetailView(APIView):
 
 
 class MyGigsView(APIView):
-    """Get gigs posted by the current user"""
+    """Get gigs for the current user (as client, expert, or both)."""
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
-        gigs = Gig.objects.filter(client=request.user).select_related('category', 'currency', 'selected_freelancer')
-        serializer = GigSerializer(gigs, many=True, context={'request': request})
+        role = (request.query_params.get('role') or 'client').lower()
+        qs = Gig.objects.select_related('category', 'currency', 'selected_freelancer', 'artisan_skill')
+
+        if role == 'expert':
+            qs = qs.filter(
+                Q(selected_freelancer=request.user)
+                | Q(applications__freelancer=request.user, is_direct_booking=True)
+            ).distinct()
+        elif role == 'all':
+            qs = qs.filter(
+                Q(client=request.user)
+                | Q(selected_freelancer=request.user)
+                | Q(applications__freelancer=request.user)
+            ).distinct()
+        else:
+            qs = qs.filter(client=request.user)
+
+        qs = qs.order_by('-created_at')
+        serializer = GigSerializer(qs, many=True, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
@@ -635,12 +652,12 @@ class GigConversationView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
             
-            # Verify freelancer has applied to this gig (optional check)
+            is_direct = gig.is_direct_booking and gig.selected_freelancer_id == freelancer.id
             application_exists = GigApplication.objects.filter(
                 gig=gig, freelancer=freelancer
             ).exists()
             
-            if not application_exists and user != gig.client:
+            if not application_exists and not is_direct and user != gig.client:
                 return Response(
                     {'error': 'Freelancer must have applied to this gig'},
                     status=status.HTTP_403_FORBIDDEN

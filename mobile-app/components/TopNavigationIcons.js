@@ -22,7 +22,7 @@ const TopNavigationIcons = ({ navigation }) => {
       {/* Gigs Icon */}
       <TouchableOpacity
         style={styles.iconButton}
-        onPress={() => navigation.navigate('MyGigsHub')}
+        onPress={() => navigation.navigate('GigsStack', { screen: 'GigsDashboard' })}
         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
       >
         <Ionicons name="briefcase" size={24} color={BRAND_YELLOW} />
@@ -58,7 +58,7 @@ export default TopNavigationIcons;
  * ALTERNATIVE: If you prefer inline icons, add these directly where your Market icon is:
  * 
  * <TouchableOpacity
- *   onPress={() => navigation.navigate('MyGigsHub')}
+ *   onPress={() => navigation.navigate('GigsStack', { screen: 'GigsDashboard' })}
  *   style={{ marginRight: 16 }}
  * >
  *   <Ionicons name="briefcase" size={24} color="#fee367" />

@@ -1238,6 +1238,25 @@ class Gig(models.Model):
     flutterwave_payment_ref = models.CharField(max_length=255, blank=True, null=True, unique=True, help_text="Flutterwave transaction reference for funding payment")
     flutterwave_transaction_id = models.CharField(max_length=255, blank=True, null=True, help_text="Flutterwave transaction ID")
     funded_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, help_text="Amount that was funded")
+
+    # Direct expert booking (SuqSphere Hire / handy-pros flow)
+    is_direct_booking = models.BooleanField(
+        default=False,
+        help_text="True when client booked a specific expert directly",
+    )
+    artisan_skill = models.ForeignKey(
+        'ArtisanSkill',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='gigs',
+    )
+    location_state = models.CharField(max_length=100, blank=True)
+    location_city = models.CharField(max_length=100, blank=True)
+    location_area = models.CharField(max_length=100, blank=True)
+    location_address = models.TextField(blank=True)
+    scheduled_date = models.DateField(null=True, blank=True)
+    scheduled_time = models.TimeField(null=True, blank=True)
     
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1250,6 +1269,7 @@ class Gig(models.Model):
             models.Index(fields=['client', '-created_at']),
             models.Index(fields=['category', 'status']),
             models.Index(fields=['listing_type', 'status', '-created_at']),
+            models.Index(fields=['is_direct_booking', 'status', '-created_at']),
         ]
     
     def __str__(self):

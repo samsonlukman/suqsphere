@@ -25,10 +25,13 @@ class GigFundingInitializeView(APIView):
                 {"error": "Only the gig client can fund the gig"},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        if gig.status != "open":
+        fundable_statuses = ("open",)
+        if gig.is_direct_booking:
+            fundable_statuses = ("open", "in_progress")
+        if gig.status not in fundable_statuses:
             return Response(
                 {
-                    "error": "Gig must be open to be funded. Funding must be completed before accepting a freelancer.",
+                    "error": "This gig cannot be funded in its current state.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )

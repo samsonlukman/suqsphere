@@ -879,15 +879,37 @@ class ServiceCategorySerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'description', 'icon', 'created_at']
 
 
+class ArtisanSkillBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArtisanSkill
+        fields = ['id', 'name', 'slug', 'icon', 'description']
+
+
 class GigSerializer(serializers.ModelSerializer):
     client = UserSerializer(read_only=True)
     selected_freelancer = UserSerializer(read_only=True)
     category = ServiceCategorySerializer(read_only=True)
     currency = CurrencySerializer(read_only=True)
+    artisan_skill = ArtisanSkillBriefSerializer(read_only=True)
     applications_count = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
+    hire_status = serializers.SerializerMethodField()
     funding_tx_ref = serializers.CharField(source="flutterwave_payment_ref", read_only=True)
     funding_transaction_id = serializers.CharField(source="flutterwave_transaction_id", read_only=True)
+
+    def get_hire_status(self, obj):
+        """Map gig status to handy-pros-style labels for mobile UI."""
+        if obj.status == 'cancelled':
+            return 'cancelled'
+        if obj.status in ('completed', 'completed_pending_admin'):
+            return 'completed'
+        if obj.status == 'in_progress':
+            return 'in_progress'
+        if obj.is_direct_booking and obj.selected_freelancer_id:
+            app = obj.applications.filter(freelancer_id=obj.selected_freelancer_id).first()
+            if app and app.status == 'accepted':
+                return 'confirmed'
+        return 'requested'
     
     def get_status_display(self, obj):
         """Custom status display - show 'Completed' for completed_pending_admin"""
@@ -902,7 +924,9 @@ class GigSerializer(serializers.ModelSerializer):
             'client', 'budget', 'currency', 'deadline', 'status', 'status_display',
             'selected_freelancer', 'escrow_amount', 'escrow_status',
             'is_funded', 'funded_at', 'funding_tx_ref', 'funding_transaction_id', 'funded_amount',
-            'applications_count', 'created_at', 'updated_at'
+            'is_direct_booking', 'artisan_skill', 'location_state', 'location_city',
+            'location_area', 'location_address', 'scheduled_date', 'scheduled_time',
+            'hire_status', 'applications_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['client', 'created_at', 'updated_at']
     
@@ -1751,6 +1775,120 @@ class ArtisanProfileSerializer(serializers.ModelSerializer):
         if skill_ids is not None:
             instance.skills.set(skill_ids)
         return instance
+
+
+class ExpertListSerializer(serializers.ModelSerializer):
+    """Public expert card for SuqSphere Hire directory."""
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
+    name = serializers.SerializerMethodField()
+    avatar = serializers.SerializerMethodField()
+    bio = serializers.SerializerMethodField()
+    skills = ArtisanSkillBriefSerializer(many=True, read_only=True)
+    primary_skill = serializers.SerializerMethodField()
+    hourly_rate = serializers.SerializerMethodField()
+    availability = serializers.SerializerMethodField()
+    rating = serializers.SerializerMethodField()
+    review_count = serializers.SerializerMethodField()
+    completed_jobs = serializers.SerializerMethodField()
+    is_verified = serializers.SerializerMethodField()
+    portfolio_preview = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ArtisanProfile
+        fields = [
+            'id', 'user_id', 'name', 'avatar', 'bio', 'country', 'state', 'city',
+            'phone', 'email', 'skills', 'primary_skill', 'hourly_rate', 'availability',
+            'rating', 'review_count', 'completed_jobs', 'is_verified', 'is_active',
+            'portfolio_preview', 'skills_description', 'created_at',
+        ]
+
+    def _service_profile(self, obj):
+        cache = getattr(self, '_sp_cache', None)
+        if cache is None:
+            self._sp_cache = {}
+        if obj.user_id not in self._sp_cache:
+            try:
+                self._sp_cache[obj.user_id] = obj.user.service_profile
+            except ServiceProfile.DoesNotExist:
+                self._sp_cache[obj.user_id] = None
+        return self._sp_cache[obj.user_id]
+
+    def get_name(self, obj):
+        u = obj.user
+        full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+        return full or u.username
+
+    def get_avatar(self, obj):
+        request = self.context.get('request')
+        if obj.user.profile_pics:
+            if request:
+                return request.build_absolute_uri(obj.user.profile_pics.url)
+            return _ensure_media_https(obj.user.profile_pics.url)
+        return None
+
+    def get_bio(self, obj):
+        sp = self._service_profile(obj)
+        if sp and sp.bio:
+            return sp.bio
+        return obj.skills_description or obj.user.about or ''
+
+    def get_primary_skill(self, obj):
+        skill = obj.skills.first()
+        if skill:
+            return ArtisanSkillBriefSerializer(skill).data
+        return None
+
+    def get_hourly_rate(self, obj):
+        sp = self._service_profile(obj)
+        if sp and sp.hourly_rate is not None:
+            return float(sp.hourly_rate)
+        return None
+
+    def get_availability(self, obj):
+        sp = self._service_profile(obj)
+        return sp.availability if sp else 'available'
+
+    def get_rating(self, obj):
+        from django.db.models import Avg
+        avg = obj.user.service_reviews.aggregate(avg=Avg('rating'))['avg']
+        return round(float(avg), 2) if avg else 0.0
+
+    def get_review_count(self, obj):
+        return obj.user.service_reviews.count()
+
+    def get_completed_jobs(self, obj):
+        sp = self._service_profile(obj)
+        return sp.completed_jobs_count if sp else 0
+
+    def get_is_verified(self, obj):
+        return bool(obj.user.verified)
+
+    def get_portfolio_preview(self, obj):
+        photos = obj.work_photos.all()[:3]
+        request = self.context.get('request')
+        out = []
+        for p in photos:
+            url = None
+            if p.image:
+                url = request.build_absolute_uri(p.image.url) if request else p.image.url
+            out.append({'id': p.id, 'image_url': url, 'description': ''})
+        return out
+
+
+class GigDirectBookSerializer(serializers.Serializer):
+    expert_user_id = serializers.IntegerField()
+    skill_id = serializers.IntegerField()
+    title = serializers.CharField(max_length=200)
+    description = serializers.CharField()
+    budget = serializers.DecimalField(max_digits=12, decimal_places=2)
+    currency_id = serializers.IntegerField(required=False, allow_null=True)
+    scheduled_date = serializers.DateField(required=False, allow_null=True)
+    scheduled_time = serializers.TimeField(required=False, allow_null=True)
+    state = serializers.CharField(max_length=100)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    area = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    policy_accepted = serializers.BooleanField(default=False)
 
 
 class ArtisanProfileCreateUpdateSerializer(serializers.ModelSerializer):
