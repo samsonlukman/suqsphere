@@ -1,9 +1,14 @@
 # network/api/artisan_views.py – Artisan profiles, client requests, match & notify
-from django.db.models import Q, Count
+from datetime import datetime, timedelta, time as dt_time
+from decimal import Decimal, InvalidOperation
+
+from django.db.models import Q, Count, Avg
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 
 from network.models import (
     ArtisanSkill,
@@ -12,10 +17,14 @@ from network.models import (
     ArtisanWorkVideo,
     ClientRequest,
     ClientRequestApplication,
-    Notification,
+    Gig,
+    GigApplication,
+    Currency,
+    User,
 )
 from network.api.serializers import (
     ArtisanSkillSerializer,
+    ArtisanListItemSerializer,
     ArtisanProfileSerializer,
     ArtisanProfileCreateUpdateSerializer,
     ArtisanWorkPhotoSerializer,
@@ -36,28 +45,78 @@ class ArtisanSkillListView(APIView):
         return Response(serializer.data)
 
 
+class ArtisanDirectoryListView(APIView):
+    """Public browse of active artisan profiles."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        qs = (
+            ArtisanProfile.objects.filter(is_active=True)
+            .select_related('user')
+            .prefetch_related('skills', 'work_photos')
+        )
+        skill_id = request.query_params.get('skill')
+        state = request.query_params.get('state', '').strip()
+        city = request.query_params.get('city', '').strip()
+        search = request.query_params.get('search', '').strip()
+
+        if skill_id:
+            qs = qs.filter(skills__id=skill_id)
+        if state and state.lower() != 'all':
+            qs = qs.filter(state__iexact=state)
+        if city:
+            qs = qs.filter(city__icontains=city)
+        if search:
+            qs = qs.filter(
+                Q(user__username__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+                | Q(skills_description__icontains=search)
+                | Q(skills__name__icontains=search)
+            )
+        qs = qs.distinct().order_by('-updated_at')[:100]
+        serializer = ArtisanListItemSerializer(qs, many=True, context={'request': request})
+        return Response(serializer.data)
+
+
 class ArtisanProfileView(APIView):
-    permission_classes = [IsAuthenticated]
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [AllowAny()]
+        return [IsAuthenticated()]
 
     def get(self, request, user_id=None):
         if user_id is None:
+            if not request.user.is_authenticated:
+                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
             user_id = request.user.id
         try:
             profile = ArtisanProfile.objects.select_related('user').prefetch_related(
                 'skills', 'work_photos', 'work_videos'
-            ).get(user_id=user_id)
+            ).get(user_id=user_id, is_active=True)
         except ArtisanProfile.DoesNotExist:
-            if user_id != request.user.id:
+            if not request.user.is_authenticated or user_id != request.user.id:
                 return Response({'detail': 'Artisan profile not found.'}, status=status.HTTP_404_NOT_FOUND)
             profile = ArtisanProfile.objects.create(user=request.user)
         serializer = ArtisanProfileSerializer(profile, context={'request': request})
         return Response(serializer.data)
 
     def put(self, request, user_id=None):
+        return self._update_profile(request, user_id)
+
+    def patch(self, request, user_id=None):
+        return self._update_profile(request, user_id)
+
+    def post(self, request, user_id=None):
+        return self._update_profile(request, user_id)
+
+    def _update_profile(self, request, user_id=None):
         if user_id and user_id != request.user.id:
             return Response({'detail': 'You can only edit your own profile.'}, status=status.HTTP_403_FORBIDDEN)
         profile, _ = ArtisanProfile.objects.get_or_create(user=request.user)
-        serializer = ArtisanProfileCreateUpdateSerializer(profile, data=request.data, partial=True)
+        serializer = ArtisanProfileCreateUpdateSerializer(
+            profile, data=request.data, partial=True, context={'request': request}
+        )
         if serializer.is_valid():
             serializer.save()
             profile.refresh_from_db()
@@ -68,6 +127,7 @@ class ArtisanProfileView(APIView):
 
 class ArtisanWorkPhotoListCreateView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
         profile = ArtisanProfile.objects.filter(user=request.user).first()
@@ -81,8 +141,9 @@ class ArtisanWorkPhotoListCreateView(APIView):
         profile = ArtisanProfile.objects.filter(user=request.user).first()
         if not profile:
             profile = ArtisanProfile.objects.create(user=request.user)
-        data = {**request.data, 'artisan': profile.pk}
-        serializer = ArtisanWorkPhotoSerializer(data=data)
+        if profile.work_photos.count() >= 10:
+            return Response({'detail': 'Maximum 10 work photos allowed.'}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = ArtisanWorkPhotoSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             serializer.save(artisan=profile)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -105,6 +166,7 @@ class ArtisanWorkPhotoDeleteView(APIView):
 
 class ArtisanWorkVideoListCreateView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
         profile = ArtisanProfile.objects.filter(user=request.user).first()
@@ -118,8 +180,9 @@ class ArtisanWorkVideoListCreateView(APIView):
         profile = ArtisanProfile.objects.filter(user=request.user).first()
         if not profile:
             profile = ArtisanProfile.objects.create(user=request.user)
-        data = {**request.data, 'artisan': profile.pk}
-        serializer = ArtisanWorkVideoSerializer(data=data)
+        if profile.work_videos.count() >= 2:
+            return Response({'detail': 'Maximum 2 work videos allowed.'}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = ArtisanWorkVideoSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             serializer.save(artisan=profile)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -148,10 +211,13 @@ class ClientRequestListView(APIView):
         country = request.query_params.get('country', '')
         state = request.query_params.get('state', '')
         my_requests = request.query_params.get('my_requests', '').lower() in ('1', 'true', 'yes')
+        my_applications = request.query_params.get('my_applications', '').lower() in ('1', 'true', 'yes')
 
         qs = ClientRequest.objects.select_related('client', 'skill').prefetch_related('applications').all()
         if my_requests:
             qs = qs.filter(client=request.user)
+        elif my_applications:
+            qs = qs.filter(applications__artisan=request.user).distinct()
         if skill_id:
             qs = qs.filter(skill_id=skill_id)
         if country:
@@ -212,7 +278,11 @@ class ClientRequestCreateView(APIView):
                 )
         out = ClientRequestSerializer(client_request, context={'request': request})
         return Response(
-            {'request': out.data, 'suggested_artisans': ArtisanProfileSerializer(suggested, many=True).data},
+            {
+                'request': out.data,
+                'suggested_artisans': ArtisanProfileSerializer(suggested, many=True, context={'request': request}).data,
+                'matched_artisans_count': len(suggested),
+            },
             status=status.HTTP_201_CREATED,
         )
 
@@ -301,21 +371,47 @@ class MatchArtisansView(APIView):
             skill = client_request.skill
             state = client_request.state
             country = client_request.country
+            city = client_request.city
         else:
-            skill_id = request.query_params.get('skill')
+            skill_id = request.query_params.get('skill') or request.query_params.get('skill_id')
             state = request.query_params.get('state', '')
             country = request.query_params.get('country', '')
+            city = request.query_params.get('city', '')
             if not skill_id:
                 return Response({'detail': 'Provide request_id or skill.'}, status=status.HTTP_400_BAD_REQUEST)
             try:
                 skill = ArtisanSkill.objects.get(pk=skill_id)
             except ArtisanSkill.DoesNotExist:
                 return Response({'detail': 'Invalid skill.'}, status=status.HTTP_400_BAD_REQUEST)
-        qs = ArtisanProfile.objects.filter(skills=skill, is_active=True)
+
+        base_qs = ArtisanProfile.objects.filter(skills=skill, is_active=True).exclude(
+            user=request.user
+        ).select_related('user').prefetch_related('skills', 'work_photos')
+
+        matched_qs = base_qs
         if state:
-            qs = qs.filter(state__iexact=state)
+            matched_qs = matched_qs.filter(state__iexact=state)
         if country:
-            qs = qs.filter(country__iexact=country)
-        qs = qs.exclude(user=request.user).select_related('user').prefetch_related('skills')[:20]
-        serializer = ArtisanProfileSerializer(qs, many=True, context={'request': request})
-        return Response(serializer.data)
+            matched_qs = matched_qs.filter(country__iexact=country)
+        if city:
+            matched_qs = matched_qs.filter(city__iexact=city)
+
+        matched = list(matched_qs[:20])
+        matched_ids = {p.id for p in matched}
+        suggested = []
+        if state or country:
+            suggested_qs = base_qs
+            if country and not state:
+                suggested_qs = suggested_qs.filter(country__iexact=country)
+            elif state:
+                suggested_qs = suggested_qs.filter(country__iexact=country or 'Nigeria').exclude(
+                    state__iexact=state
+                )
+            suggested = [p for p in suggested_qs[:15] if p.id not in matched_ids]
+
+        serializer = ArtisanProfileSerializer
+        return Response({
+            'matched': serializer(matched, many=True, context={'request': request}).data,
+            'suggested': serializer(suggested, many=True, context={'request': request}).data,
+            'matched_artisans_count': len(matched),
+        })

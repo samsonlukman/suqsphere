@@ -1241,6 +1241,7 @@ def open_app_feed(request):
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    ctx["web_url"] = f"{base_url}/app/"
     return render(request, "network/deeplink_redirect.html", ctx)
 
 
@@ -1259,6 +1260,7 @@ def open_app_marketplace(request):
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    ctx["web_url"] = f"{base_url}/app/market"
     return render(request, "network/deeplink_redirect.html", ctx)
 
 
@@ -1277,7 +1279,83 @@ def open_app_gigs(request):
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    ctx["web_url"] = f"{base_url}/app/gigs"
     return render(request, "network/deeplink_redirect.html", ctx)
+
+
+def open_app_artisans(request):
+    """Email / share entry: open mobile app artisans hub."""
+    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    canonical_url = f"{base_url}/open/artisans/"
+    app_url = "suqsphere://open/artisans"
+    ctx = _deeplink_context(
+        canonical_url,
+        app_url,
+        title="SuqSphere — Artisans",
+        description="Find local trades, book experts, and post job requests — in the SuqSphere app.",
+        og_title="SuqSphere — Artisans",
+        og_description="Hire plumbers, electricians, mechanics and more on SuqSphere.",
+        og_image_url=_default_og_image_url(request),
+    )
+    ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
+    return render(request, "network/deeplink_redirect.html", ctx)
+
+
+def _serve_spa_frontend(request, path, dist_setting_key, build_hint):
+    """Serve a Vite/React SPA build with client-side routing fallback."""
+    dist = getattr(settings, dist_setting_key, "")
+    if not dist or not os.path.isdir(dist):
+        return HttpResponse(
+            f"<h1>Web app not built</h1><p>Run: {build_hint}</p>",
+            status=503,
+            content_type="text/html",
+        )
+    safe_path = (path or "").strip("/")
+    if not safe_path:
+        safe_path = "index.html"
+    file_path = os.path.join(dist, safe_path)
+    if os.path.isdir(file_path):
+        file_path = os.path.join(file_path, "index.html")
+    if not os.path.isfile(file_path):
+        file_path = os.path.join(dist, "index.html")
+        if not os.path.isfile(file_path):
+            raise Http404("SPA index.html not found")
+    content_type = "text/html"
+    if file_path.endswith(".js"):
+        content_type = "application/javascript"
+    elif file_path.endswith(".css"):
+        content_type = "text/css"
+    elif file_path.endswith(".json"):
+        content_type = "application/json"
+    elif file_path.endswith(".svg"):
+        content_type = "image/svg+xml"
+    elif file_path.endswith(".png"):
+        content_type = "image/png"
+    elif file_path.endswith(".webp"):
+        content_type = "image/webp"
+    elif file_path.endswith(".woff2"):
+        content_type = "font/woff2"
+    return FileResponse(open(file_path, "rb"), content_type=content_type)
+
+
+def serve_artisan_web(request, path=""):
+    """Serve Artisan SPA static assets from handy-pros-africa/dist at /artisan/."""
+    return _serve_spa_frontend(
+        request,
+        path,
+        "ARTISAN_FRONTEND_DIST",
+        "cd handy-pros-africa && npm install && npm run build",
+    )
+
+
+def serve_platform_web(request, path=""):
+    """Serve platform web SPA (social, market, gigs) at /app/."""
+    return _serve_spa_frontend(
+        request,
+        path,
+        "PLATFORM_WEB_FRONTEND_DIST",
+        "cd platform-web && npm install && npm run build",
+    )
 
 
 def page_not_found(request, exception):
@@ -1375,7 +1453,12 @@ def newPost(request):
                 messages.error(request, img_err)
                 return HttpResponseRedirect(reverse("newPost"))
             PostImage.objects.create(postContent=post, post_image=image)
-        
+
+        if user.is_staff or user.is_superuser:
+            from network.notifications.tasks import broadcast_admin_post_task
+
+            broadcast_admin_post_task.delay(post.id, user.id)
+
         return HttpResponseRedirect(reverse("profile", args=[user.id]))
 
 
@@ -1475,8 +1558,7 @@ def login_view(request):
                 "message": "Invalid username and/or password."
             })
     else:
-        return HttpResponse("Coming Soon")
-        #return render(request, "network/login.html")
+        return render(request, "network/login.html")
 
 
 def logout_view(request):

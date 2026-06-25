@@ -9,6 +9,16 @@ from datetime import timedelta
 # --- BASE DIR ---
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Artisan web SPA — served at /artisan/
+ARTISAN_FRONTEND_DIST = (os.environ.get("ARTISAN_FRONTEND_DIST") or "").strip() or os.path.join(
+    BASE_DIR, "handy-pros-africa", "dist"
+)
+
+# Platform web SPA — social, market, gigs at /app/
+PLATFORM_WEB_FRONTEND_DIST = (os.environ.get("PLATFORM_WEB_FRONTEND_DIST") or "").strip() or os.path.join(
+    BASE_DIR, "platform-web", "dist"
+)
+
 # SuqSphere Hire (Vite SPA): `python manage.py build_hire` writes here; Django serves it at /hire/.
 HIRE_FRONTEND_DIST = (os.environ.get("HIRE_FRONTEND_DIST") or "").strip() or os.path.join(
     BASE_DIR, "handy-pros-africa", "dist"
@@ -47,6 +57,8 @@ FRONTEND_URL = "https://suqsphere.com"
 # Docs: https://developer.embedly.ng/home/authentication
 EMBEDLY_API_KEY = (os.environ.get("EMBEDLY_API_KEY") or "").strip()
 EMBEDLY_ORGANIZATION_ID = (os.environ.get("EMBEDLY_ORGANIZATION_ID") or "").strip()
+# Legacy Flutterwave card checkout (webhook verification only; market uses wallet).
+FLW_SECRET_KEY = (os.environ.get("FLW_SECRET_KEY") or "").strip()
 EMBEDLY_USE_STAGING = os.environ.get("EMBEDLY_USE_STAGING", "false").lower() in ("1", "true", "yes")
 # Operator gate for hidden payout entry in wallet screen.
 EMBEDLY_OPERATOR_ACCESS_PASSWORD = (os.environ.get("EMBEDLY_OPERATOR_ACCESS_PASSWORD") or "").strip()
@@ -183,6 +195,7 @@ MIDDLEWARE = [
     # NOTE: Web lockdown removed so Django web routes (e.g. password reset) work normally.
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'network.middleware.auth_token_cookie.AuthTokenCookieMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -211,7 +224,10 @@ REST_FRAMEWORK = {
         'user': '120/minute',
         'checkout': '20/hour',
         'account_export': '3/day',
+        'users_by_ids': '60/minute',
+        'account_resume': '10/hour',
     },
+    'EXCEPTION_HANDLER': 'network.api.exceptions.api_exception_handler',
 }
 
 if not DEBUG:
@@ -394,6 +410,9 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 # So nginx (different Unix user than Gunicorn/Django) can read uploaded media — avoids 403 on /media/...
 FILE_UPLOAD_PERMISSIONS = 0o644
 FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o755
+# Match nginx client_max_body_size (see config/nginx_suqsphere_production.conf)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 200 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 200 * 1024 * 1024
 
 # Source static files (checked by Django staticfiles finders)
 STATICFILES_DIRS = [
@@ -441,7 +460,19 @@ COMMUNITY_AUTOMATION_ENABLED = os.environ.get("COMMUNITY_AUTOMATION_ENABLED", "f
     "yes",
 )
 
-CELERY_BEAT_SCHEDULE = {}
+CELERY_BEAT_SCHEDULE = {
+    # Islamic quote push — 9:00 AM & 8:30 PM West Africa Time (Africa/Lagos)
+    "islamic-quote-morning": {
+        "task": "network.notifications.tasks.send_islamic_quote_notification",
+        "schedule": crontab(hour=9, minute=0),
+        "kwargs": {"run_slot": "morning"},
+    },
+    "islamic-quote-evening": {
+        "task": "network.notifications.tasks.send_islamic_quote_notification",
+        "schedule": crontab(hour=20, minute=30),
+        "kwargs": {"run_slot": "evening"},
+    },
+}
 if COMMUNITY_AUTOMATION_ENABLED:
     CELERY_BEAT_SCHEDULE.update(
         {
@@ -520,6 +551,12 @@ CHANNEL_LAYERS = {
 # ============================================================
 # 🔒 ADDITIONAL SECURITY SETTINGS (Recommended)
 # ============================================================
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    CSRF_COOKIE_SAMESITE = "Lax"
 
 # ============================================================
 # 📱 Mobile App Versioning (used by /api/app-version/)

@@ -5,7 +5,8 @@ import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { supabase } from "@/integrations/supabase/client";
+import { suqsphereApi, MilestoneRow } from "@/integrations/suqsphere/client";
+import { jobFromApi } from "@/integrations/suqsphere/adapters";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { Loader2, CheckCircle, XCircle, ShieldCheck, ArrowLeft } from "lucide-react";
@@ -22,62 +23,84 @@ interface Transaction {
 const ReleasePayment = () => {
   const { id: jobId } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { profile } = useAuth();
+  const isAdmin = profile?.user_type === "admin";
   const [transaction, setTransaction] = useState<Transaction | null>(null);
+  const [pendingMilestones, setPendingMilestones] = useState<MilestoneRow[]>([]);
+  const [jobTitle, setJobTitle] = useState("");
   const [loading, setLoading] = useState(true);
-  const [processing, setProcessing] = useState(false);
+  const [processing, setProcessing] = useState<string | null>(null);
   const [reason, setReason] = useState("");
 
   useEffect(() => {
-    if (jobId) fetchTransaction();
-  }, [jobId]);
+    if (!isAdmin) {
+      toast.error("Only SuqSphere admin can release escrow payments");
+      navigate(jobId ? `/jobs/${jobId}` : "/");
+      return;
+    }
+    if (jobId) fetchData();
+  }, [jobId, isAdmin]);
 
-  const fetchTransaction = async () => {
+  const fetchData = async () => {
     try {
-      const { data, error } = await supabase
-        .from("transactions")
-        .select("*")
-        .eq("job_id", jobId)
-        .eq("status", "held")
-        .single();
+      const [jobRow, txs] = await Promise.all([
+        suqsphereApi.getJob(jobId!),
+        suqsphereApi.listTransactions(),
+      ]);
+      const job = jobFromApi(jobRow);
+      setJobTitle(job.title);
 
-      if (error) throw error;
-      setTransaction(data);
+      const milestones = (job.milestones || []).filter(
+        (m) => m.status === "completed_pending_payout"
+      );
+      setPendingMilestones(milestones);
+
+      if (milestones.length === 0) {
+        const data = txs.find((t) => t.job_id === jobId && t.status === "held");
+        if (!data) throw new Error("No held payment");
+        setTransaction(data as Transaction);
+      }
     } catch (error) {
-      console.error("Error fetching transaction:", error);
-      toast.error("No held payment found for this job");
+      console.error("Error fetching release data:", error);
+      toast.error("No pending payout found for this job");
       navigate(`/jobs/${jobId}`);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAction = async (action: 'release' | 'refund') => {
-    if (!transaction) return;
-    setProcessing(true);
-
+  const handleMilestoneRelease = async (milestoneId: string) => {
+    setProcessing(milestoneId);
     try {
-      const { data, error } = await supabase.functions.invoke('paystack-release', {
-        body: {
-          transactionId: transaction.id,
-          action,
-          reason: reason || undefined,
-        },
-      });
-
-      if (error) throw error;
-
-      toast.success(data.message);
-      navigate(`/jobs/${jobId}`);
-    } catch (error: any) {
-      console.error("Error:", error);
-      toast.error(error.message || "Failed to process request");
+      const data = await suqsphereApi.milestoneRelease(milestoneId);
+      toast.success("Milestone payout released to expert");
+      if ((data as { job?: { status: string } }).job?.status === "completed") {
+        navigate(`/jobs/${jobId}`);
+      } else {
+        await fetchData();
+      }
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to release milestone");
     } finally {
-      setProcessing(false);
+      setProcessing(null);
     }
   };
 
-  if (loading) {
+  const handleLegacyAction = async (action: "release" | "refund") => {
+    if (!transaction) return;
+    setProcessing(action);
+    try {
+      const data = await suqsphereApi.paystackRelease(jobId!, action);
+      toast.success((data as { message?: string }).message || "Done");
+      navigate(`/jobs/${jobId}`);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to process request");
+    } finally {
+      setProcessing(null);
+    }
+  };
+
+  if (!isAdmin || loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -85,7 +108,9 @@ const ReleasePayment = () => {
     );
   }
 
-  if (!transaction) {
+  const hasMilestones = pendingMilestones.length > 0;
+
+  if (!hasMilestones && !transaction) {
     return null;
   }
 
@@ -94,8 +119,8 @@ const ReleasePayment = () => {
       <Header />
 
       <main className="container py-8 max-w-2xl">
-        <Button 
-          variant="ghost" 
+        <Button
+          variant="ghost"
           className="mb-6"
           onClick={() => navigate(`/jobs/${jobId}`)}
         >
@@ -107,64 +132,104 @@ const ReleasePayment = () => {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-primary" />
-              Release Payment
+              Admin — Release escrow
             </CardTitle>
             <CardDescription>
-              Your payment of ₦{transaction.amount.toLocaleString()} is being held securely.
+              {hasMilestones
+                ? `Release milestone payouts for "${jobTitle}".`
+                : `₦${transaction!.amount.toLocaleString()} is held in escrow for this job.`}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="space-y-3 p-4 bg-muted rounded-lg">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Total paid</span>
-                <span className="font-medium">₦{transaction.amount.toLocaleString()}</span>
+            {hasMilestones ? (
+              <div className="space-y-4">
+                {pendingMilestones.map((m) => (
+                  <div key={m.id} className="p-4 bg-muted rounded-lg space-y-3">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="font-medium">{m.title}</p>
+                        <p className="text-sm text-muted-foreground capitalize">
+                          {m.status.replace(/_/g, " ")}
+                        </p>
+                      </div>
+                      <p className="font-bold text-primary">₦{Number(m.amount).toLocaleString()}</p>
+                    </div>
+                    <div className="text-xs text-muted-foreground space-y-1">
+                      <div className="flex justify-between">
+                        <span>Platform fee</span>
+                        <span>₦{Number(m.platform_fee).toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between font-medium text-foreground">
+                        <span>Expert receives</span>
+                        <span>₦{Number(m.amount).toLocaleString()}</span>
+                      </div>
+                    </div>
+                    <Button
+                      className="w-full"
+                      onClick={() => handleMilestoneRelease(m.id)}
+                      disabled={processing === m.id}
+                    >
+                      {processing === m.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                      ) : (
+                        <CheckCircle className="h-4 w-4 mr-2" />
+                      )}
+                      Release milestone payout
+                    </Button>
+                  </div>
+                ))}
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Platform fee</span>
-                <span>₦{transaction.platform_fee.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between border-t pt-2">
-                <span className="font-medium">Expert receives</span>
-                <span className="font-bold text-primary">₦{transaction.expert_amount.toLocaleString()}</span>
-              </div>
-            </div>
+            ) : (
+              <>
+                <div className="space-y-3 p-4 bg-muted rounded-lg">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Total in escrow</span>
+                    <span className="font-medium">₦{transaction!.amount.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Platform fee</span>
+                    <span>₦{transaction!.platform_fee.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between border-t pt-2">
+                    <span className="font-medium">Expert receives</span>
+                    <span className="font-bold text-primary">₦{transaction!.expert_amount.toLocaleString()}</span>
+                  </div>
+                </div>
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Notes (optional)</label>
-              <Textarea
-                placeholder="Add any notes about the job completion..."
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                rows={3}
-              />
-            </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Notes (optional)</label>
+                  <Textarea
+                    placeholder="Admin notes about verification..."
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    rows={3}
+                  />
+                </div>
 
-            <div className="flex gap-3">
-              <Button 
-                className="flex-1" 
-                onClick={() => handleAction('release')}
-                disabled={processing}
-              >
-                {processing ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                ) : (
-                  <CheckCircle className="h-4 w-4 mr-2" />
-                )}
-                Release Payment
-              </Button>
-              <Button 
-                variant="outline" 
-                onClick={() => handleAction('refund')}
-                disabled={processing}
-              >
-                <XCircle className="h-4 w-4 mr-2" />
-                Request Refund
-              </Button>
-            </div>
-
-            <p className="text-xs text-muted-foreground text-center">
-              By releasing payment, you confirm the job was completed satisfactorily.
-            </p>
+                <div className="flex gap-3">
+                  <Button
+                    className="flex-1"
+                    onClick={() => handleLegacyAction("release")}
+                    disabled={!!processing}
+                  >
+                    {processing === "release" ? (
+                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                    ) : (
+                      <CheckCircle className="h-4 w-4 mr-2" />
+                    )}
+                    Pay expert from escrow
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => handleLegacyAction("refund")}
+                    disabled={!!processing}
+                  >
+                    <XCircle className="h-4 w-4 mr-2" />
+                    Refund client
+                  </Button>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
       </main>

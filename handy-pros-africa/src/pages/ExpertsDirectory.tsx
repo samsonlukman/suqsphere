@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { ExpertCard } from "@/components/ExpertCard";
+import { ExpertsMap } from "@/components/ExpertsMap";
 import { AnimatedElement } from "@/components/ui/animated-element";
 import { ExpertCardSkeleton } from "@/components/ui/skeleton-card";
 import { Button } from "@/components/ui/button";
@@ -18,8 +19,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { categories, nigerianStates, lagosAreas } from "@/lib/constants";
 import { useExperts } from "@/hooks/useExperts";
-import { Search, MapPin, Filter, X, SlidersHorizontal, UserPlus, ChevronDown, DollarSign, LayoutGrid, List } from "lucide-react";
-import { Slider } from "@/components/ui/slider";
+import { useGeolocation } from "@/hooks/useGeolocation";
+import { Search, MapPin, Filter, X, SlidersHorizontal, UserPlus, ChevronDown, LayoutGrid, List, Map, Navigation, Loader2 } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetFooter, SheetClose } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
@@ -29,12 +30,18 @@ const ExpertsDirectory = () => {
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get("category") || "all");
   const [selectedState, setSelectedState] = useState(searchParams.get("state") || "all");
   const [selectedArea, setSelectedArea] = useState(searchParams.get("area") || "all");
-  const [sortBy, setSortBy] = useState<"rating" | "reviews" | "experience" | "jobs" | "price_low" | "price_high">("rating");
+  const [sortBy, setSortBy] = useState<"rating" | "reviews" | "experience" | "jobs" | "distance">("rating");
   const [showVerifiedOnly, setShowVerifiedOnly] = useState(false);
   const [showAvailableOnly, setShowAvailableOnly] = useState(false);
-  const [priceRange, setPriceRange] = useState<[number, number]>([0, 50000]);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "list" | "map">("grid");
+  const { coords, loading: geoLoading, error: geoError, requestLocation, clearLocation } = useGeolocation();
+
+  useEffect(() => {
+    if (coords) {
+      setSortBy("distance");
+    }
+  }, [coords?.lat, coords?.lng]);
 
   // Fetch experts from database
   const { data: experts = [], isLoading, error } = useExperts({
@@ -43,9 +50,9 @@ const ExpertsDirectory = () => {
     area: selectedArea,
     verifiedOnly: showVerifiedOnly,
     availableOnly: showAvailableOnly,
-    minPrice: priceRange[0] > 0 ? priceRange[0] : undefined,
-    maxPrice: priceRange[1] < 50000 ? priceRange[1] : undefined,
-    sortBy,
+    sortBy: coords ? sortBy : sortBy === "distance" ? "rating" : sortBy,
+    lat: coords?.lat,
+    lng: coords?.lng,
     searchQuery,
   });
 
@@ -56,18 +63,16 @@ const ExpertsDirectory = () => {
     setSelectedArea("all");
     setShowVerifiedOnly(false);
     setShowAvailableOnly(false);
-    setPriceRange([0, 50000]);
     setSearchParams({});
   };
 
-  const hasActiveFilters = searchQuery || selectedCategory !== "all" || selectedState !== "all" || showVerifiedOnly || showAvailableOnly || priceRange[0] > 0 || priceRange[1] < 50000;
+  const hasActiveFilters = searchQuery || selectedCategory !== "all" || selectedState !== "all" || showVerifiedOnly || showAvailableOnly;
   
   const activeFilterCount = [
     selectedCategory !== "all",
     selectedState !== "all",
     showVerifiedOnly,
     showAvailableOnly,
-    priceRange[0] > 0 || priceRange[1] < 50000,
   ].filter(Boolean).length;
 
   const FilterPanel = ({ isMobile = false }: { isMobile?: boolean }) => (
@@ -121,27 +126,6 @@ const ExpertsDirectory = () => {
           </Select>
         </div>
       )}
-
-      {/* Price Range */}
-      <div>
-        <label className="text-sm font-medium text-foreground mb-2 block">
-          Price Range (₦/hr)
-        </label>
-        <div className="px-1">
-          <Slider
-            value={priceRange}
-            onValueChange={(val) => setPriceRange(val as [number, number])}
-            min={0}
-            max={50000}
-            step={500}
-            className="mb-2"
-          />
-          <div className="flex justify-between text-xs text-muted-foreground">
-            <span>₦{priceRange[0].toLocaleString()}</span>
-            <span>₦{priceRange[1].toLocaleString()}</span>
-          </div>
-        </div>
-      </div>
 
       {/* Checkboxes */}
       <div className="space-y-4">
@@ -222,6 +206,20 @@ const ExpertsDirectory = () => {
             </div>
             
             <div className="flex gap-2 sm:gap-3">
+              <Button
+                variant={coords ? "default" : "outline"}
+                className="h-12 flex-shrink-0"
+                onClick={coords ? clearLocation : requestLocation}
+                disabled={geoLoading}
+              >
+                {geoLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Navigation className="h-4 w-4 sm:mr-2" />
+                )}
+                <span className="hidden sm:inline">{coords ? "Near me" : "Use location"}</span>
+              </Button>
+
               {/* Sort */}
               <Select value={sortBy} onValueChange={(v) => setSortBy(v as typeof sortBy)}>
                 <SelectTrigger className="w-full sm:w-[160px] h-12">
@@ -229,12 +227,11 @@ const ExpertsDirectory = () => {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  {coords && <SelectItem value="distance">Nearest first</SelectItem>}
                   <SelectItem value="rating">Highest Rated</SelectItem>
                   <SelectItem value="reviews">Most Reviews</SelectItem>
                   <SelectItem value="experience">Most Experienced</SelectItem>
                   <SelectItem value="jobs">Most Jobs</SelectItem>
-                  <SelectItem value="price_low">Lowest Price</SelectItem>
-                  <SelectItem value="price_high">Highest Price</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -251,8 +248,8 @@ const ExpertsDirectory = () => {
                     )}
                   </Button>
                 </SheetTrigger>
-                <SheetContent side="bottom" className="h-[85vh] rounded-t-3xl">
-                  <SheetHeader className="text-left pb-4 border-b">
+                <SheetContent side="bottom" className="h-[85vh] rounded-t-3xl flex flex-col">
+                  <SheetHeader className="text-left pb-4 border-b shrink-0">
                     <SheetTitle className="flex items-center justify-between">
                       <span>Filters</span>
                       {hasActiveFilters && (
@@ -262,10 +259,13 @@ const ExpertsDirectory = () => {
                       )}
                     </SheetTitle>
                   </SheetHeader>
-                  <div className="mt-6 overflow-y-auto h-full">
+                  <div className="flex-1 overflow-y-auto mt-6 pb-28">
                     <FilterPanel isMobile />
                   </div>
-                  <SheetFooter className="absolute bottom-0 left-0 right-0 p-4 bg-background border-t">
+                  <SheetFooter className="shrink-0 p-4 bg-background border-t gap-2 sm:flex-row">
+                    <Button variant="outline" className="w-full h-12" onClick={() => setMobileFiltersOpen(false)}>
+                      Cancel
+                    </Button>
                     <SheetClose asChild>
                       <Button className="w-full h-12" size="lg">
                         Show {experts.length} Results
@@ -277,6 +277,10 @@ const ExpertsDirectory = () => {
             </div>
           </div>
         </AnimatedElement>
+
+        {geoError && (
+          <p className="text-sm text-destructive mb-4">{geoError}</p>
+        )}
 
         {/* Active Filters Badges */}
         {hasActiveFilters && (
@@ -304,12 +308,6 @@ const ExpertsDirectory = () => {
                 <Badge variant="secondary" className="gap-1 h-8 px-3">
                   Available Now
                   <X className="h-3 w-3 cursor-pointer ml-1" onClick={() => setShowAvailableOnly(false)} />
-                </Badge>
-              )}
-              {(priceRange[0] > 0 || priceRange[1] < 50000) && (
-                <Badge variant="secondary" className="gap-1 h-8 px-3">
-                  ₦{priceRange[0].toLocaleString()} - ₦{priceRange[1].toLocaleString()}
-                  <X className="h-3 w-3 cursor-pointer ml-1" onClick={() => setPriceRange([0, 50000])} />
                 </Badge>
               )}
             </div>
@@ -340,8 +338,8 @@ const ExpertsDirectory = () => {
                   <>Showing <span className="font-semibold text-foreground">{experts.length}</span> experts</>
                 )}
               </p>
-              {/* Grid/List Toggle - Desktop only */}
-              <div className="hidden md:flex items-center gap-1 bg-muted rounded-lg p-1">
+              {/* Grid/List/Map Toggle */}
+              <div className="flex items-center gap-1 bg-muted rounded-lg p-1">
                 <Button
                   variant={viewMode === "grid" ? "default" : "ghost"}
                   size="icon"
@@ -353,10 +351,18 @@ const ExpertsDirectory = () => {
                 <Button
                   variant={viewMode === "list" ? "default" : "ghost"}
                   size="icon"
-                  className="h-8 w-8"
+                  className="h-8 w-8 hidden md:inline-flex"
                   onClick={() => setViewMode("list")}
                 >
                   <List className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant={viewMode === "map" ? "default" : "ghost"}
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => setViewMode("map")}
+                >
+                  <Map className="h-4 w-4" />
                 </Button>
               </div>
             </div>
@@ -368,6 +374,16 @@ const ExpertsDirectory = () => {
                 ))}
               </div>
             ) : experts.length > 0 ? (
+              viewMode === "map" ? (
+                <AnimatedElement animation="fade-in-up">
+                  <ExpertsMap experts={experts} userCoords={coords} />
+                  <p className="text-xs text-muted-foreground mt-3">
+                    {coords
+                      ? "Sorted by distance from your location. Tap a pin for details."
+                      : "Enable location to sort by distance. Showing experts on map."}
+                  </p>
+                </AnimatedElement>
+              ) : (
               <>
                 {/* Mobile: Compact cards */}
                 <div className="grid grid-cols-1 gap-3 md:hidden">
@@ -390,6 +406,7 @@ const ExpertsDirectory = () => {
                   ))}
                 </div>
               </>
+              )
             ) : (
               <AnimatedElement animation="fade-in-up">
                 <div className="text-center py-12 md:py-16">

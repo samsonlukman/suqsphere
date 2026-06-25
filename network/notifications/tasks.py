@@ -14,6 +14,7 @@ from openai import OpenAI, APIError
 from network.models import User, Notification, Product, DeviceToken
 from .service import NotificationService
 from .ramadan_reminders import get_reminder_for_day
+from .islamic_quote_broadcast import broadcast_islamic_quote
 from network.notifications.utils import send_push
 
 
@@ -286,5 +287,76 @@ def send_ramadan_reminder_test(username=None, user_id=None):
         if dt.token:
             send_push(dt.token, title, message, data=push_data, category_id="ramadan_reminder")
             sent += 1
-    print("✅ Ramadan test push sent to user %s (%d device(s)). Have app in foreground to see top popup." % (user.username, sent))
+    print(f"✅ Ramadan test push sent to user %s (%d device(s)). Have app in foreground to see top popup." % (user.username, sent))
     return {"username": user.username, "devices": sent}
+
+
+# ============================================================
+# 📿 Islamic life/business quote push (9:00 AM & 8:30 PM WAT)
+# ============================================================
+@shared_task(bind=True, autoretry_for=(Exception,), retry_kwargs={"max_retries": 2, "countdown": 120})
+def send_islamic_quote_notification(self, run_slot="morning"):
+    """
+    Send one quote from the DB pool to all users with push tokens.
+    run_slot: 'morning' (9:00 WAT) or 'evening' (20:30 WAT).
+    Each quote is deleted after use — never repeated.
+    """
+    print("=" * 60)
+    print(f"📿 ISLAMIC QUOTE ({run_slot}) starting")
+    print("=" * 60)
+    result = broadcast_islamic_quote(run_slot=run_slot)
+    print(f"✅ Islamic quote task finished: {result}")
+    return result
+
+
+@shared_task
+def send_islamic_quote_notification_test(username=None, user_id=None, run_slot="morning"):
+    """Send the next pooled quote to one user (for testing)."""
+    from network.models import IslamicQuote
+
+    user = None
+    if user_id:
+        user = User.objects.filter(id=user_id).first()
+    if not user and username:
+        user = User.objects.filter(username=username).first()
+    if not user:
+        print("❌ No user found for username=%s user_id=%s" % (username, user_id))
+        return
+
+    from .islamic_quote_broadcast import pop_next_quote, SLOT_TITLES
+
+    popped = pop_next_quote()
+    if not popped:
+        print("❌ Quote pool empty")
+        return {"status": "pool_empty"}
+
+    text, source, category = popped
+    message = f"{text}\n— {source}" if source else text
+    title = SLOT_TITLES.get(run_slot, SLOT_TITLES["morning"])
+    push_data = {"type": "islamic_quote", "notification_type": "system", "run_slot": run_slot}
+
+    Notification.objects.create(
+        recipient=user,
+        sender=None,
+        notification_type="system",
+        message=message,
+        metadata={"islamic_quote": True, "run_slot": run_slot, "quote_category": category},
+    )
+    sent = 0
+    for dt in user.device_tokens.all():
+        if dt.token:
+            send_push(dt.token, title, message, data=push_data, category_id="islamic_quote")
+            sent += 1
+    remaining = IslamicQuote.objects.count()
+    print(f"✅ Test quote sent to {user.username} ({sent} device(s)). {remaining} quotes left.")
+    return {"username": user.username, "devices": sent, "remaining_quotes": remaining}
+
+
+@shared_task(bind=True, autoretry_for=(Exception,), retry_kwargs={"max_retries": 2, "countdown": 30})
+def broadcast_admin_post_task(self, post_id: int, sender_id: int):
+    """Notify all active users when staff publishes a feed post."""
+    from network.notifications.admin_post_broadcast import broadcast_admin_post_to_all_users
+
+    result = broadcast_admin_post_to_all_users(post_id, sender_id)
+    print(f"👑 Admin post broadcast complete: {result}")
+    return result

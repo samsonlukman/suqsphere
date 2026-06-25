@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { RatingStars } from "@/components/RatingStars";
 import { VerificationBadge, AvailabilityBadge } from "@/components/Badges";
 import { Expert } from "@/lib/types";
-import { MapPin, Briefcase, MessageSquare, Phone, ChevronRight } from "lucide-react";
+import { MapPin, Briefcase, ChevronRight, Navigation } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatDistanceKm } from "@/hooks/useGeolocation";
 
 interface ExpertCardProps {
   expert: Expert;
@@ -20,6 +21,7 @@ export function ExpertCard({ expert, variant = "default", className }: ExpertCar
     .map((n) => n[0])
     .join("")
     .toUpperCase();
+  const distanceLabel = formatDistanceKm(expert.distanceKm);
 
   // List variant — horizontal layout for desktop
   if (variant === "list") {
@@ -54,8 +56,14 @@ export function ExpertCard({ expert, variant = "default", className }: ExpertCar
               <span className="text-xs">({expert.reviewCount})</span>
               <span className="hidden sm:flex items-center gap-1">
                 <MapPin className="h-3.5 w-3.5" />
-                {expert.location.area}, {expert.location.state}
+                {expert.location.area || expert.location.city}, {expert.location.state}
               </span>
+              {distanceLabel && (
+                <span className="hidden sm:flex items-center gap-1 text-primary font-medium">
+                  <Navigation className="h-3.5 w-3.5" />
+                  {distanceLabel}
+                </span>
+              )}
               <span className="hidden sm:flex items-center gap-1">
                 <Briefcase className="h-3.5 w-3.5" />
                 {expert.yearsExperience}y • {expert.completedJobs} jobs
@@ -64,11 +72,6 @@ export function ExpertCard({ expert, variant = "default", className }: ExpertCar
           </div>
 
           <div className="flex flex-col items-end gap-2 flex-shrink-0">
-            {expert.hourlyRate && (
-              <span className="text-lg font-bold text-secondary">
-                ₦{expert.hourlyRate.toLocaleString()}<span className="text-xs font-normal text-muted-foreground">/hr</span>
-              </span>
-            )}
             <Button size="sm" asChild>
               <Link to={`/experts/${expert.id}`}>View Profile</Link>
             </Button>
@@ -121,9 +124,9 @@ export function ExpertCard({ expert, variant = "default", className }: ExpertCar
                 <span className="text-2xs text-muted-foreground">
                   ({expert.reviewCount})
                 </span>
-                {expert.hourlyRate && (
-                  <span className="text-2xs font-semibold text-secondary ml-auto">
-                    ₦{expert.hourlyRate.toLocaleString()}/hr
+                {distanceLabel && (
+                  <span className="text-2xs font-medium text-primary">
+                    {distanceLabel}
                   </span>
                 )}
               </div>
@@ -193,19 +196,18 @@ export function ExpertCard({ expert, variant = "default", className }: ExpertCar
             </div>
           </div>
 
-          {/* Info & Pricing */}
+          {/* Info */}
           <div className="mt-4 space-y-2">
-            {expert.hourlyRate && (
-              <div className="flex items-center justify-between">
-                <span className="text-lg font-bold text-secondary">
-                  ₦{expert.hourlyRate.toLocaleString()}<span className="text-xs font-normal text-muted-foreground">/hr</span>
-                </span>
-              </div>
-            )}
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <MapPin className="h-4 w-4 flex-shrink-0 text-primary/60" />
-              <span className="truncate">{expert.location.area}, {expert.location.state}</span>
+              <span className="truncate">{expert.location.area || expert.location.city}, {expert.location.state}</span>
             </div>
+            {distanceLabel && (
+              <div className="flex items-center gap-2 text-sm text-primary font-medium">
+                <Navigation className="h-4 w-4 flex-shrink-0" />
+                <span>{distanceLabel}</span>
+              </div>
+            )}
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Briefcase className="h-4 w-4 flex-shrink-0 text-primary/60" />
               <span>{expert.yearsExperience} years • {expert.completedJobs} jobs done</span>
@@ -227,13 +229,9 @@ export function ExpertCard({ expert, variant = "default", className }: ExpertCar
         </div>
 
         {/* Actions */}
-        <div className="flex gap-2 p-4 pt-0">
-          <Button variant="outline" className="flex-1 h-11" asChild>
+        <div className="p-4 pt-0">
+          <Button variant="outline" className="w-full h-11" asChild>
             <Link to={`/experts/${expert.id}`}>View Profile</Link>
-          </Button>
-          <Button className="flex-1 h-11 gap-2 group/btn">
-            <MessageSquare className="h-4 w-4 transition-transform group-hover/btn:scale-110" />
-            Contact
           </Button>
         </div>
       </CardContent>

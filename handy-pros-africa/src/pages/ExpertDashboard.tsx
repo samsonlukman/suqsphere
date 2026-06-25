@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useJobs, useUpdateJobStatus } from "@/hooks/useJobs";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { RatingStars } from "@/components/RatingStars";
 import { VerificationBadge, AvailabilityBadge } from "@/components/Badges";
 import { toast } from "sonner";
@@ -17,6 +18,7 @@ import {
   CheckCircle, Clock, AlertCircle, Settings,
   Calendar, Loader2
 } from "lucide-react";
+import { HIRE_STATUS_LABELS, PENDING_QUOTE_STATUSES } from "@/lib/hireStatus";
 
 interface Job {
   id: string;
@@ -31,51 +33,41 @@ interface Job {
 
 const ExpertDashboard = () => {
   const { user, profile, expertProfile, refreshProfile } = useAuth();
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: jobList = [], isLoading: loading, refetch } = useJobs('expert');
+  const updateStatus = useUpdateJobStatus();
   const [updating, setUpdating] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchJobs();
-  }, []);
-
-  const fetchJobs = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("jobs")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
-      setJobs(data || []);
-    } catch (error) {
-      console.error("Error fetching jobs:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const jobs = jobList.map((j) => ({
+    id: j.id,
+    title: j.title,
+    description: j.description,
+    status: j.status,
+    created_at: j.createdAt,
+    scheduled_date: j.scheduledDate || null,
+    client_id: j.clientId,
+    price: j.price,
+  }));
 
   const updateJobStatus = async (jobId: string, newStatus: "confirmed" | "cancelled") => {
     setUpdating(jobId);
     try {
-      const { error } = await supabase
-        .from("jobs")
-        .update({ status: newStatus })
-        .eq("id", jobId);
-
-      if (error) throw error;
-
-      setJobs(jobs.map(j => j.id === jobId ? { ...j, status: newStatus } : j));
+      if (newStatus === 'confirmed') {
+        await suqsphereApi.respondBooking(Number(jobId), 'accept');
+      } else {
+        await suqsphereApi.respondBooking(Number(jobId), 'decline');
+      }
+      await refetch();
       toast.success(newStatus === "confirmed" ? "Job accepted!" : "Job declined");
-    } catch (error: any) {
-      toast.error(error.message || "Failed to update job");
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : "Failed to update job";
+      toast.error(msg);
     } finally {
       setUpdating(null);
     }
   };
 
-  const pendingJobs = jobs.filter(j => j.status === "requested");
-  const activeJobs = jobs.filter(j => ["confirmed", "in_progress"].includes(j.status));
+  const pendingJobs = jobs.filter(j => (PENDING_QUOTE_STATUSES as readonly string[]).includes(j.status));
+  const activeJobs = jobs.filter(j => ["confirmed", "in_progress", "pending_payout"].includes(j.status));
   const completedJobs = jobs.filter(j => j.status === "completed");
 
   const profileCompletion = calculateProfileCompletion();
@@ -92,14 +84,28 @@ const ExpertDashboard = () => {
   }
 
   const getStatusBadge = (status: string) => {
-    const config: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-      requested: { label: "New Request", variant: "destructive" },
-      confirmed: { label: "Confirmed", variant: "default" },
-      in_progress: { label: "In Progress", variant: "default" },
-      completed: { label: "Completed", variant: "outline" },
-      cancelled: { label: "Cancelled", variant: "secondary" },
+    const expertLabels: Record<string, string> = {
+      requested: "Send quote",
+      quoted: "Awaiting client",
+      awaiting_payment: "Awaiting payment",
+      confirmed: "Paid — start job",
+      in_progress: "In Progress",
+      pending_payout: "Awaiting payout",
+      completed: "Completed & paid",
+      cancelled: "Cancelled",
     };
-    const { label, variant } = config[status] || { label: status, variant: "secondary" };
+    const label = expertLabels[status] || HIRE_STATUS_LABELS[status] || status;
+    const variantMap: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
+      requested: "destructive",
+      quoted: "secondary",
+      awaiting_payment: "secondary",
+      confirmed: "default",
+      in_progress: "default",
+      pending_payout: "secondary",
+      completed: "outline",
+      cancelled: "secondary",
+    };
+    const variant = variantMap[status] || "secondary";
     return <Badge variant={variant}>{label}</Badge>;
   };
 
@@ -189,6 +195,21 @@ const ExpertDashboard = () => {
           </Card>
         </div>
 
+        {/* Quick link for experts */}
+        <Card className="mb-8">
+          <CardContent className="p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div>
+              <p className="font-medium">Open jobs from clients</p>
+              <p className="text-sm text-muted-foreground">
+                Browse posted jobs and send milestone proposals
+              </p>
+            </div>
+            <Button asChild>
+              <Link to="/jobs/open">Browse open jobs</Link>
+            </Button>
+          </CardContent>
+        </Card>
+
         {/* Jobs Tabs */}
         <Tabs defaultValue="requests">
           <TabsList>
@@ -228,23 +249,10 @@ const ExpertDashboard = () => {
                           )}
                         </div>
                         <div className="flex flex-col gap-2">
-                          <Button 
-                            size="sm" 
-                            onClick={() => updateJobStatus(job.id, "confirmed")}
-                            disabled={updating === job.id}
-                          >
-                            {updating === job.id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Accept"}
-                          </Button>
-                          <Button 
-                            variant="outline" 
-                            size="sm"
-                            onClick={() => updateJobStatus(job.id, "cancelled")}
-                            disabled={updating === job.id}
-                          >
-                            Decline
-                          </Button>
-                          <Button variant="ghost" size="sm" asChild>
-                            <Link to={`/jobs/${job.id}`}>Details</Link>
+                          <Button size="sm" asChild>
+                            <Link to={`/jobs/${job.id}`}>
+                              {job.status === "requested" ? "Review & quote" : "View job"}
+                            </Link>
                           </Button>
                         </div>
                       </div>

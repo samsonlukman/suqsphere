@@ -1,0 +1,47 @@
+{% extends "network/landing_base.html" %}
+
+{% block title %}Contact — SuqSphere{% endblock %}
+{% block meta_description %}Contact SuqSphere — support, partnerships, and general enquiries.{% endblock %}
+
+{% block content %}
+<section class="hero" style="padding: 100px 0 60px;">
+  <div class="container">
+    <div style="max-width: 720px; margin: 0 auto; text-align: center;">
+      <div class="label reveal">Get in touch</div>
+      <h1 class="reveal" style="margin-top: 24px; font-size: clamp(2.25rem, 5vw, 3.25rem); line-height: 1.2;">We'd love to hear from you</h1>
+      <p class="reveal" style="margin-top: 20px; font-size: 18px; color: var(--muted); line-height: 1.75;">
+        Questions, partnerships, press, or help with your account — reach out and we'll respond as soon as we can.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="card-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-top: 0;">
+      <article class="feature-card reveal">
+        <div class="feature-icon green">✉️</div>
+        <h3>Support</h3>
+        <p><a href="mailto:support@suqsphere.com">support@suqsphere.com</a></p>
+        <p style="font-size: 14px; color: var(--muted); margin-top: 8px;">Account help, orders, gigs, and artisans.</p>
+      </article>
+      <article class="feature-card reveal">
+        <div class="feature-icon yellow">🤝</div>
+        <h3>Business &amp; partnerships</h3>
+        <p><a href="mailto:support@suqsphere.com?subject=Business%20enquiry">support@suqsphere.com</a></p>
+        <p style="font-size: 14px; color: var(--muted); margin-top: 8px;">Vendors, integrations, and demos.</p>
+      </article>
+      <article class="feature-card reveal">
+        <div class="feature-icon green">📱</div>
+          <h3>Get the app</h3>
+          <p>
+            <a href="https://apps.apple.com/us/app/suqsphere/id6759906810" target="_blank" rel="noopener noreferrer">App Store</a>
+            ·
+            <a href="https://play.google.com/store/apps/details?id=com.app.suqsphere" target="_blank" rel="noopener noreferrer">Google Play</a>
+          </p>
+        <p style="font-size: 14px; color: var(--muted); margin-top: 8px;">iOS and Android.</p>
+      </article>
+    </div>
+  </div>
+</section>
+{% endblock %}

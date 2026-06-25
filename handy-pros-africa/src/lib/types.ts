@@ -16,6 +16,9 @@ export interface Expert {
     city: string;
     area: string;
   };
+  latitude?: number | null;
+  longitude?: number | null;
+  distanceKm?: number | null;
   rating: number;
   reviewCount: number;
   completedJobs: number;
@@ -69,12 +72,15 @@ export interface Job {
   id: string;
   clientId: string;
   clientName: string;
+  clientAvatarUrl?: string;
+  requiredSkillName?: string;
   expertId: string;
   expertName: string;
   categoryId: string;
   title: string;
   description: string;
-  status: 'requested' | 'confirmed' | 'in_progress' | 'completed' | 'cancelled';
+  status: 'requested' | 'quoted' | 'awaiting_payment' | 'confirmed' | 'in_progress' | 'pending_payout' | 'completed' | 'cancelled';
+  isOpenJob?: boolean;
   scheduledDate?: string;
   scheduledTime?: string;
   location: {
@@ -84,6 +90,26 @@ export interface Job {
     address: string;
   };
   price?: number;
+  estimatedBudget?: number;
+  agreedPrice?: number | null;
+  isFunded?: boolean;
+  acceptedQuote?: import('@/integrations/suqsphere/client').QuoteRow | null;
+  pendingQuote?: import('@/integrations/suqsphere/client').QuoteRow | null;
+  viewerQuote?: import('@/integrations/suqsphere/client').QuoteRow | null;
+  pendingQuotes?: import('@/integrations/suqsphere/client').QuoteRow[];
+  milestones?: import('@/integrations/suqsphere/client').MilestoneRow[];
+  nextMilestone?: import('@/integrations/suqsphere/client').MilestoneRow | null;
+  paymentSummary?: {
+    quote_amount: number;
+    platform_fee: number;
+    total_due: number;
+    fee_rate: number;
+    milestone_id?: string;
+    milestone_title?: string;
+  } | null;
+  viewerIsClient?: boolean;
+  viewerIsExpert?: boolean;
+  viewerCanQuote?: boolean;
   createdAt: string;
   updatedAt: string;
 }

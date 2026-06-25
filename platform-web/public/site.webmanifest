@@ -1,0 +1,20 @@
+{
+  "name": "SuqSphere Hire",
+  "short_name": "SuqSphere",
+  "start_url": "/artisan/",
+  "display": "standalone",
+  "background_color": "#354b32",
+  "theme_color": "#fee367",
+  "icons": [
+    {
+      "src": "/artisan/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/artisan/logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

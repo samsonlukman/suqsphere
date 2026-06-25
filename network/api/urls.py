@@ -8,6 +8,7 @@ from network.api import market_views
 from network.api import services_views, jobs_views, safety_views, escrow_views, crowdfunding_views, bug_report_views
 from network.api import location_views
 from network.api import artisan_views
+from network.api import gigs_hire_views
 from network.api import embedly_wallet_views
 from network.api import group_views
 from rest_framework.routers import DefaultRouter
@@ -250,11 +251,18 @@ urlpatterns = [
     path('sales/', market_views.my_sales, name='sales-history'),
     path('record-purchase/', CreateCompletedPurchaseView.as_view(), name='record-purchase'),
     
+    # Artisan consolidated namespace (mobile + web)
+    path('artisan/', include('network.api.artisan_urls')),
+
     # Services Marketplace (Gigs) URLs
     path('service-categories/', services_views.ServiceCategoryListView.as_view(), name='service-categories'),
+    path('experts/', gigs_hire_views.ExpertListView.as_view(), name='experts-list'),
+    path('experts/<int:user_id>/', gigs_hire_views.ExpertDetailView.as_view(), name='experts-detail'),
     path('gigs/', services_views.GigListView.as_view(), name='gig-list'),
     path('gigs/create/', services_views.GigCreateView.as_view(), name='gig-create'),
+    path('gigs/book/', gigs_hire_views.GigDirectBookView.as_view(), name='gig-book'),
     path('gigs/my-gigs/', services_views.MyGigsView.as_view(), name='my-gigs'),
+    path('gigs/<int:pk>/respond/', gigs_hire_views.GigDirectRespondView.as_view(), name='gig-respond'),
     path('gigs/<int:pk>/', services_views.GigDetailView.as_view(), name='gig-detail'),
     path('gigs/<int:pk>/fund/', services_views.GigFundingInitializeView.as_view(), name='gig-fund'),
     path('gigs/<int:pk>/fund/callback/', services_views.GigFundingCallbackView.as_view(), name='gig-fund-callback'),
@@ -264,6 +272,7 @@ urlpatterns = [
     path('gigs/<int:pk>/dispute/', services_views.GigDisputeCreateView.as_view(), name='gig-dispute-create'),
     path('gigs/recommended/', services_views.RecommendedGigsView.as_view(), name='recommended-gigs'),
     path('gigs/<int:gig_id>/conversation/<int:freelancer_id>/', services_views.GigConversationView.as_view(), name='gig-conversation'),
+    path('gigs/<int:gig_id>/messages/<int:other_user_id>/', services_views.GigChatMessagesView.as_view(), name='gig-chat-messages'),
     path('gig-profile/', services_views.GigProfileView.as_view(), name='gig-profile'),
     path('gig-profile/<int:user_id>/', services_views.GigProfileView.as_view(), name='gig-profile-user'),
     path('gig-applications/', services_views.GigApplicationListView.as_view(), name='gig-application-list'),
@@ -284,7 +293,8 @@ urlpatterns = [
     path('service-reviews/<int:user_id>/', services_views.ServiceReviewListView.as_view(), name='service-reviews-user'),
     path('service-reviews/create/', services_views.ServiceReviewListView.as_view(), name='service-reviews-create'),
     
-    # Artisans URLs (artisan profiles, client requests, match & notify)
+    # Artisans URLs (legacy aliases — prefer /api/artisan/)
+    path('artisans/', artisan_views.ArtisanDirectoryListView.as_view(), name='artisan-directory-legacy'),
     path('artisan-skills/', artisan_views.ArtisanSkillListView.as_view(), name='artisan-skills'),
     path('artisan-profile/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile'),
     path('artisan-profile/<int:user_id>/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile-user'),

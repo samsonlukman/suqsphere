@@ -25,6 +25,8 @@ import Privacy from "./pages/Privacy";
 import Terms from "./pages/Terms";
 import PaymentCallback from "./pages/PaymentCallback";
 import ReleasePayment from "./pages/ReleasePayment";
+import PostJob from "./pages/PostJob";
+import OpenJobs from "./pages/OpenJobs";
 import AdminDashboard from "./pages/AdminDashboard";
 import Onboarding from "./pages/Onboarding";
 import CustomerProfile from "./pages/CustomerProfile";
@@ -37,7 +39,7 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.PROD ? "/artisan" : "/"}>
         <AuthProvider>
           <Routes>
             {/* Public Routes */}
@@ -70,10 +72,20 @@ const App = () => (
                 <JobDetails />
               </ProtectedRoute>
             } />
-            <Route path="/jobs/:id/release-payment" element={
-              <ProtectedRoute requiredRole="client">
-                <ReleasePayment />
+            <Route path="/jobs/post" element={
+              <ProtectedRoute>
+                <PostJob />
               </ProtectedRoute>
+            } />
+            <Route path="/jobs/open" element={
+              <ProtectedRoute>
+                <OpenJobs />
+              </ProtectedRoute>
+            } />
+            <Route path="/jobs/:id/release-payment" element={
+              <AdminRoute>
+                <ReleasePayment />
+              </AdminRoute>
             } />
             <Route path="/review/:jobId" element={
               <ProtectedRoute requiredRole="client">
@@ -86,7 +98,7 @@ const App = () => (
               </ProtectedRoute>
             } />
             <Route path="/expert/profile" element={
-              <ProtectedRoute requiredRole="expert">
+              <ProtectedRoute>
                 <ExpertProfileEditor />
               </ProtectedRoute>
             } />

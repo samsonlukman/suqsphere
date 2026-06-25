@@ -1,17 +1,21 @@
 from django.contrib.auth import views as auth_views
+from django.shortcuts import redirect
 from django.urls import path, include
 from . import views, custom_context_processors, web_views, landing_views, seo_views
 
 urlpatterns = [
     # Marketing landing page (web app disabled for now)
     path("", landing_views.landing, name="landing"),
+    path("about/", landing_views.landing_about, name="landing_about"),
+    path("vendors/", landing_views.landing_vendors, name="landing_vendors"),
+    path("contact/", landing_views.landing_contact, name="landing_contact"),
     # SEO endpoints (homepage only)
     path("robots.txt", seo_views.robots_txt, name="robots_txt"),
     path("sitemap.xml", seo_views.sitemap_xml, name="sitemap_xml"),
     # Google Search Console HTML verification
     path("google8204e97edd9de40d.html", seo_views.google_html_verification, name="google_html_verification"),
-    # Old web homepage retained for later (blocked by lockdown middleware)
-    path("app/", views.index, name="index"),
+    # Legacy server-rendered feed (superseded by React app at /app/)
+    path("legacy/", views.index, name="index"),
     path(".well-known/assetlinks.json", views.assetlinks, name="assetlinks"),
     # Smart app store link (single URL for QR: iOS → App Store, Android → Play)
     path("get-app/", views.smart_app_download, name="get_app"),
@@ -55,6 +59,14 @@ urlpatterns = [
     path("open/feed/", views.open_app_feed, name="open_app_feed"),
     path("open/marketplace/", views.open_app_marketplace, name="open_app_marketplace"),
     path("open/gigs/", views.open_app_gigs, name="open_app_gigs"),
+    path("open/artisans/", views.open_app_artisans, name="open_app_artisans"),
+    path("artisan-job/<int:request_id>/", views.open_app_artisans, name="artisan_job_link"),
+    path("artisan/<int:user_id>/", views.open_app_artisans, name="artisan_profile_link"),
+    path("artisan/", views.serve_artisan_web, name="artisan_web"),
+    path("artisan/<path:path>", views.serve_artisan_web, name="artisan_web_assets"),
+    # Platform web — social, marketplace, gigs (React SPA)
+    path("app/", views.serve_platform_web, name="platform_web"),
+    path("app/<path:path>", views.serve_platform_web, name="platform_web_assets"),
     path("404/", views.not_found_page, name="not_found_page"),
     path("post_image/<int:post_id>", views.post_image, name="post_image"),
     path('profile_pic/<int:user_id>/', views.profile_pic, name="profile_pic"),
@@ -100,23 +112,23 @@ urlpatterns = [
     
     path('api/', include('network.api.urls')),
     
-    # Web App URLs (replicates mobile app)
-    path('web/', web_views.web_home, name='web_home'),
-    path('web/marketplace/', web_views.web_marketplace, name='web_marketplace'),
-    path('web/product/<int:product_id>/', web_views.web_product_detail, name='web_product_detail'),
-    path('web/profile/<int:user_id>/', web_views.web_profile, name='web_profile'),
-    path('web/profile/', web_views.web_profile, name='web_profile_current'),
-    path('web/messages/', web_views.web_messages, name='web_messages'),
-    path('web/search/', web_views.web_search, name='web_search'),
-    path('web/notifications/', web_views.web_notifications, name='web_notifications'),
-    path('web/cart/', web_views.web_cart, name='web_cart'),
-    path('web/my-suq/', web_views.web_my_suq, name='web_my_suq'),
-    path('web/settings/', web_views.web_settings, name='web_settings'),
-    path('web/add-product/', web_views.web_add_product, name='web_add_product'),
-    path('web/edit-profile/', web_views.web_edit_profile, name='web_edit_profile'),
-    path('web/active-listings/', web_views.web_active_listings, name='web_active_listings'),
-    path('web/my-sales/', web_views.web_my_sales, name='web_my_sales'),
-    path('web/my-orders/', web_views.web_my_orders, name='web_my_orders'),
+    # Legacy jQuery web app — redirect to React SPA
+    path('web/', lambda r: redirect('/app/')),
+    path('web/marketplace/', lambda r: redirect('/app/market')),
+    path('web/product/<int:product_id>/', lambda r, product_id: redirect(f'/app/market/product/{product_id}')),
+    path('web/profile/<int:user_id>/', lambda r, user_id: redirect(f'/app/profile/{user_id}')),
+    path('web/profile/', lambda r: redirect('/app/profile/me')),
+    path('web/messages/', lambda r: redirect('/app/messages')),
+    path('web/search/', lambda r: redirect('/app/search')),
+    path('web/notifications/', lambda r: redirect('/app/notifications')),
+    path('web/cart/', lambda r: redirect('/app/market/cart')),
+    path('web/my-suq/', lambda r: redirect('/app/market/my-suq')),
+    path('web/settings/', lambda r: redirect('/app/settings')),
+    path('web/add-product/', lambda r: redirect('/app/market/sell')),
+    path('web/edit-profile/', lambda r: redirect('/app/settings')),
+    path('web/active-listings/', lambda r: redirect('/app/market/listings')),
+    path('web/my-sales/', lambda r: redirect('/app/market/sales')),
+    path('web/my-orders/', lambda r: redirect('/app/market/orders')),
 
 
 

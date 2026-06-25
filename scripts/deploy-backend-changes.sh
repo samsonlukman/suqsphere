@@ -46,12 +46,34 @@ echo "Syncing project4/urls.py (root paths: ileya-order, lagos-rams-location, il
 scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
   "$BACKEND_ROOT/project4/urls.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/urls.py"
 
+if [[ -d "$BACKEND_ROOT/platform-web/dist" ]]; then
+  echo "Syncing project4/settings.py (PLATFORM_WEB_FRONTEND_DIST) ..."
+  scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
+    "$BACKEND_ROOT/project4/settings.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/settings.py"
+fi
+
 if [[ "$DEPLOY_PROJECT4" == "1" ]]; then
   echo "Syncing project4/settings.py and project4/celery.py ..."
   scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
     "$BACKEND_ROOT/project4/settings.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/settings.py"
   scp -i "$SSH_KEY" -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new \
     "$BACKEND_ROOT/project4/celery.py" "$SSH_HOST:$REMOTE_APP_DIR/project4/celery.py"
+fi
+
+if [[ -d "$BACKEND_ROOT/handy-pros-africa/dist" ]]; then
+  echo "Syncing handy-pros-africa/dist/ (full hire SPA at /artisan/) ..."
+  "${SSH_BASE[@]}" "$SSH_HOST" "mkdir -p $REMOTE_APP_DIR/handy-pros-africa/dist"
+  "${RSYNC_E[@]}" "$BACKEND_ROOT/handy-pros-africa/dist/" "$SSH_HOST:$REMOTE_APP_DIR/handy-pros-africa/dist/"
+elif [[ -d "$BACKEND_ROOT/artisan-web/dist" ]]; then
+  echo "Syncing artisan-web/dist/ (legacy SPA at /artisan/) ..."
+  "${SSH_BASE[@]}" "$SSH_HOST" "mkdir -p $REMOTE_APP_DIR/artisan-web/dist"
+  "${RSYNC_E[@]}" "$BACKEND_ROOT/artisan-web/dist/" "$SSH_HOST:$REMOTE_APP_DIR/artisan-web/dist/"
+fi
+
+if [[ -d "$BACKEND_ROOT/platform-web/dist" ]]; then
+  echo "Syncing platform-web/dist/ (social + market + gigs SPA at /app/) ..."
+  "${SSH_BASE[@]}" "$SSH_HOST" "mkdir -p $REMOTE_APP_DIR/platform-web/dist"
+  "${RSYNC_E[@]}" "$BACKEND_ROOT/platform-web/dist/" "$SSH_HOST:$REMOTE_APP_DIR/platform-web/dist/"
 fi
 
 echo "--- migrate · collectstatic · reload services ---"
@@ -61,6 +83,7 @@ set -euo pipefail
 cd "$REMOTE_APP_DIR"
 source venv/bin/activate
 python manage.py migrate --noinput
+python manage.py seed_artisan_skills 2>/dev/null || true
 python manage.py collectstatic --noinput
 sudo systemctl reload nginx
 sudo systemctl restart daphne

@@ -7,6 +7,7 @@ from django.template.loader import render_to_string
 from django.conf import settings
 from django.utils.html import strip_tags
 from django.db.models import Q
+from decimal import Decimal
 
 
 class EmailService:
@@ -228,8 +229,10 @@ class EmailService:
         ).distinct()
         
         admin_emails = [admin.email for admin in admin_users if admin.email]
+        support_email = getattr(settings, 'SUPPORT_EMAIL', 'support@suqsphere.com')
+        recipient_list = list(dict.fromkeys(admin_emails + [support_email]))
         
-        if not admin_emails:
+        if not recipient_list:
             return 0
         
         # Prepare context data
@@ -251,9 +254,81 @@ class EmailService:
             subject=subject,
             template_name='emails/gig_completion_admin.html',
             context=template_context,
-            recipient_list=admin_emails,
+            recipient_list=recipient_list,
         )
-    
+
+    @staticmethod
+    def send_milestone_completion_admin_notification(gig, milestone):
+        """Notify admins when an expert marks a milestone complete (payout needed)."""
+        from network.models import User
+
+        admin_users = User.objects.filter(
+            (Q(is_staff=True) | Q(is_superuser=True)),
+            is_active=True
+        ).distinct()
+        admin_emails = [admin.email for admin in admin_users if admin.email]
+        support_email = getattr(settings, 'SUPPORT_EMAIL', 'support@suqsphere.com')
+        recipient_list = list(dict.fromkeys(admin_emails + [support_email]))
+        if not recipient_list:
+            return 0
+
+        template_context = {
+            'gig': gig,
+            'milestone': milestone,
+            'client': gig.client,
+            'freelancer': gig.selected_freelancer,
+            'site_name': 'Suqsphere',
+        }
+        subject = f"Milestone complete — release ₦{milestone.amount:,.0f} for {gig.title}"
+        body = (
+            f'Expert {gig.selected_freelancer} marked milestone "{milestone.title}" complete '
+            f'on job "{gig.title}". Release ₦{milestone.amount:,.0f} to the expert wallet via admin.'
+        )
+        return EmailService.send_admin_notification(subject, body, template_context)
+
+    @staticmethod
+    def send_milestone_funded_notifications(gig, milestone, quote_amount, platform_fee):
+        """Notify admins and the expert when a client funds a milestone."""
+        from network.models import User
+
+        total = Decimal(str(quote_amount)) + Decimal(str(platform_fee))
+        admin_users = User.objects.filter(
+            (Q(is_staff=True) | Q(is_superuser=True)),
+            is_active=True
+        ).distinct()
+        admin_emails = [admin.email for admin in admin_users if admin.email]
+        support_email = getattr(settings, 'SUPPORT_EMAIL', 'support@suqsphere.com')
+        recipient_list = list(dict.fromkeys(admin_emails + [support_email]))
+
+        expert = gig.selected_freelancer
+        if expert and expert.email:
+            expert_body = (
+                f'Hi {expert.get_full_name() or expert.username},\n\n'
+                f'The client funded milestone "{milestone.title}" (₦{quote_amount:,.0f}) '
+                f'for job "{gig.title}". You can start this phase of work.\n\n'
+                f'— SuqSphere'
+            )
+            EmailService.send_html_email(
+                subject=f'Milestone funded — start work on {gig.title}',
+                template_name='emails/admin_notification.html',
+                context={'message': expert_body, 'site_name': 'Suqsphere'},
+                recipient_list=[expert.email],
+            )
+
+        if recipient_list:
+            admin_body = (
+                f'Client {gig.client} funded milestone "{milestone.title}" '
+                f'(₦{quote_amount:,.0f} + ₦{platform_fee:,.0f} fee = ₦{total:,.0f}) '
+                f'for job "{gig.title}". Funds are held in escrow.'
+            )
+            EmailService.send_html_email(
+                subject=f'Milestone funded — {gig.title}',
+                template_name='emails/admin_notification.html',
+                context={'message': admin_body, 'site_name': 'Suqsphere'},
+                recipient_list=recipient_list,
+            )
+        return 1
+
     @staticmethod
     def send_html_email_with_reply_to(
         subject,

@@ -217,7 +217,7 @@ def _resolve_contact_for_embedly(user) -> tuple[str, str, bool]:
     if not email:
         if not allow:
             raise EmbedlyAPIError(
-                "User has no email; set one or enable staging synthetic contact fallback",
+                "A valid email address is required.",
                 status_code=400,
             )
         email = _synthetic_staging_email(user)
@@ -228,8 +228,7 @@ def _resolve_contact_for_embedly(user) -> tuple[str, str, bool]:
     if not _looks_like_ng_mobile_11(mobile):
         if not allow:
             raise EmbedlyAPIError(
-                "User needs a valid Nigerian mobile (11 digits, 0…) or enable "
-                "EMBEDLY_SYNTHETIC_CONTACT_FALLBACK for staging sample numbers",
+                "A valid Nigerian mobile number is required.",
                 status_code=400,
             )
         mobile = _synthetic_staging_mobile(user)

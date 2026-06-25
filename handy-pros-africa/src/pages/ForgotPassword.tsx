@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
@@ -30,11 +30,7 @@ export default function ForgotPassword() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/settings`,
-      });
-
-      if (error) throw error;
+      await suqsphereApi.passwordReset(email);
 
       setSent(true);
       toast({

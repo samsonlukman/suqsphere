@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { toast } from "sonner";
 import { ChevronLeft, Star, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -39,28 +39,14 @@ const ReviewForm = () => {
     setLoading(true);
 
     try {
-      // First get the job to get the expert_id
-      const { data: job, error: jobError } = await supabase
-        .from("jobs")
-        .select("expert_id")
-        .eq("id", jobId)
-        .single();
+      const job = await suqsphereApi.getJob(jobId);
 
-      if (jobError) throw jobError;
-
-      const { error } = await supabase.from("reviews").insert({
+      await suqsphereApi.createReview({
         job_id: jobId,
-        client_id: user.id,
         expert_id: job.expert_id,
         rating,
-        quality_rating: qualityRating || null,
-        punctuality_rating: punctualityRating || null,
-        pricing_rating: pricingRating || null,
-        communication_rating: communicationRating || null,
-        comment: comment || null,
+        comment: comment || '',
       });
-
-      if (error) throw error;
 
       toast.success("Review submitted successfully!");
       navigate("/dashboard");

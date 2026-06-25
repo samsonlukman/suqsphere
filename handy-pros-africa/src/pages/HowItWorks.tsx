@@ -28,7 +28,7 @@ const HowItWorks = () => {
     {
       icon: CreditCard,
       title: "Pay Securely",
-      description: "Pay through our secure platform. Your money is held in escrow until the job is completed to your satisfaction."
+      description: "Pay from your SuqSphere wallet. Funds stay in escrow until SuqSphere admin verifies the job and pays the expert."
     },
     {
       icon: Star,
@@ -61,7 +61,7 @@ const HowItWorks = () => {
     {
       icon: CreditCard,
       title: "Get Paid",
-      description: "Receive payment directly to your bank account once the client confirms the job is complete."
+      description: "Mark the job complete when done. SuqSphere admin verifies and pays your full quote to your SuqSphere wallet."
     }
   ];
 

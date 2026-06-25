@@ -1,88 +1,104 @@
-<!-- 
-/*
- *	This content is generated from the PSD File Info.
- *	(Alt+Shift+Ctrl+I).
- *
- *	@desc 		
- *	@file 		login_page___1
- *	@date 		Monday 29th of January 2024 11:59:59 AM
- *	@title 		Home
- *	@author 	
- *	@keywords 	
- *	@generator 	Export Kit v1.3.xd
- *
-*/
- -->
- {% extends 'network/layout.html' %}
- {% load static %}
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Login — SuqSphere</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <link rel="icon" type="image/png" href="{% static 'network/favicon.png' %}">
+    <link rel="stylesheet" href="{% static 'network/login-figma.css' %}">
+</head>
+<body>
+    <div class="login-viewport">
+        <div class="login-page" data-node-id="649:40">
+            <img class="login-page__hero" src="{% static 'network/login/hero.png' %}" alt="" aria-hidden="true">
 
- {% block body %}
+            <img class="login-page__cloud login-page__cloud--3" src="{% static 'network/login/cloud-3.png' %}" alt="" aria-hidden="true">
 
- {% if message %}
- <div>{{ message }}</div>
-{% endif %}
+            <div class="login-page__yellow-overlay" aria-hidden="true">
+                <img src="{% static 'network/login/yellow-overlay.svg' %}" alt="">
+            </div>
 
-{% if error_message %} 
-{{ error_message }}
-{% endif %}
- <link href="{% static 'network/login_page___1.css' %}" rel="stylesheet">
- <script src="https://secure.exportkit.com/cdn/js/ek_googlefonts.js?v=6"></script>
- 
-	<body>
-		<div id="content-container" >
-			<div id="_bg__login_page___1"  ></div>
-			<img src="/media/skins/imagebot_11_01_2024_copy.png" id="imagebot_11_01_2024_copy" />
-			
-			<img src="/media/skins/__a81faaca_1743_4c3d_9578_5e3b6a4a0c1c.png" id="__a81faaca_1743_4c3d_9578_5e3b6a4a0c1c" />
-			<div id="__96a06382_828a_4873_a5ee_f08c64c60790_ek1"  ></div>
+            <img class="login-page__cloud login-page__cloud--2" src="{% static 'network/login/cloud-2.png' %}" alt="" aria-hidden="true">
+            <img class="login-page__cloud login-page__cloud--1" src="{% static 'network/login/cloud-1.png' %}" alt="" aria-hidden="true">
 
-			<form action="{% url 'network_login' %}" method="post">
-				{% csrf_token %}
-				<div id="search_ek1">
-					
-						<input autofocus class="form-control" type="text" name="username" placeholder="Username">
-					
-					
-				</div>
-			
-				<div id="search">
-				
-						<input class="form-control" type="password" name="password" placeholder="Password">
-				</div>
-			
-				<div id="top"></div>
-				<div id="top_ek1"></div>
-				<div id="login">
-					<button style="background: none; border: none; color: white;" type="submit">Login</button>
-				</div>
-			</form>
-			
-			<div id="group_9"  >
-				<a href="{% url 'index' %}">
-				<img src="/media/skins/suqs.png" id="suqs" />
-				</a>
-			</div>
-			<div id="suqsphere_com" >
-				<a href="{% url 'index' %}">suqsphere.com</a>
-			</div>
-			
+            <img class="login-page__logo" src="{% static 'network/login/logo.png' %}" alt="SuqSphere">
+            <h1 class="login-page__brand">SUQSPHERE</h1>
+            <p class="login-page__tagline">Ethically connect, work and sell!</p>
 
-			
-			<div id="by_signing_in__you_agree_to_our_terms_and_policy___don_t_have_an_account__" >
-				By signing in, you agree to our <a href="{% url 'terms' %}">terms and policy.</a><br/><br/>Don't have an account? 
-			</div>
-			<div id="forgotten_your_password_" >
-				<a href="{% url "password_reset" %}">Forgotten your password?</a>
-			</div>
-			<div id="sup_" >
-				Sup!
-			</div>
-			<div id="register_here_" >
-				<a href="{% url 'network_register' %}">Register here.</a>
-			</div>
+            <div class="login-page__panel" aria-hidden="true"></div>
 
-		</div>
-	</body>
+            <form class="login-page__form" action="{% url 'network_login' %}" method="post" novalidate>
+                {% csrf_token %}
 
+                {% if message %}
+                <div class="login-page__message" role="alert">{{ message }}</div>
+                {% endif %}
 
-{% endblock %}
+                <h2 class="login-page__welcome">Welcome back!</h2>
+                <p class="login-page__subtitle">Log in to continue to Suq</p>
+
+                <div class="login-page__field">
+                    <label class="login-page__label" for="username">Name</label>
+                    <input class="login-page__input" id="username" type="text" name="username" autocomplete="username" required autofocus>
+                    <span class="login-page__line" aria-hidden="true"></span>
+                </div>
+
+                <div class="login-page__field">
+                    <label class="login-page__label" for="password">Password</label>
+                    <input class="login-page__input" id="password" type="password" name="password" autocomplete="current-password" required>
+                    <span class="login-page__line" aria-hidden="true"></span>
+                </div>
+
+                <a class="login-page__forgot" href="{% url 'password_reset' %}">Forgot Password?</a>
+
+                <button class="login-page__submit" type="submit">Log in</button>
+
+                <p class="login-page__signup">
+                    Don&apos;t have an account? <a href="{% url 'network_register' %}">Sign up</a>
+                </p>
+
+                <div class="login-page__or-row" aria-hidden="true">
+                    <span class="login-page__or-line"></span>
+                    <span class="login-page__or">OR</span>
+                    <span class="login-page__or-line"></span>
+                </div>
+
+                <div class="login-page__social-row">
+                    <button type="button" class="login-page__social" data-provider="Google">
+                        <img src="{% static 'network/login/google.svg' %}" alt="Google">
+                    </button>
+                    <button type="button" class="login-page__social login-page__social--x" data-provider="X">
+                        <img src="{% static 'network/login/x.svg' %}" alt="X">
+                    </button>
+                    <button type="button" class="login-page__social login-page__social--facebook" data-provider="Facebook">
+                        <img src="{% static 'network/login/facebook.svg' %}" alt="Facebook">
+                    </button>
+                </div>
+
+                <button type="button" class="login-page__reactivate" id="reactivate-hint">
+                    Reactivate Account
+                </button>
+            </form>
+
+            <div class="login-page__bottom-wave" aria-hidden="true">
+                <img src="{% static 'network/login/bottom-wave.svg' %}" alt="">
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.querySelectorAll('.login-page__social').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                alert((btn.dataset.provider || 'Social') + ' login will be available in a future update.');
+            });
+        });
+        var reactivate = document.getElementById('reactivate-hint');
+        if (reactivate) {
+            reactivate.addEventListener('click', function () {
+                alert('To reactivate a paused account, sign in with your credentials in the SuqSphere mobile app.');
+            });
+        }
+    </script>
+</body>
+</html>

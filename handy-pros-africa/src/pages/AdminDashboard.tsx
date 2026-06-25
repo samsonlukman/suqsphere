@@ -23,7 +23,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { supabase } from "@/integrations/supabase/client";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { toast } from "sonner";
 import {
   DollarSign,
@@ -38,6 +38,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { format } from "date-fns";
+import { HIRE_STATUS_LABELS } from "@/lib/hireStatus";
 
 interface Transaction {
   id: string;
@@ -52,6 +53,10 @@ interface Transaction {
   release_reason: string | null;
   created_at: string;
   updated_at: string;
+  type?: "legacy" | "milestone";
+  milestone_id?: string;
+  milestone_title?: string;
+  job_title?: string;
 }
 
 interface Job {
@@ -72,6 +77,7 @@ interface Profile {
 
 const AdminDashboard = () => {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [pendingMilestonePayouts, setPendingMilestonePayouts] = useState<Transaction[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
   const [loading, setLoading] = useState(true);
@@ -90,23 +96,17 @@ const AdminDashboard = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [txRes, jobsRes, profilesRes] = await Promise.all([
-        supabase.from("transactions").select("*").order("created_at", { ascending: false }),
-        supabase.from("jobs").select("*").order("created_at", { ascending: false }),
-        supabase.from("profiles").select("id, full_name, email, user_type"),
-      ]);
-
-      if (txRes.error) throw txRes.error;
-      if (jobsRes.error) throw jobsRes.error;
-      if (profilesRes.error) throw profilesRes.error;
-
-      setTransactions(txRes.data || []);
-      setJobs(jobsRes.data || []);
-
+      const data = await suqsphereApi.adminOverview() as {
+        transactions: Transaction[];
+        pending_milestone_payouts?: Transaction[];
+        jobs: Job[];
+        users: Profile[];
+      };
+      setTransactions(data.transactions || []);
+      setPendingMilestonePayouts(data.pending_milestone_payouts || []);
+      setJobs(data.jobs || []);
       const profileMap: Record<string, Profile> = {};
-      (profilesRes.data || []).forEach((p) => {
-        profileMap[p.id] = p;
-      });
+      (data.users || []).forEach((p) => { profileMap[p.id] = p; });
       setProfiles(profileMap);
     } catch (error) {
       console.error("Error fetching admin data:", error);
@@ -116,22 +116,26 @@ const AdminDashboard = () => {
     }
   };
 
+  const handleMilestoneRelease = async (milestoneId: string) => {
+    setProcessing(true);
+    try {
+      await suqsphereApi.milestoneRelease(milestoneId);
+      toast.success("Milestone payout released to expert");
+      fetchData();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to release milestone payout");
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   const handleAction = async () => {
     if (!actionDialog.transaction || !actionDialog.action) return;
 
     setProcessing(true);
     try {
-      const { data, error } = await supabase.functions.invoke("paystack-release", {
-        body: {
-          transactionId: actionDialog.transaction.id,
-          action: actionDialog.action,
-          reason: reason || undefined,
-        },
-      });
-
-      if (error) throw error;
-
-      toast.success(data.message || `Payment ${actionDialog.action}d successfully`);
+      await suqsphereApi.paystackRelease(actionDialog.transaction.job_id, actionDialog.action);
+      toast.success(`Payment ${actionDialog.action}d successfully`);
       setActionDialog({ open: false, transaction: null, action: null });
       setReason("");
       fetchData();
@@ -154,20 +158,28 @@ const AdminDashboard = () => {
   };
 
   const getJobStatusBadge = (status: string) => {
-    const config: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-      requested: { label: "Pending", variant: "secondary" },
-      confirmed: { label: "Confirmed", variant: "default" },
-      in_progress: { label: "In Progress", variant: "default" },
-      completed: { label: "Completed", variant: "outline" },
-      cancelled: { label: "Cancelled", variant: "destructive" },
+    const label = HIRE_STATUS_LABELS[status] || status;
+    const variantMap: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
+      requested: "secondary",
+      quoted: "secondary",
+      awaiting_payment: "default",
+      confirmed: "default",
+      in_progress: "default",
+      pending_payout: "secondary",
+      completed: "outline",
+      cancelled: "destructive",
     };
-    const { label, variant } = config[status] || { label: status, variant: "secondary" };
+    const variant = variantMap[status] || "secondary";
     return <Badge variant={variant}>{label}</Badge>;
   };
 
   // Stats
   const heldTransactions = transactions.filter((t) => t.status === "held");
-  const totalHeld = heldTransactions.reduce((sum, t) => sum + t.amount, 0);
+  const pendingPayouts = [
+    ...heldTransactions,
+    ...pendingMilestonePayouts,
+  ];
+  const totalHeld = pendingPayouts.reduce((sum, t) => sum + t.amount, 0);
   const totalReleased = transactions.filter((t) => t.status === "released").reduce((sum, t) => sum + t.expert_amount, 0);
   const totalRefunded = transactions.filter((t) => t.status === "refunded").reduce((sum, t) => sum + t.amount, 0);
   const totalPlatformFees = transactions.filter((t) => t.status === "released").reduce((sum, t) => sum + t.platform_fee, 0);
@@ -207,7 +219,7 @@ const AdminDashboard = () => {
                 <div>
                   <p className="text-sm text-muted-foreground">Held in Escrow</p>
                   <p className="text-2xl font-bold">₦{totalHeld.toLocaleString()}</p>
-                  <p className="text-xs text-muted-foreground">{heldTransactions.length} transactions</p>
+                  <p className="text-xs text-muted-foreground">{pendingPayouts.length} awaiting release</p>
                 </div>
               </div>
             </CardContent>
@@ -259,19 +271,20 @@ const AdminDashboard = () => {
         {/* Tabs */}
         <Tabs defaultValue="escrow">
           <TabsList>
-            <TabsTrigger value="escrow">Escrow Payments ({heldTransactions.length})</TabsTrigger>
+            <TabsTrigger value="escrow">Pending Payouts ({pendingPayouts.length})</TabsTrigger>
             <TabsTrigger value="all-transactions">All Transactions ({transactions.length})</TabsTrigger>
             <TabsTrigger value="jobs">Jobs ({jobs.length})</TabsTrigger>
           </TabsList>
 
           <TabsContent value="escrow" className="mt-6">
-            {heldTransactions.length > 0 ? (
+            {pendingPayouts.length > 0 ? (
               <Card>
                 <CardContent className="p-0">
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>Date</TableHead>
+                        <TableHead>Job</TableHead>
                         <TableHead>Client</TableHead>
                         <TableHead>Expert</TableHead>
                         <TableHead>Amount</TableHead>
@@ -281,9 +294,54 @@ const AdminDashboard = () => {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {heldTransactions.map((tx) => (
-                        <TableRow key={tx.id}>
+                      {pendingMilestonePayouts.map((tx) => (
+                        <TableRow key={`ms-${tx.id}`}>
                           <TableCell>{format(new Date(tx.created_at), "MMM d, yyyy")}</TableCell>
+                          <TableCell>
+                            <div>
+                              <p className="font-medium">{tx.job_title || "Job"}</p>
+                              {tx.milestone_title && (
+                                <p className="text-xs text-muted-foreground">{tx.milestone_title}</p>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div>
+                              <p className="font-medium">{profiles[tx.client_id]?.full_name || "Unknown"}</p>
+                              <p className="text-xs text-muted-foreground">{profiles[tx.client_id]?.email}</p>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div>
+                              <p className="font-medium">{profiles[tx.expert_id]?.full_name || "Unknown"}</p>
+                              <p className="text-xs text-muted-foreground">{profiles[tx.expert_id]?.email}</p>
+                            </div>
+                          </TableCell>
+                          <TableCell>₦{tx.amount.toLocaleString()}</TableCell>
+                          <TableCell>₦{tx.platform_fee.toLocaleString()}</TableCell>
+                          <TableCell className="font-medium text-primary">₦{tx.expert_amount.toLocaleString()}</TableCell>
+                          <TableCell>
+                            <div className="flex gap-2">
+                              <Button
+                                size="sm"
+                                disabled={processing}
+                                onClick={() => tx.milestone_id && handleMilestoneRelease(tx.milestone_id)}
+                              >
+                                Release
+                              </Button>
+                              <Button size="sm" variant="outline" asChild>
+                                <Link to={`/jobs/${tx.job_id}/release-payment`}>
+                                  <ArrowUpRight className="h-4 w-4" />
+                                </Link>
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {heldTransactions.map((tx) => (
+                        <TableRow key={`legacy-${tx.id}`}>
+                          <TableCell>{format(new Date(tx.created_at), "MMM d, yyyy")}</TableCell>
+                          <TableCell className="font-medium">Full job escrow</TableCell>
                           <TableCell>
                             <div>
                               <p className="font-medium">{profiles[tx.client_id]?.full_name || "Unknown"}</p>
@@ -315,7 +373,7 @@ const AdminDashboard = () => {
                                 Refund
                               </Button>
                               <Button size="sm" variant="outline" asChild>
-                                <Link to={`/jobs/${tx.job_id}`}>
+                                <Link to={`/jobs/${tx.job_id}/release-payment`}>
                                   <ArrowUpRight className="h-4 w-4" />
                                 </Link>
                               </Button>
@@ -331,8 +389,8 @@ const AdminDashboard = () => {
               <Card>
                 <CardContent className="p-12 text-center">
                   <ShieldCheck className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-                  <h3 className="font-semibold text-foreground mb-2">No Payments in Escrow</h3>
-                  <p className="text-muted-foreground">All payments have been processed</p>
+                  <h3 className="font-semibold text-foreground mb-2">No Payments Awaiting Release</h3>
+                  <p className="text-muted-foreground">All milestone and escrow payouts have been processed</p>
                 </CardContent>
               </Card>
             )}
@@ -394,9 +452,16 @@ const AdminDashboard = () => {
                         <TableCell>{profiles[job.expert_id]?.full_name || "Unknown"}</TableCell>
                         <TableCell>{getJobStatusBadge(job.status)}</TableCell>
                         <TableCell>
-                          <Button size="sm" variant="outline" asChild>
-                            <Link to={`/jobs/${job.id}`}>View Details</Link>
-                          </Button>
+                          <div className="flex gap-2">
+                            {job.status === "pending_payout" && (
+                              <Button size="sm" asChild>
+                                <Link to={`/jobs/${job.id}/release-payment`}>Release payout</Link>
+                              </Button>
+                            )}
+                            <Button size="sm" variant="outline" asChild>
+                              <Link to={`/jobs/${job.id}`}>View Details</Link>
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}

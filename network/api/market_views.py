@@ -20,8 +20,10 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
 from rest_framework import generics
 from network.notifications.service import NotificationService
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.throttling import ScopedRateThrottle
 from django.conf import settings
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication
 from .authentication import LenientTokenAuthentication
@@ -75,35 +77,25 @@ def _friendly_market_wallet_checkout_error(raw: str) -> str | None:
 @permission_classes([IsAuthenticated])
 def complete_checkout(request):
     """Legacy card/Flutterwave completion path; market checkout is wallet-based now."""
-    return Response(
-        {"error": "This checkout path is no longer available."},
-        status=status.HTTP_410_GONE,
-    )
+    return HttpResponse(status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def initialize_payment(request):
     """Legacy card payment init; removed in favour of wallet checkout."""
-    return Response(
-        {"error": "This payment option is no longer available."},
-        status=status.HTTP_410_GONE,
-    )
+    return HttpResponse(status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def flutterwave_webhook(request):
-    """Acknowledge legacy webhooks so gateways stop retries; wallet checkout does not use this."""
+    """Legacy Flutterwave webhook — does not modify orders; requires valid verif-hash."""
     secret = (getattr(settings, "FLW_SECRET_KEY", None) or "").strip()
-    if secret and "PLACEHOLDER" not in secret.upper():
-        verif = request.headers.get("verif-hash") or request.META.get("HTTP_VERIF_HASH")
-        if verif != secret:
-            return Response({"status": "unauthorized"}, status=status.HTTP_401_UNAUTHORIZED)
-    return Response(
-        {"status": "ignored"},
-        status=status.HTTP_200_OK,
-    )
+    verif = (request.headers.get("verif-hash") or request.META.get("HTTP_VERIF_HASH") or "").strip()
+    if not secret or "PLACEHOLDER" in secret.upper() or verif != secret:
+        return Response({"status": "unauthorized"}, status=status.HTTP_401_UNAUTHORIZED)
+    return Response({"status": "ignored"}, status=status.HTTP_200_OK)
 
 
 class CategoryListView(ListAPIView):
@@ -493,7 +485,10 @@ class CheckoutView(APIView):
 
         from network.models import Cart
 
-        cart = Cart.objects.select_for_update().get(user=request.user)
+        try:
+            cart = Cart.objects.select_for_update().get(user=request.user)
+        except Cart.DoesNotExist:
+            return Response({"error": "Cart is empty"}, status=status.HTTP_400_BAD_REQUEST)
         cart_items = list(
             cart.items.select_related("product", "product__seller", "product__currency").all()
         )
@@ -650,11 +645,11 @@ class ReviewViewSet(viewsets.ModelViewSet):
         try:
             serializer.save(author=self.request.user, product=product)
         except IntegrityError:
-            from rest_framework.exceptions import ValidationError
+            from rest_framework.exceptions import APIException
 
-            raise ValidationError(
-                {"detail": "You have already reviewed this product."}
-            )
+            conflict = APIException(detail="You have already reviewed this product.")
+            conflict.status_code = status.HTTP_409_CONFLICT
+            raise conflict
 
     def perform_update(self, serializer):
         if serializer.instance.author_id != self.request.user.id:
@@ -666,6 +661,21 @@ class ReviewViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("You can only delete your own reviews.")
         instance.delete()
 
+    def update(self, request, *args, **kwargs):
+        if self.get_object().author_id != request.user.id:
+            raise PermissionDenied("You can only edit your own reviews.")
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        if self.get_object().author_id != request.user.id:
+            raise PermissionDenied("You can only edit your own reviews.")
+        return super().partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        if self.get_object().author_id != request.user.id:
+            raise PermissionDenied("You can only delete your own reviews.")
+        return super().destroy(request, *args, **kwargs)
+
 
 class CurrencyListView(ListAPIView):
     queryset = Currency.objects.all()
@@ -674,11 +684,13 @@ class CurrencyListView(ListAPIView):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def manual_checkout(request):
     print("\n=== MANUAL CHECKOUT STARTED ===")
     try:
         user = request.user
-        cart_items_qs = CartItem.objects.filter(cart__user=user).select_related(
+        cart = Cart.objects.select_for_update().get(user=user)
+        cart_items_qs = CartItem.objects.filter(cart=cart).select_related(
             'product', 'product__seller', 'product__currency'
         )
         if not cart_items_qs.exists():
@@ -743,7 +755,7 @@ def manual_checkout(request):
                 'total_items': group_qty,
             })
 
-        deleted_count, _ = CartItem.objects.filter(cart__user=user).delete()
+        deleted_count, _ = CartItem.objects.filter(cart=cart).delete()
         print(f"🧹 Cleared {deleted_count} cart items for user {user.username}")
 
         try:
@@ -799,6 +811,8 @@ def _wallet_available_decimal(wallet_status):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([ScopedRateThrottle])
+@transaction.atomic
 def market_wallet_checkout(request):
     """
     Pay for the current cart by moving funds from the buyer's Embedly wallet VA to the
@@ -819,7 +833,10 @@ def market_wallet_checkout(request):
             user.phone_number = buyer_phone[:32]
             user.save(update_fields=["phone_number"])
 
-        cart_items_qs = CartItem.objects.filter(cart__user=user).select_related(
+        from network.models import Cart
+
+        cart = Cart.objects.select_for_update().get(user=user)
+        cart_items_qs = CartItem.objects.filter(cart=cart).select_related(
             "product", "product__seller", "product__currency"
         )
         if not cart_items_qs.exists():
@@ -985,7 +1002,7 @@ def market_wallet_checkout(request):
                 }
             )
 
-        CartItem.objects.filter(cart__user=user).delete()
+        CartItem.objects.filter(cart=cart).delete()
         WalletHistoryEvent.objects.create(
             user=user,
             direction=WalletHistoryEvent.Direction.DEBIT,
@@ -1089,3 +1106,6 @@ class SalesHistoryView(generics.ListAPIView):
 
     def get_queryset(self):
         return CompletedPurchase.objects.filter(seller=self.request.user).order_by('-id')
+
+
+market_wallet_checkout.throttle_scope = "checkout"

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
@@ -7,123 +7,131 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ChatWindow } from "@/components/ChatWindow";
 import { PaymentModal } from "@/components/PaymentModal";
+import { QuotePanel } from "@/components/QuotePanel";
 import { SafetyTips } from "@/components/SafetyTips";
 import { BookingStatusTimeline } from "@/components/BookingStatusTimeline";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useJob, useUpdateJobStatus, useCompleteMilestone } from "@/hooks/useJobs";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { toast } from "sonner";
-import { 
-  ChevronLeft, Calendar, MapPin, Clock, User, 
-  CheckCircle, XCircle, Loader2, MessageSquare, CreditCard
+import {
+  ChevronLeft, Calendar, MapPin, Clock, User,
+  Loader2, MessageSquare, CreditCard, Play, CheckCircle, ShieldCheck,
 } from "lucide-react";
+import { HIRE_STATUS_LABELS, jobRoleForUser } from "@/lib/hireStatus";
 import { format } from "date-fns";
-
-interface Job {
-  id: string;
-  title: string;
-  description: string;
-  status: string;
-  scheduled_date: string | null;
-  scheduled_time: string | null;
-  location_state: string | null;
-  location_area: string | null;
-  location_address: string | null;
-  price: number | null;
-  created_at: string;
-  updated_at: string;
-  client_id: string;
-  expert_id: string;
-  category_id: string;
-}
-
-interface Profile {
-  id: string;
-  full_name: string;
-  phone: string | null;
-  avatar_url: string | null;
-}
 
 const JobDetails = () => {
   const { id } = useParams<{ id: string }>();
   const { user, profile } = useAuth();
-  const navigate = useNavigate();
-  const [job, setJob] = useState<Job | null>(null);
-  const [otherUser, setOtherUser] = useState<Profile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data: jobData, isLoading: loading, refetch } = useJob(id);
+  const updateStatus = useUpdateJobStatus();
+  const completeMilestone = useCompleteMilestone();
   const [updating, setUpdating] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [chatExpertId, setChatExpertId] = useState<string | null>(null);
+  const [otherUser, setOtherUser] = useState<{
+    id: string;
+    full_name: string;
+    phone: string | null;
+    avatar_url: string | null;
+  } | null>(null);
+
+  const job = jobData;
+
+  const { isExpert, isClient } = job && user
+    ? jobRoleForUser(job, user.id)
+    : { isExpert: false, isClient: false };
+
+  const isAdmin = profile?.user_type === "admin";
+
+  const chatOtherUserId = (() => {
+    if (!job) return null;
+    if (job.expertId) return job.expertId;
+    if (isClient && job.isOpenJob) {
+      const pick = chatExpertId || job.pendingQuotes?.[0]?.expert_id;
+      return pick ? String(pick) : null;
+    }
+    if (isExpert) return job.clientId;
+    return null;
+  })();
 
   useEffect(() => {
-    if (id) fetchJob();
-  }, [id]);
-
-  const fetchJob = async () => {
-    try {
-      const { data: jobData, error: jobError } = await supabase
-        .from("jobs")
-        .select("*")
-        .eq("id", id)
-        .single();
-
-      if (jobError) throw jobError;
-      setJob(jobData);
-
-      // Fetch the other user's profile
-      const otherUserId = jobData.client_id === user?.id 
-        ? jobData.expert_id 
-        : jobData.client_id;
-
-      const { data: userData, error: userError } = await supabase
-        .from("profiles")
-        .select("id, full_name, phone, avatar_url")
-        .eq("id", otherUserId)
-        .single();
-
-      if (!userError && userData) {
-        setOtherUser(userData);
-      }
-    } catch (error) {
-      console.error("Error fetching job:", error);
-      toast.error("Job not found");
-      navigate("/dashboard");
-    } finally {
-      setLoading(false);
+    if (!job || !user || !chatOtherUserId) {
+      setOtherUser(null);
+      return;
     }
-  };
 
-  const updateJobStatus = async (newStatus: "requested" | "confirmed" | "in_progress" | "completed" | "cancelled") => {
+    const isChattingWithClient = isExpert || (isClient && job.isOpenJob && chatOtherUserId === job.clientId);
+    if (isChattingWithClient && chatOtherUserId === job.clientId) {
+      setOtherUser({
+        id: job.clientId,
+        full_name: job.clientName || "Client",
+        phone: null,
+        avatar_url: null,
+      });
+      return;
+    }
+
+    suqsphereApi.getExpert(chatOtherUserId).then((expert) => {
+      setOtherUser({
+        id: String(expert.user_id),
+        full_name: expert.name,
+        phone: expert.phone || null,
+        avatar_url: expert.avatar || null,
+      });
+    }).catch(() => {
+      const fromQuote = job.pendingQuotes?.find((q) => String(q.expert_id) === chatOtherUserId);
+      setOtherUser({
+        id: chatOtherUserId,
+        full_name: fromQuote?.expert_name || "User",
+        phone: null,
+        avatar_url: null,
+      });
+    });
+  }, [job, user, chatOtherUserId, isExpert, isClient]);
+
+  const updateJobStatus = async (newStatus: string) => {
     if (!job) return;
     setUpdating(true);
-
     try {
-      const { error } = await supabase
-        .from("jobs")
-        .update({ status: newStatus })
-        .eq("id", job.id);
-
-      if (error) throw error;
-
-      setJob({ ...job, status: newStatus });
-      toast.success(`Job ${newStatus === "confirmed" ? "accepted" : newStatus}`);
-    } catch (error: any) {
-      toast.error(error.message || "Failed to update job");
+      await updateStatus.mutateAsync({ id: job.id, status: newStatus });
+      await refetch();
+      toast.success("Job updated");
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to update job");
     } finally {
       setUpdating(false);
     }
   };
 
-  const isExpert = profile?.user_type === "expert";
-  const isClient = profile?.user_type === "client";
+  const handleCompleteMilestone = async (milestoneId: string, title: string) => {
+    if (!job) return;
+    setUpdating(true);
+    try {
+      await completeMilestone.mutateAsync({ jobId: job.id, milestoneId });
+      await refetch();
+      toast.success(`"${title}" marked complete. Admin will be notified to release payment.`);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to mark milestone complete");
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   const getStatusBadge = (status: string) => {
-    const config: Record<string, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
-      requested: { label: "Pending Approval", variant: "secondary" },
-      confirmed: { label: "Confirmed", variant: "default" },
-      in_progress: { label: "In Progress", variant: "default" },
-      completed: { label: "Completed", variant: "outline" },
-      cancelled: { label: "Cancelled", variant: "destructive" },
+    const label = HIRE_STATUS_LABELS[status] || status;
+    const variantMap: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
+      requested: "secondary",
+      quoted: "secondary",
+      awaiting_payment: "default",
+      confirmed: "default",
+      in_progress: "default",
+      pending_payout: "secondary",
+      completed: "outline",
+      cancelled: "destructive",
     };
-    const { label, variant } = config[status] || { label: status, variant: "secondary" };
+    const variant = variantMap[status] || "secondary";
     return <Badge variant={variant} className="text-sm">{label}</Badge>;
   };
 
@@ -139,6 +147,15 @@ const JobDetails = () => {
     return null;
   }
 
+  const fundableMilestones = (job.milestones || []).filter(
+    (m) => m.status === "funded" || m.status === "in_progress"
+  );
+  const allMilestonesPaidOut = (job.milestones || []).length > 0
+    && (job.milestones || []).every((m) => m.status === "paid_out");
+  const canCloseJob = isExpert && job.status === "in_progress"
+    && !fundableMilestones.length
+    && (allMilestonesPaidOut || !(job.milestones || []).length);
+
   return (
     <div className="min-h-screen bg-background">
       <Header />
@@ -152,136 +169,128 @@ const JobDetails = () => {
         </Button>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Job Details */}
           <div className="lg:col-span-2 space-y-6">
             <Card>
               <CardHeader>
                 <div className="flex items-start justify-between">
                   <div>
                     <CardTitle className="text-2xl mb-2">{job.title}</CardTitle>
-                    {getStatusBadge(job.status)}
+                    <div className="flex items-center gap-2">
+                      {getStatusBadge(job.status)}
+                      {job.isOpenJob && <Badge variant="outline">Open job</Badge>}
+                    </div>
                   </div>
                 </div>
               </CardHeader>
               <CardContent className="space-y-6">
-                {/* Booking Status Timeline */}
                 <BookingStatusTimeline status={job.status} />
+
                 <div>
                   <h4 className="font-medium mb-2">Description</h4>
                   <p className="text-muted-foreground">{job.description}</p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
-                  {job.scheduled_date && (
+                  {job.scheduledDate && (
                     <div className="flex items-center gap-2 text-sm">
                       <Calendar className="h-4 w-4 text-muted-foreground" />
-                      <span>{format(new Date(job.scheduled_date), "PPP")}</span>
+                      <span>{format(new Date(job.scheduledDate), "PPP")}</span>
                     </div>
                   )}
-                  {job.scheduled_time && (
+                  {job.scheduledTime && (
                     <div className="flex items-center gap-2 text-sm">
                       <Clock className="h-4 w-4 text-muted-foreground" />
-                      <span>{job.scheduled_time}</span>
+                      <span>{job.scheduledTime}</span>
                     </div>
                   )}
                 </div>
 
-                {(job.location_state || job.location_area) && (
+                {(job.location.state || job.location.area) && (
                   <div className="flex items-start gap-2 text-sm">
                     <MapPin className="h-4 w-4 text-muted-foreground mt-0.5" />
                     <span>
-                      {[job.location_address, job.location_area, job.location_state]
+                      {[job.location.address, job.location.area, job.location.state]
                         .filter(Boolean)
                         .join(", ")}
                     </span>
                   </div>
                 )}
 
-                {job.price && (
-                  <div className="text-lg font-semibold text-primary">
-                    ₦{job.price.toLocaleString()}
-                  </div>
+                {job.estimatedBudget != null && job.estimatedBudget > 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    Client estimate: ₦{job.estimatedBudget.toLocaleString()} (not final price)
+                  </p>
                 )}
 
-                {/* Expert Actions */}
-                {isExpert && job.status === "requested" && (
-                  <div className="flex gap-3 pt-4 border-t">
-                    <Button 
-                      onClick={() => updateJobStatus("confirmed")} 
+                {isExpert && fundableMilestones.map((m) => (
+                  <div key={m.id} className="pt-2">
+                    <Button
+                      onClick={() => handleCompleteMilestone(m.id, m.title)}
                       disabled={updating}
-                      className="flex-1"
+                      className="w-full sm:w-auto"
                     >
-                      {updating ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
-                      Accept Job
-                    </Button>
-                    <Button 
-                      variant="outline" 
-                      onClick={() => updateJobStatus("cancelled")}
-                      disabled={updating}
-                      className="flex-1"
-                    >
-                      <XCircle className="h-4 w-4 mr-2" />
-                      Decline
+                      <CheckCircle className="h-4 w-4 mr-2" />
+                      Mark "{m.title}" complete
                     </Button>
                   </div>
-                )}
+                ))}
 
                 {isExpert && job.status === "confirmed" && (
                   <div className="pt-4 border-t">
-                    <Button 
-                      onClick={() => updateJobStatus("in_progress")} 
-                      disabled={updating}
-                    >
-                      {updating && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-                      Start Job
+                    <Button onClick={() => updateJobStatus("in_progress")} disabled={updating}>
+                      {updating ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Play className="h-4 w-4 mr-2" />}
+                      Start job
                     </Button>
-                  </div>
-                )}
-
-                {isExpert && job.status === "in_progress" && (
-                  <div className="pt-4 border-t">
-                    <Button 
-                      onClick={() => updateJobStatus("completed")} 
-                      disabled={updating}
-                    >
-                      {updating && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-                      Mark as Completed
-                    </Button>
-                  </div>
-                )}
-
-                {/* Client Actions */}
-                {isClient && job.status === "requested" && (
-                  <div className="flex gap-3 pt-4 border-t">
-                    <Button 
-                      onClick={() => setPaymentModalOpen(true)}
-                      className="flex-1"
-                    >
-                      <CreditCard className="h-4 w-4 mr-2" />
-                      Pay & Confirm
-                    </Button>
-                    <Button 
-                      variant="outline" 
-                      onClick={() => updateJobStatus("cancelled")}
-                      disabled={updating}
-                    >
-                      {updating && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-                      Cancel Request
-                    </Button>
-                  </div>
-                )}
-
-                {isClient && (job.status === "confirmed" || job.status === "in_progress") && (
-                  <div className="pt-4 border-t space-y-2">
-                    <p className="text-sm text-muted-foreground">
-                      💰 Payment is held in escrow. Release when job is completed.
+                    <p className="text-xs text-muted-foreground mt-2">
+                      Payment is in escrow — start when you arrive on-site.
                     </p>
-                    <Button 
-                      onClick={() => navigate(`/jobs/${job.id}/release-payment`)}
-                      variant="outline"
-                    >
+                  </div>
+                )}
+
+                {canCloseJob && (
+                  <div className="pt-4 border-t">
+                    <Button onClick={() => updateJobStatus("completed")} disabled={updating}>
+                      {updating && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                      Mark job as complete
+                    </Button>
+                    <p className="text-xs text-muted-foreground mt-2">
+                      All milestones are done. Close the job so the client can leave a review.
+                    </p>
+                  </div>
+                )}
+
+                {job.status === "pending_payout" && (
+                  <div className="pt-4 border-t space-y-3">
+                    <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm">
+                      <p className="font-medium text-foreground">Milestone awaiting payout</p>
+                      <p className="text-muted-foreground mt-1">
+                        {isExpert
+                          ? "SuqSphere admin will release this milestone to your wallet. The client will fund the next phase after payout."
+                          : isClient
+                            ? "Your payment for this milestone stays in escrow until admin verifies completion and pays the expert. You will fund the next milestone after that."
+                            : "Funds are held until SuqSphere admin releases payment to the expert."}
+                      </p>
+                    </div>
+                    {isAdmin && (
+                      <Button asChild>
+                        <Link to={`/jobs/${job.id}/release-payment`}>
+                          <ShieldCheck className="h-4 w-4 mr-2" />
+                          Release payout to expert
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {isClient && job.status === "awaiting_payment" && (
+                  <div className="flex gap-3 pt-4 border-t">
+                    <Button onClick={() => setPaymentModalOpen(true)} className="flex-1">
                       <CreditCard className="h-4 w-4 mr-2" />
-                      Release Payment
+                      Pay ₦{(job.paymentSummary?.total_due ?? 0).toLocaleString()}
+                      {job.paymentSummary?.milestone_title ? ` — ${job.paymentSummary.milestone_title}` : ""}
+                    </Button>
+                    <Button variant="outline" onClick={() => updateJobStatus("cancelled")} disabled={updating}>
+                      Cancel
                     </Button>
                   </div>
                 )}
@@ -289,15 +298,38 @@ const JobDetails = () => {
                 {isClient && job.status === "completed" && (
                   <div className="pt-4 border-t">
                     <Button asChild>
-                      <Link to={`/review/${job.id}`}>Leave a Review</Link>
+                      <Link to={`/review/${job.id}`}>Leave a review</Link>
+                    </Button>
+                  </div>
+                )}
+
+                {isClient && ["requested", "quoted", "awaiting_payment"].includes(job.status) && (
+                  <div className="pt-4 border-t">
+                    <Button variant="outline" onClick={() => updateJobStatus("cancelled")} disabled={updating}>
+                      Cancel request
                     </Button>
                   </div>
                 )}
               </CardContent>
             </Card>
 
-            {/* Other User Info */}
-            {otherUser && (
+            <QuotePanel
+              jobId={job.id}
+              isExpert={isExpert}
+              isClient={isClient}
+              isOpenJob={job.isOpenJob}
+              status={job.status}
+              pendingQuote={job.pendingQuote}
+              viewerQuote={job.viewerQuote}
+              viewerCanQuote={job.viewerCanQuote}
+              pendingQuotes={job.pendingQuotes}
+              acceptedQuote={job.acceptedQuote}
+              milestones={job.milestones}
+              paymentSummary={job.paymentSummary}
+              onUpdated={() => refetch()}
+            />
+
+            {otherUser && !job.isOpenJob && (
               <Card>
                 <CardContent className="p-6">
                   <div className="flex items-center gap-4">
@@ -306,9 +338,7 @@ const JobDetails = () => {
                     </div>
                     <div>
                       <p className="font-semibold">{otherUser.full_name}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {isExpert ? "Client" : "Expert"}
-                      </p>
+                      <p className="text-sm text-muted-foreground">{isExpert ? "Client" : "Expert"}</p>
                     </div>
                     {otherUser.phone && (
                       <Button variant="outline" size="sm" className="ml-auto">
@@ -321,30 +351,56 @@ const JobDetails = () => {
             )}
           </div>
 
-          {/* Chat Sidebar */}
           <div className="lg:col-span-1 space-y-6">
             <Card className="h-[500px] flex flex-col">
               <CardHeader className="pb-0">
                 <CardTitle className="text-lg flex items-center gap-2">
                   <MessageSquare className="h-5 w-5" />
-                  Messages
+                  Job chat
                 </CardTitle>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Start the conversation about this job
+                </p>
+                {isClient && job.isOpenJob && (job.pendingQuotes?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    {job.pendingQuotes!.map((q) => (
+                      <Button
+                        key={q.id}
+                        type="button"
+                        size="sm"
+                        variant={
+                          String(chatExpertId || job.pendingQuotes![0]?.expert_id) === q.expert_id
+                            ? "default"
+                            : "outline"
+                        }
+                        onClick={() => setChatExpertId(q.expert_id)}
+                      >
+                        {q.expert_name || `Expert #${q.expert_id}`}
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </CardHeader>
               <CardContent className="flex-1 p-0 overflow-hidden">
-                {otherUser && (
+                {otherUser && chatOtherUserId ? (
                   <ChatWindow
                     jobId={job.id}
+                    otherUserId={chatOtherUserId}
                     otherUser={{
                       id: otherUser.id,
                       name: otherUser.full_name,
                       avatar: otherUser.avatar_url || undefined,
                     }}
                   />
+                ) : (
+                  <div className="flex items-center justify-center h-full text-sm text-muted-foreground p-4 text-center">
+                    {job.isOpenJob && isClient
+                      ? "Chat opens when experts send proposals"
+                      : "Chat unavailable"}
+                  </div>
                 )}
               </CardContent>
             </Card>
-
-            {/* Safety Tips */}
             <SafetyTips variant="full" />
           </div>
         </div>
@@ -352,15 +408,18 @@ const JobDetails = () => {
 
       <Footer />
 
-      {/* Payment Modal */}
       {job && (
         <PaymentModal
           open={paymentModalOpen}
           onOpenChange={setPaymentModalOpen}
+          onSuccess={() => refetch()}
           job={{
             id: job.id,
             title: job.title,
-            expert_id: job.expert_id,
+            expert_id: job.expertId,
+            acceptedQuote: job.acceptedQuote,
+            paymentSummary: job.paymentSummary,
+            nextMilestone: job.nextMilestone,
           }}
         />
       )}

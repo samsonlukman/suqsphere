@@ -5,6 +5,8 @@ import { Footer } from "@/components/Footer";
 import { RatingStars } from "@/components/RatingStars";
 import { VerificationBadge, AvailabilityBadge } from "@/components/Badges";
 import { BookingModal } from "@/components/BookingModal";
+import { ShareMenu } from "@/components/ShareMenu";
+import { buildArtisanUrl } from "@/lib/share";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,8 +15,8 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useExpert, useExpertReviews, useExpertPortfolio } from "@/hooks/useExperts";
 import { 
-  MapPin, Briefcase, Phone, MessageSquare, Calendar, 
-  Star, ChevronLeft, Share2, Heart, Clock, CheckCircle 
+  MapPin, Calendar, 
+  ChevronLeft, Clock, CheckCircle 
 } from "lucide-react";
 
 const ExpertProfile = () => {
@@ -81,6 +83,7 @@ const ExpertProfile = () => {
   }
 
   const initials = expert.name?.split(" ").map((n: string) => n[0]).join("").toUpperCase() || "EX";
+  const profileShareUrl = buildArtisanUrl(`/experts/${expert.id}`);
 
   // Calculate rating breakdown from real reviews
   const ratingBreakdown = [5, 4, 3, 2, 1].map((stars) => ({
@@ -143,12 +146,12 @@ const ExpertProfile = () => {
                       </div>
 
                       <div className="flex gap-2">
-                        <Button variant="outline" size="icon">
-                          <Heart className="h-4 w-4" />
-                        </Button>
-                        <Button variant="outline" size="icon">
-                          <Share2 className="h-4 w-4" />
-                        </Button>
+                      <ShareMenu
+                        url={profileShareUrl}
+                        title={expert.name}
+                        text={`${expert.name} — ${expert.categoryName} on SuqSphere Hire.`}
+                        variant="outline-icon"
+                      />
                       </div>
                     </div>
                   </div>
@@ -333,16 +336,6 @@ const ExpertProfile = () => {
                   <Calendar className="h-4 w-4" />
                   Request Booking
                 </Button>
-                <Button variant="outline" className="w-full gap-2" size="lg">
-                  <MessageSquare className="h-4 w-4" />
-                  Send Message
-                </Button>
-                {expert.phone && (
-                  <Button variant="outline" className="w-full gap-2" size="lg">
-                    <Phone className="h-4 w-4" />
-                    Call Now
-                  </Button>
-                )}
 
                 <div className="pt-4 border-t space-y-3">
                   <div className="flex items-center gap-3 text-sm">

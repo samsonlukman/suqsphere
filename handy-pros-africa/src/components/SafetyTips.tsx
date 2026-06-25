@@ -94,7 +94,7 @@ export function SafetyTips({ variant = "compact", className }: SafetyTipsProps) 
               <ul className="space-y-2 text-sm text-muted-foreground">
                 <li>✓ Only pay through the platform's escrow system</li>
                 <li>✓ Never send money directly to the expert</li>
-                <li>✓ Release payment only when satisfied with the work</li>
+                <li>✓ SuqSphere admin pays the expert after verifying the job is complete</li>
                 <li>✓ Contact support for any payment disputes</li>
               </ul>
             </AccordionContent>

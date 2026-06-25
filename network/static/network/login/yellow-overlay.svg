@@ -1,0 +1,17 @@
+<svg preserveAspectRatio="none" width="100%" height="100%" overflow="visible" style="display: block;" viewBox="0 0 424.8 1123.8" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Rectangle 24" filter="url(#filter0_d_611_7)">
+<path d="M0.4 121.016C0.4 121.016 271.4 -101.824 230.4 68.5814C189.4 238.987 302.4 -4.45247 321.4 94.7987C340.4 194.05 412.4 121.016 412.4 121.016V1115.4H0.4V121.016Z" fill="var(--fill-0, #FEE367)" fill-opacity="0.72" shape-rendering="crispEdges"/>
+</g>
+<defs>
+<filter id="filter0_d_611_7" x="0" y="1.44861e-07" width="424.8" height="1123.8" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dx="6" dy="2"/>
+<feGaussianBlur stdDeviation="3.2"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.37 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_611_7"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_611_7" result="shape"/>
+</filter>
+</defs>
+</svg>

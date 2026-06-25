@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -26,9 +26,10 @@ interface ChatWindowProps {
     name: string;
     avatar?: string;
   };
+  otherUserId?: string | number;
 }
 
-export function ChatWindow({ jobId, otherUser }: ChatWindowProps) {
+export function ChatWindow({ jobId, otherUser, otherUserId }: ChatWindowProps) {
   const { user } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -36,195 +37,107 @@ export function ChatWindow({ jobId, otherUser }: ChatWindowProps) {
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!jobId || !user) return;
+  const chatOtherId = otherUserId ?? otherUser.id;
 
+  const fetchMessages = useCallback(async () => {
+    if (!chatOtherId) return;
+    try {
+      const data = await suqsphereApi.getJobMessages(jobId, chatOtherId);
+      setMessages(data as Message[]);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  }, [jobId, chatOtherId]);
+
+  useEffect(() => {
+    if (!jobId || !user || !chatOtherId) return;
     fetchMessages();
-
-    // Subscribe to new messages
-    const channel = supabase
-      .channel(`messages:${jobId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-          filter: `job_id=eq.${jobId}`,
-        },
-        (payload) => {
-          const newMsg = payload.new as Message;
-          setMessages((prev) => [...prev, newMsg]);
-          
-          // Mark as read if we're the receiver
-          if (newMsg.receiver_id === user.id) {
-            markAsRead(newMsg.id);
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [jobId, user]);
+    const interval = setInterval(fetchMessages, 5000);
+    return () => clearInterval(interval);
+  }, [jobId, user, chatOtherId, fetchMessages]);
 
   useEffect(() => {
-    // Scroll to bottom when messages change
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
 
-  const fetchMessages = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("job_id", jobId)
-        .order("created_at", { ascending: true });
-
-      if (error) throw error;
-      setMessages(data || []);
-
-      // Mark unread messages as read
-      const unreadIds = data
-        ?.filter((m) => m.receiver_id === user?.id && !m.is_read)
-        .map((m) => m.id);
-      
-      if (unreadIds && unreadIds.length > 0) {
-        await supabase
-          .from("messages")
-          .update({ is_read: true })
-          .in("id", unreadIds);
-      }
-    } catch (error) {
-      console.error("Error fetching messages:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const markAsRead = async (messageId: string) => {
-    await supabase
-      .from("messages")
-      .update({ is_read: true })
-      .eq("id", messageId);
-  };
-
-  const sendMessage = async (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMessage.trim() || !user) return;
-
+    if (!newMessage.trim() || !user || !chatOtherId) return;
     setSending(true);
-
     try {
-      const { error } = await supabase.from("messages").insert({
-        job_id: jobId,
-        sender_id: user.id,
-        receiver_id: otherUser.id,
-        content: newMessage.trim(),
-      });
-
-      if (error) throw error;
+      const msg = await suqsphereApi.sendJobMessage(jobId, newMessage.trim(), chatOtherId);
+      setMessages((prev) => [...prev, msg as Message]);
       setNewMessage("");
-    } catch (error) {
-      console.error("Error sending message:", error);
+    } catch (err) {
+      console.error(err);
     } finally {
       setSending(false);
     }
   };
 
-  const otherInitials = otherUser.name
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase();
-
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      <div className="flex items-center justify-center p-8">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Chat Header */}
-      <div className="flex items-center gap-3 p-4 border-b">
-        <Avatar className="h-10 w-10">
+    <div className="flex flex-col h-[400px] border rounded-lg">
+      <div className="p-3 border-b flex items-center gap-2">
+        <Avatar className="h-8 w-8">
           <AvatarImage src={otherUser.avatar} />
-          <AvatarFallback className="bg-primary/10 text-primary">
-            {otherInitials}
-          </AvatarFallback>
+          <AvatarFallback>{otherUser.name.charAt(0)}</AvatarFallback>
         </Avatar>
-        <div>
-          <p className="font-semibold">{otherUser.name}</p>
-          <p className="text-xs text-muted-foreground">Chat about this job</p>
+        <div className="min-w-0">
+          <span className="font-medium text-sm block truncate">{otherUser.name}</span>
+          <span className="text-xs text-muted-foreground">Start the conversation about this job</span>
         </div>
       </div>
 
-      {/* Messages */}
       <ScrollArea className="flex-1 p-4" ref={scrollRef}>
-        <div className="space-y-4">
-          {messages.length === 0 ? (
-            <div className="text-center text-muted-foreground py-8">
-              <p>No messages yet. Start the conversation!</p>
-            </div>
-          ) : (
-            messages.map((message) => {
-              const isOwn = message.sender_id === user?.id;
-              return (
+        <div className="space-y-3">
+          {messages.length === 0 && (
+            <p className="text-center text-muted-foreground text-sm py-8">
+              No messages yet. Start the conversation!
+            </p>
+          )}
+          {messages.map((message) => {
+            const isOwn = message.sender_id === user?.id;
+            return (
+              <div key={message.id} className={cn("flex", isOwn ? "justify-end" : "justify-start")}>
                 <div
-                  key={message.id}
                   className={cn(
-                    "flex",
-                    isOwn ? "justify-end" : "justify-start"
+                    "max-w-[75%] rounded-lg px-3 py-2 text-sm",
+                    isOwn ? "bg-primary text-primary-foreground" : "bg-muted"
                   )}
                 >
-                  <div
-                    className={cn(
-                      "max-w-[75%] rounded-2xl px-4 py-2",
-                      isOwn
-                        ? "bg-primary text-primary-foreground rounded-br-md"
-                        : "bg-muted rounded-bl-md"
-                    )}
-                  >
-                    <p className="text-sm">{message.content}</p>
-                    <p
-                      className={cn(
-                        "text-xs mt-1",
-                        isOwn ? "text-primary-foreground/70" : "text-muted-foreground"
-                      )}
-                    >
-                      {format(new Date(message.created_at), "HH:mm")}
-                    </p>
-                  </div>
+                  <p>{message.content}</p>
+                  <p className={cn("text-xs mt-1", isOwn ? "text-primary-foreground/70" : "text-muted-foreground")}>
+                    {format(new Date(message.created_at), "HH:mm")}
+                  </p>
                 </div>
-              );
-            })
-          )}
+              </div>
+            );
+          })}
         </div>
       </ScrollArea>
 
-      {/* Input */}
-      <form onSubmit={sendMessage} className="p-4 border-t">
-        <div className="flex gap-2">
-          <Input
-            placeholder="Type a message..."
-            value={newMessage}
-            onChange={(e) => setNewMessage(e.target.value)}
-            disabled={sending}
-          />
-          <Button type="submit" size="icon" disabled={sending || !newMessage.trim()}>
-            {sending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
+      <form onSubmit={handleSend} className="p-3 border-t flex gap-2">
+        <Input
+          value={newMessage}
+          onChange={(e) => setNewMessage(e.target.value)}
+          placeholder="Type a message..."
+          disabled={sending}
+        />
+        <Button type="submit" size="icon" disabled={sending || !newMessage.trim()}>
+          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+        </Button>
       </form>
     </div>
   );

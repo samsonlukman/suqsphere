@@ -310,7 +310,7 @@ class DonationCreateView(CreateAPIView):
     """Create donation — online card checkout is not available."""
     permission_classes = [IsAuthenticated]
     serializer_class = DonationCreateSerializer
-
+    
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -325,7 +325,7 @@ class DonationCreateView(CreateAPIView):
 
 class DonationVerifyView(APIView):
     permission_classes = [AllowAny]
-
+    
     def post(self, request, donation_id):
         return Response(
             {
@@ -334,7 +334,7 @@ class DonationVerifyView(APIView):
             },
             status=status.HTTP_410_GONE,
         )
-
+    
     def get(self, request, donation_id):
         return self.post(request, donation_id)
 

@@ -1,305 +1,223 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LocationPicker, type LocationValue } from "@/components/LocationPicker";
+import { WorkPortfolioSection } from "@/components/WorkPortfolioSection";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useNigeriaServiceGate } from "@/hooks/useNigeriaServiceGate";
+import { useSkills } from "@/hooks/useExperts";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { toast } from "sonner";
-import {
-  User, MapPin, Phone, Mail, Camera, Save, Loader2,
-  CreditCard, Clock, Settings, HelpCircle, LogOut,
-  ChevronRight, Shield, Bell, Globe, Lock
-} from "lucide-react";
+import { Loader2, Save } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 const CustomerProfile = () => {
-  const { user, profile, signOut } = useAuth();
-  const [loading, setLoading] = useState(false);
-  const [fullName, setFullName] = useState(profile?.full_name || "");
-  const [phone, setPhone] = useState(profile?.phone || "");
-  const [state, setState] = useState(profile?.state || "");
-  const [city, setCity] = useState(profile?.city || "");
-  const [area, setArea] = useState(profile?.area || "");
-  const [jobCount, setJobCount] = useState(0);
+  const { user, profile, refreshProfile } = useAuth();
+  const { blockIfNeeded, allowed: nigeriaAllowed, message: nigeriaMessage } = useNigeriaServiceGate();
+  const qc = useQueryClient();
+  const { data: skills = [] } = useSkills();
+  const { data: artisanProfile, isLoading } = useQuery({
+    queryKey: ['artisanProfile'],
+    queryFn: () => suqsphereApi.getArtisanProfile(),
+    enabled: !!user,
+  });
+
+  const [saving, setSaving] = useState(false);
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [skillsDescription, setSkillsDescription] = useState("");
+  const [skillIds, setSkillIds] = useState<number[]>([]);
+  const [location, setLocation] = useState<LocationValue>({
+    country: "",
+    countryCode: "",
+    state: "",
+    stateCode: "",
+    city: "",
+  });
 
   useEffect(() => {
-    if (profile) {
-      setFullName(profile.full_name || "");
+    if (artisanProfile) {
+      setEmail(artisanProfile.email || profile?.email || "");
+      setPhone(artisanProfile.phone || profile?.phone || "");
+      setSkillsDescription(artisanProfile.skills_description || "");
+      setSkillIds((artisanProfile.skills || []).map((s) => s.id));
+      setLocation({
+        country: artisanProfile.country || profile?.country || "",
+        countryCode: "",
+        state: artisanProfile.state || profile?.state || "",
+        stateCode: "",
+        city: artisanProfile.city || profile?.city || "",
+      });
+    } else if (profile) {
+      setEmail(profile.email || "");
       setPhone(profile.phone || "");
-      setState(profile.state || "");
-      setCity(profile.city || "");
-      setArea(profile.area || "");
+      setLocation({
+        country: profile.country || "",
+        countryCode: "",
+        state: profile.state || "",
+        stateCode: "",
+        city: profile.city || "",
+      });
     }
-  }, [profile]);
+  }, [artisanProfile, profile]);
 
-  useEffect(() => {
-    const fetchJobCount = async () => {
-      if (!user) return;
-      const { count } = await supabase
-        .from("jobs")
-        .select("*", { count: "exact", head: true })
-        .eq("client_id", user.id);
-      setJobCount(count || 0);
-    };
-    fetchJobCount();
-  }, [user]);
+  const displayName = profile?.full_name
+    || (artisanProfile?.user
+      ? [artisanProfile.user.first_name, artisanProfile.user.last_name].filter(Boolean).join(' ')
+      : '')
+    || user?.username
+    || '';
+  const username = artisanProfile?.user?.username || user?.username || '';
+  const avatarUrl = profile?.avatar_url || artisanProfile?.user?.profile_pics;
 
-  const initials = fullName
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase();
+  const initials = displayName.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
+
+  const toggleSkill = (id: number) => {
+    setSkillIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   const handleSave = async () => {
     if (!user) return;
-    setLoading(true);
+    if (skillIds.length > 0 && blockIfNeeded()) return;
+    setSaving(true);
     try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({
-          full_name: fullName,
-          phone,
-          state,
-          city,
-          area,
-        })
-        .eq("id", user.id);
-
-      if (error) throw error;
-      toast.success("Profile updated successfully");
-    } catch (error: any) {
-      toast.error(error.message || "Failed to update profile");
+      await suqsphereApi.updateArtisanProfile({
+        country: location.country || profile?.country || 'Nigeria',
+        state: location.state,
+        city: location.city,
+        email,
+        phone,
+        skills_description: skillsDescription,
+        skill_ids: skillIds,
+        is_active: true,
+      });
+      await refreshProfile();
+      qc.invalidateQueries({ queryKey: ['artisanProfile'] });
+      toast.success("Profile saved");
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to save profile");
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const menuItems = [
-    { icon: Settings, label: "Account Settings", href: "/settings", description: "Password, email, security" },
-    { icon: Bell, label: "Notifications", href: "/settings", description: "Manage alerts & preferences" },
-    { icon: Lock, label: "Privacy", href: "/privacy", description: "Data & privacy controls" },
-    { icon: HelpCircle, label: "Help & Support", href: "/how-it-works", description: "FAQs and contact" },
-  ];
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <Header />
 
       <main className="flex-1 container py-6 pb-24 md:pb-8 max-w-2xl">
-        {/* Profile Header */}
         <div className="text-center mb-8">
-          <div className="relative inline-block mb-4">
-            <Avatar className="h-24 w-24 ring-4 ring-primary/20">
-              <AvatarImage src={profile?.avatar_url || ""} alt={fullName} />
-              <AvatarFallback className="bg-primary/10 text-primary text-2xl font-bold">
-                {initials || "U"}
-              </AvatarFallback>
-            </Avatar>
-            <button className="absolute bottom-0 right-0 h-8 w-8 bg-primary text-primary-foreground rounded-full flex items-center justify-center ring-2 ring-card">
-              <Camera className="h-4 w-4" />
-            </button>
-          </div>
-          <h1 className="text-2xl font-bold text-foreground">{fullName || "Your Name"}</h1>
-          <p className="text-muted-foreground text-sm">{user?.email}</p>
-          <div className="flex justify-center gap-6 mt-4">
-            <div className="text-center">
-              <p className="text-xl font-bold text-foreground">{jobCount}</p>
-              <p className="text-xs text-muted-foreground">Jobs</p>
-            </div>
-            <Separator orientation="vertical" className="h-10" />
-            <div className="text-center">
-              <p className="text-xl font-bold text-foreground">
-                {profile?.user_type === "expert" ? "Expert" : "Client"}
-              </p>
-              <p className="text-xs text-muted-foreground">Account</p>
-            </div>
-          </div>
+          <Avatar className="h-20 w-20 mx-auto mb-3">
+            <AvatarImage src={avatarUrl || undefined} />
+            <AvatarFallback className="text-lg bg-primary/10 text-primary">{initials}</AvatarFallback>
+          </Avatar>
+          <h1 className="text-xl font-bold">{displayName}</h1>
+          {username ? <p className="text-sm text-muted-foreground">@{username}</p> : null}
         </div>
 
-        <Tabs defaultValue="profile" className="space-y-6">
-          <TabsList className="w-full grid grid-cols-3">
-            <TabsTrigger value="profile">Profile</TabsTrigger>
-            <TabsTrigger value="addresses">Addresses</TabsTrigger>
-            <TabsTrigger value="more">More</TabsTrigger>
-          </TabsList>
+        <Card className="mb-6">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Your location</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <LocationPicker value={location} onChange={setLocation} />
+          </CardContent>
+        </Card>
 
-          {/* Profile Tab */}
-          <TabsContent value="profile" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <User className="h-5 w-5 text-primary" />
-                  Personal Information
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="fullName">Full Name</Label>
-                  <Input
-                    id="fullName"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Enter your full name"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="phone">Phone Number</Label>
-                  <Input
-                    id="phone"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+234 XXX XXX XXXX"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>Email</Label>
-                  <Input value={user?.email || ""} disabled className="bg-muted" />
-                </div>
-                <Button onClick={handleSave} disabled={loading} className="w-full">
-                  {loading ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  ) : (
-                    <Save className="h-4 w-4 mr-2" />
-                  )}
-                  Save Changes
-                </Button>
-              </CardContent>
-            </Card>
-          </TabsContent>
+        <Card className="mb-6">
+          <CardContent className="pt-6 space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="phone">Phone</Label>
+              <Input id="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            </div>
+          </CardContent>
+        </Card>
 
-          {/* Addresses Tab */}
-          <TabsContent value="addresses" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <MapPin className="h-5 w-5 text-primary" />
-                  Saved Address
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="state">State</Label>
-                  <Input
-                    id="state"
-                    value={state}
-                    onChange={(e) => setState(e.target.value)}
-                    placeholder="e.g. Lagos"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="city">City</Label>
-                    <Input
-                      id="city"
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      placeholder="e.g. Ikeja"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="area">Area</Label>
-                    <Input
-                      id="area"
-                      value={area}
-                      onChange={(e) => setArea(e.target.value)}
-                      placeholder="e.g. GRA"
-                    />
-                  </div>
-                </div>
-                <Button onClick={handleSave} disabled={loading} className="w-full">
-                  {loading ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  ) : (
-                    <Save className="h-4 w-4 mr-2" />
-                  )}
-                  Save Address
-                </Button>
-              </CardContent>
-            </Card>
+        <Card className="mb-6">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Skills (select all that apply)</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!nigeriaAllowed && (
+              <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                {nigeriaMessage}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {skills.map((s) => {
+                const selected = skillIds.includes(Number(s.id));
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => toggleSkill(Number(s.id))}
+                    className={cn(
+                      "rounded-full px-3 py-1.5 text-sm font-medium border transition-colors",
+                      selected ? "bg-primary text-primary-foreground border-primary" : "bg-muted",
+                    )}
+                  >
+                    {s.name}
+                  </button>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
 
-            {/* Payment Methods Placeholder */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <CreditCard className="h-5 w-5 text-primary" />
-                  Payment Methods
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-center py-6">
-                  <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto mb-3">
-                    <CreditCard className="h-6 w-6 text-muted-foreground" />
-                  </div>
-                  <p className="text-sm text-muted-foreground mb-1">No payment methods saved</p>
-                  <p className="text-xs text-muted-foreground">
-                    Payment methods are saved automatically when you make a booking
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
+        <Card className="mb-6">
+          <CardContent className="pt-6 space-y-2">
+            <Label htmlFor="about">About your work</Label>
+            <Textarea
+              id="about"
+              rows={4}
+              placeholder="Describe your trade, experience, and what clients can expect..."
+              value={skillsDescription}
+              onChange={(e) => setSkillsDescription(e.target.value)}
+            />
+          </CardContent>
+        </Card>
 
-            {/* Order History */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <Clock className="h-5 w-5 text-primary" />
-                  Order History
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {jobCount > 0 ? (
-                  <Button variant="outline" className="w-full" asChild>
-                    <Link to="/dashboard" className="gap-2">
-                      View All Orders
-                      <ChevronRight className="h-4 w-4" />
-                    </Link>
-                  </Button>
-                ) : (
-                  <div className="text-center py-6">
-                    <p className="text-sm text-muted-foreground">No orders yet</p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+        {artisanProfile && (
+          <Card className="mb-6">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Portfolio</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <WorkPortfolioSection />
+            </CardContent>
+          </Card>
+        )}
 
-          {/* More Tab */}
-          <TabsContent value="more" className="space-y-3">
-            {menuItems.map((item) => (
-              <Link key={item.label} to={item.href}>
-                <Card className="hover:bg-muted/50 transition-colors cursor-pointer">
-                  <CardContent className="p-4 flex items-center gap-4">
-                    <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
-                      <item.icon className="h-5 w-5 text-primary" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-foreground text-sm">{item.label}</p>
-                      <p className="text-xs text-muted-foreground">{item.description}</p>
-                    </div>
-                    <ChevronRight className="h-5 w-5 text-muted-foreground" />
-                  </CardContent>
-                </Card>
-              </Link>
-            ))}
+        <Button className="w-full" onClick={handleSave} disabled={saving}>
+          {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
+          Save profile
+        </Button>
 
-            <Separator className="my-4" />
-
-            <Button
-              variant="ghost"
-              className="w-full justify-start text-destructive hover:text-destructive hover:bg-destructive/10 gap-3 h-12"
-              onClick={signOut}
-            >
-              <LogOut className="h-5 w-5" />
-              Sign Out
-            </Button>
-          </TabsContent>
-        </Tabs>
+        {skillIds.length > 0 && user && (
+          <p className="text-center text-sm text-muted-foreground mt-4">
+            <Link to={`/experts/${user.id}`} className="text-primary underline">View your public expert profile</Link>
+          </p>
+        )}
       </main>
 
       <Footer />

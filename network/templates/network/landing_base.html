@@ -1,0 +1,66 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}SuqSphere — Social, Work &amp; Commerce{% endblock %}</title>
+  <meta name="description" content="{% block meta_description %}SuqSphere is an ethical ecosystem to connect, work, and trade — social networking, gigs, marketplace, and artisans in one app. Sign up from anywhere.{% endblock %}" />
+  <meta property="og:title" content="{% block og_title %}SuqSphere — Social, Work &amp; Commerce{% endblock %}" />
+  <meta property="og:description" content="{% block og_description %}Connect, work, and trade on one ethical platform built for Africa and the world.{% endblock %}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://suqsphere.com{{ request.path }}" />
+  <meta property="og:site_name" content="SuqSphere" />
+  <meta property="og:image" content="https://suqsphere.com/static/landing/og-image.png?v=2" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{% block twitter_title %}SuqSphere — Social, Work &amp; Commerce{% endblock %}" />
+  <meta name="twitter:description" content="{% block twitter_description %}Connect, work, and trade on one ethical platform.{% endblock %}" />
+  <meta name="twitter:image" content="https://suqsphere.com/static/landing/og-image.png?v=2" />
+  <link rel="canonical" href="https://suqsphere.com{{ request.path }}" />
+  <link rel="icon" href="{% static 'landing/favicon.png' %}" type="image/png" />
+  <link rel="apple-touch-icon" href="{% static 'landing/apple-touch-icon.png' %}" />
+  <link rel="manifest" href="{% static 'landing/site.webmanifest' %}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{% static 'landing/site/styles.css' %}" />
+  <link rel="stylesheet" href="{% static 'landing/site/landing-extra.css' %}" />
+  {% block extra_head %}{% endblock %}
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          "name": "SuqSphere",
+          "url": "https://suqsphere.com/",
+          "logo": "https://suqsphere.com/static/landing/logo.png",
+          "description": "Ethical social network, marketplace, gigs, and artisans."
+        },
+        {
+          "@type": "WebSite",
+          "name": "SuqSphere",
+          "url": "https://suqsphere.com/"
+        },
+        {
+          "@type": "MobileApplication",
+          "name": "SuqSphere",
+          "operatingSystem": "Android, iOS",
+          "applicationCategory": "SocialNetworkingApplication",
+          "downloadUrl": "https://play.google.com/store/apps/details?id=com.app.suqsphere"
+        }
+      ]
+    }
+  </script>
+</head>
+<body>
+  {% include "network/includes/landing_nav.html" %}
+
+  {% block content %}{% endblock %}
+
+  {% include "network/includes/landing_footer.html" %}
+
+  <script src="{% static 'landing/site/script.js' %}"></script>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

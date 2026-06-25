@@ -11,7 +11,7 @@ import { Shield, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 const Login = () => {
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const { signIn } = useAuth();
@@ -22,10 +22,17 @@ const Login = () => {
     setLoading(true);
 
     try {
-      await signIn(email, password);
+      await signIn(identifier, password);
       navigate("/dashboard");
-    } catch (error: any) {
-      toast.error(error.message || "Failed to sign in");
+    } catch (error: unknown) {
+      const err = error as Error & { code?: string };
+      if (err.code === 'email_unverified') {
+        toast.error('Verify your email first — check your inbox for the SuqSphere verification link.');
+      } else if (err.code === 'account_paused') {
+        toast.error(err.message);
+      } else {
+        toast.error(err.message || "Invalid credentials. Use your SuqSphere username or email.");
+      }
     } finally {
       setLoading(false);
     }
@@ -43,20 +50,21 @@ const Login = () => {
             </div>
             <CardTitle className="text-2xl">Welcome Back</CardTitle>
             <CardDescription>
-              Sign in to your SuqSphere Hire account
+              Sign in with your SuqSphere account — same login as the mobile app
             </CardDescription>
           </CardHeader>
 
           <form onSubmit={handleSubmit}>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="identifier">Email or username</Label>
                 <Input
-                  id="email"
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  id="identifier"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="you@example.com or your_username"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
                   required
                 />
               </div>
@@ -74,12 +82,17 @@ const Login = () => {
                 <Input
                   id="password"
                   type="password"
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
               </div>
+
+              <p className="text-xs text-muted-foreground">
+                New accounts must verify email before signing in.
+              </p>
             </CardContent>
 
             <CardFooter className="flex flex-col gap-4">
@@ -89,7 +102,7 @@ const Login = () => {
               </Button>
 
               <p className="text-sm text-muted-foreground text-center">
-                Don't have an account?{" "}
+                Don&apos;t have an account?{" "}
                 <Link to="/register" className="text-primary hover:underline">
                   Sign up
                 </Link>

@@ -44,7 +44,7 @@ from network.embedly_operator import augment_user_api_dict
 
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.db.models import Q
 from network.models import *
 from network.utils.video_transcode import (
@@ -55,7 +55,8 @@ from network.utils.video_transcode import (
 from .serializers import *
 from django.contrib.auth import get_user_model
 from django.contrib.auth import login, logout
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.middleware.csrf import get_token
@@ -76,7 +77,10 @@ from rest_framework import status
 from django.db.models import Q, Count
 from django.shortcuts import get_object_or_404
 from network.notifications.service import NotificationService
+from network.notifications.post_create import deliver_post_created_notifications
 from django.db import transaction
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
+from network.api.authentication import LenientTokenAuthentication
 
 from django.http import JsonResponse
 from django.contrib.auth import get_user_model
@@ -218,7 +222,7 @@ class GlobalSearchAPIView(APIView):
     Endpoint: /api/search/?q=<query>
     """
     permission_classes = [IsAuthenticated]
-
+    
     def get(self, request, *args, **kwargs):
         query = request.query_params.get('q', None)
         
@@ -497,8 +501,16 @@ class FollowUnfollowView(APIView):
       
 
 
+_POST_CREATE_AUTH = [LenientTokenAuthentication, SessionAuthentication]
+
+
+@method_decorator(csrf_exempt, name="dispatch")
 class CreatePostAPIView(APIView):
+    """Feed post create. CSRF-exempt + token cookie so store builds (axios + cookies only) work."""
+    authentication_classes = _POST_CREATE_AUTH
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+    MAX_POST_IMAGES = 5
 
     @transaction.atomic
     def post(self, request):
@@ -506,11 +518,10 @@ class CreatePostAPIView(APIView):
             post_content = request.data.get("post_content", "").strip()
             post_images = request.FILES.getlist("post_images[]")
 
-            # 🧩 Validation
             if not post_content and not post_images:
                 return Response(
                     {"error": "Post must contain either text or an image."},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             if post_content:
@@ -518,20 +529,19 @@ class CreatePostAPIView(APIView):
                 if err:
                     return Response(err, status=status.HTTP_400_BAD_REQUEST)
 
-            # Word count validation (5000 words max)
             if post_content:
                 import re
                 word_count = len([word for word in re.findall(r'\b\w+\b', post_content) if word])
                 if word_count > 5000:
                     return Response(
                         {"error": f"Post cannot exceed 5000 words. Your post has {word_count} words."},
-                        status=status.HTTP_400_BAD_REQUEST
+                        status=status.HTTP_400_BAD_REQUEST,
                     )
 
-            if len(post_images) > 1:
+            if len(post_images) > self.MAX_POST_IMAGES:
                 return Response(
-                    {"error": "A post cannot have more than one image."},
-                    status=status.HTTP_400_BAD_REQUEST
+                    {"error": f"A post cannot have more than {self.MAX_POST_IMAGES} images."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             from network.utils.upload_validation import validate_uploaded_image
@@ -541,107 +551,41 @@ class CreatePostAPIView(APIView):
                 if img_err:
                     return Response({"error": img_err}, status=status.HTTP_400_BAD_REQUEST)
 
-            # 📝 Create Post
             post = Post.objects.create(
                 postContent=post_content,
-                user=request.user
+                user=request.user,
             )
 
-            # 🖼️ Attach Image(s)
             for image in post_images:
                 PostImage.objects.create(
                     postContent=post,
-                    post_image=image
+                    post_image=image,
                 )
 
-            # 🏷️ Handle Tagged Users (from tag button)
-            tagged_user_ids = request.data.getlist('tagged_users[]')
-            tagged_user_ids_set = set()
+            tagged_user_ids = request.data.getlist("tagged_users[]")
             if tagged_user_ids:
                 for user_id in tagged_user_ids:
                     try:
                         tagged_user = User.objects.get(id=int(user_id))
-                        PostTag.objects.create(post=post, tagged_user=tagged_user)
-                        tagged_user_ids_set.add(tagged_user.id)
-                        # Notify tagged user
                         if tagged_user != request.user:
-                            NotificationService.create(
-                                recipient=tagged_user,
-                                sender=request.user,
-                                notification_type='tag',
-                                message=f"{request.user.username} tagged you in a post.",
-                                metadata={'post_id': post.id}
-                            )
+                            PostTag.objects.create(post=post, tagged_user=tagged_user)
                     except (User.DoesNotExist, ValueError):
                         continue
             
-            # 🔔 Handle @ Mentions in post content
-            import re
-            mention_pattern = r'@(\w+)'
-            mentioned_usernames = re.findall(mention_pattern, post_content)
-            mentioned_users_set = set()
-            for username in mentioned_usernames:
-                try:
-                    mentioned_user = User.objects.get(username=username)
-                    # Only notify if not already tagged and not the post author
-                    if mentioned_user.id != request.user.id and mentioned_user.id not in tagged_user_ids_set:
-                        NotificationService.create(
-                            recipient=mentioned_user,
-                            sender=request.user,
-                            notification_type='mention',
-                            message=f"{request.user.username} mentioned you in a post.",
-                            metadata={'post_id': post.id}
-                        )
-                        mentioned_users_set.add(mentioned_user.id)
-                except User.DoesNotExist:
-                    continue
+            post_id = post.id
+            author_id = request.user.id
+            transaction.on_commit(
+                lambda: deliver_post_created_notifications(post_id, author_id)
+            )
 
-            # 👑 If user is admin, notify ALL users
-            if request.user.is_staff:
-                all_users = User.objects.exclude(id=request.user.id)  # Exclude the admin themselves
-                print(f"👑 Admin post detected! Notifying {all_users.count()} users about post {post.id}")
-                for user in all_users:
-                    NotificationService.create(
-                        recipient=user,
-                        sender=request.user,
-                        notification_type='post',
-                        message=f"Admin {request.user.username} shared a new post.",
-                        metadata={'post_id': post.id}
-                    )
-            else:
-                # 🔔 Notify friends: Friend model + mutual follow (so "new post from a friend")
-                friend_ids_from_model = set(
-                    Friend.objects.filter(follower=request.user).values_list('following_id', flat=True)
-                ) | set(
-                    Friend.objects.filter(following=request.user).values_list('follower_id', flat=True)
-                )
-                following_ids = Follow.objects.filter(follower=request.user).values_list('following_id', flat=True)
-                followers_ids = Follow.objects.filter(following=request.user).values_list('follower_id', flat=True)
-                mutual_follow_ids = set(following_ids).intersection(set(followers_ids))
-                friends_ids = friend_ids_from_model | mutual_follow_ids
-                already_notified = tagged_user_ids_set | mentioned_users_set
-                friends_ids -= already_notified
-                friends_ids.discard(request.user.id)
-                recipients = User.objects.filter(id__in=friends_ids)
-
-                for recipient in recipients:
-                    NotificationService.create(
-                        recipient=recipient,
-                        sender=request.user,
-                        notification_type='post',
-                        message=f"{request.user.username} shared a new post.",
-                        metadata={'post_id': post.id}
-                    )
-
-            
-
-            serializer = PostSerializer(post)
+            serializer = PostSerializer(post, context={"request": request})
             return Response(serializer.data, status=status.HTTP_201_CREATED)
 
         except Exception as e:
+            logger.exception("CreatePostAPIView failed for user=%s", getattr(request.user, "pk", None))
             return Response(
-                {"error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                {"error": "Could not create post. Please try again."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
 
@@ -1061,11 +1005,14 @@ class PostReactionsListView(generics.ListAPIView):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([ScopedRateThrottle])
 def get_users_by_ids(request):
     """
-    Returns a list of User objects given a comma-separated string of IDs.
-    Example: /api/users_by_ids/?ids=1,5,10
+    Returns User objects for comma-separated IDs the requester may view.
+    Example: /api/users_by_ids/?ids=1,5,10&context_user_id=42
     """
+    from network.utils.user_lookup import filter_allowed_user_ids
+
     ids_param = request.query_params.get('ids', '')
     if not ids_param:
         return Response([], status=status.HTTP_200_OK)
@@ -1081,9 +1028,30 @@ def get_users_by_ids(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    users = User.objects.filter(id__in=user_ids)
-    serializer = UserSerializer(users, many=True)
+    context_user_id = None
+    raw_context = request.query_params.get('context_user_id', '').strip()
+    if raw_context:
+        try:
+            context_user_id = int(raw_context)
+        except ValueError:
+            return Response(
+                {"error": "Invalid context_user_id."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    allowed_ids = filter_allowed_user_ids(
+        request.user, user_ids, context_user_id=context_user_id
+    )
+    if not allowed_ids:
+        return Response([], status=status.HTTP_200_OK)
+
+    users = User.objects.filter(id__in=allowed_ids)
+    serializer = UserSerializer(users, many=True, context={'request': request})
     return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+get_users_by_ids.throttle_scope = "users_by_ids"
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -1105,7 +1073,11 @@ def get_user_by_username(request):
 
 
 # Reels API Views
+REEL_MAX_DURATION_SECONDS = 180  # 3 minutes
+
+
 class ReelListCreateView(APIView):
+    authentication_classes = _POST_CREATE_AUTH
     permission_classes = [AllowAny]
     parser_classes = [MultiPartParser, FormParser]
 
@@ -1147,14 +1119,14 @@ class ReelListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            # Validate duration (max 3 minutes = 180 seconds)
+            # Validate duration (max 3 minutes)
             duration_float = None
             if duration:
                 try:
                     duration_float = float(duration)
-                    if duration_float > 180:
+                    if duration_float > REEL_MAX_DURATION_SECONDS:
                         return Response(
-                            {"error": "Video duration cannot exceed 3 minutes (180 seconds)."},
+                            {"error": f"Video duration cannot exceed 3 minutes ({REEL_MAX_DURATION_SECONDS} seconds)."},
                             status=status.HTTP_400_BAD_REQUEST
                         )
                     if duration_float <= 0:
@@ -1877,7 +1849,7 @@ class ConversationsListView(APIView):
                     ).exclude(sender=user).count()
                     
                     # Serialize data
-                    other_user_data = UserSerializer(other_user).data
+                    other_user_data = UserSerializer(other_user, context={'request': request}).data
                     last_message_data = None
                     try:
                         last_message_data = MessageSerializer(last_message).data
@@ -1951,18 +1923,21 @@ class ConversationsListView(APIView):
             )
 
 
+def _conversation_for_participant(conversation_id, user):
+    """Return conversation only if user is a participant (avoids ID enumeration)."""
+    from network.models import Conversation
+    return Conversation.objects.filter(pk=conversation_id, participants=user).first()
+
+
 class MessageRequestAcceptView(APIView):
     """Accept a message request"""
     permission_classes = [IsAuthenticated]
     
     def post(self, request, conversation_id):
         try:
-            conversation = Conversation.objects.get(pk=conversation_id)
-            
-            # Check if current user is a participant (but not the requester)
-            if request.user not in conversation.participants.all():
-                return Response({'error': 'You are not a participant in this conversation'}, 
-                              status=status.HTTP_403_FORBIDDEN)
+            conversation = _conversation_for_participant(conversation_id, request.user)
+            if not conversation:
+                return Response({'error': 'Conversation not found'}, status=status.HTTP_404_NOT_FOUND)
             
             if conversation.requested_by == request.user:
                 return Response({'error': 'You cannot accept your own request'}, 
@@ -1994,8 +1969,6 @@ class MessageRequestAcceptView(APIView):
                 'conversation_id': conversation.id
             }, status=status.HTTP_200_OK)
             
-        except Conversation.DoesNotExist:
-            return Response({'error': 'Conversation not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -2006,12 +1979,9 @@ class MessageRequestRejectView(APIView):
     
     def post(self, request, conversation_id):
         try:
-            conversation = Conversation.objects.get(pk=conversation_id)
-            
-            # Check if current user is a participant (but not the requester)
-            if request.user not in conversation.participants.all():
-                return Response({'error': 'You are not a participant in this conversation'}, 
-                              status=status.HTTP_403_FORBIDDEN)
+            conversation = _conversation_for_participant(conversation_id, request.user)
+            if not conversation:
+                return Response({'error': 'Conversation not found'}, status=status.HTTP_404_NOT_FOUND)
             
             if conversation.requested_by == request.user:
                 return Response({'error': 'You cannot reject your own request'}, 
@@ -2022,7 +1992,6 @@ class MessageRequestRejectView(APIView):
                               status=status.HTTP_400_BAD_REQUEST)
             
             # Delete the conversation and all messages
-            conversation_id = conversation.id
             conversation.delete()
             
             return Response({
@@ -2030,7 +1999,7 @@ class MessageRequestRejectView(APIView):
                 'message': 'Message request declined and conversation deleted'
             }, status=status.HTTP_200_OK)
             
-        except Conversation.DoesNotExist:
+        except Exception as e:
             return Response({'error': 'Conversation not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -2099,48 +2068,14 @@ class ChangePasswordView(APIView):
 class RegisterAPIView(generics.CreateAPIView):
     serializer_class = UserRegistrationSerializer
     permission_classes = [permissions.AllowAny]
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def perform_create(self, serializer):
-        wallet_middle_name = (serializer.validated_data.get("wallet_middle_name") or "").strip()
-        wallet_dob = (serializer.validated_data.get("wallet_dob") or "").strip()
-        wallet_city = (serializer.validated_data.get("wallet_city") or "").strip()
-        wallet_address = (serializer.validated_data.get("wallet_address") or "").strip()
-        wallet_terms_version = (
-            (serializer.validated_data.get("wallet_terms_version") or "").strip() or "2026-02-20"
-        )[:32]
+        user = serializer.save(is_active=False)
 
-        with transaction.atomic():
-            user = serializer.save(is_active=False)
-            User.objects.filter(pk=user.pk).update(
-                embedly_wallet_terms_accepted_at=timezone.now(),
-                embedly_wallet_terms_version=wallet_terms_version,
-            )
-            user.refresh_from_db()
-            try:
-                provision_embedly_wallet(
-                    user,
-                    customer_profile={
-                        "middleName": wallet_middle_name,
-                        "dob": f"{wallet_dob}T00:00:00",
-                        "city": wallet_city,
-                        "address": wallet_address,
-                    },
-                )
-            except EmbedlyAPIError as e:
-                raise DRFValidationError(
-                    {
-                        "wallet": str(e),
-                        "wallet_payload": e.payload if isinstance(e.payload, dict) else None,
-                    }
-                )
-
-        # Generate verification link
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
         verify_url = f"{settings.FRONTEND_URL}/api/verify-email/{uid}/{token}/"
-
-        # Send verification email using HTML template
         EmailService.send_verification_email(user, verify_url)
 
         return user
@@ -2150,8 +2085,8 @@ class RegisterAPIView(generics.CreateAPIView):
         if not serializer.is_valid():
             return Response(
                 {
-                    "message": "Unable to complete registration with the details provided.",
-                    "errors": {"non_field_errors": ["Check your details and try again."]},
+                    "message": "Please fix the errors below.",
+                    "errors": serializer.errors,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -2238,8 +2173,11 @@ class LoginView(ObtainAuthToken):
                         status=status.HTTP_403_FORBIDDEN,
                     )
                 return Response(
-                    {"detail": "Invalid credentials."},
-                    status=status.HTTP_400_BAD_REQUEST,
+                    {
+                        "detail": "Please verify your email before signing in. Check your inbox for the SuqSphere verification link.",
+                        "code": "email_unverified",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
                 )
         if login_value and '@' in login_value:
             try:

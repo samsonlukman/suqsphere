@@ -23,6 +23,7 @@ from network.models import (
 )
 from network.notifications.service import NotificationService
 from network.utils.content_filter import validate_user_text
+from network.utils.upload_validation import validate_uploaded_image, validate_uploaded_images
 from network.api.group_serializers import (
     GroupCategorySerializer,
     CommunityGroupListSerializer,
@@ -197,6 +198,9 @@ class GroupCreateAPIView(APIView):
             category=category,
         )
         if request.FILES.get('image'):
+            img_err = validate_uploaded_image(request.FILES['image'])
+            if img_err:
+                return Response({'error': img_err}, status=status.HTTP_400_BAD_REQUEST)
             group.image = request.FILES['image']
             group.save(update_fields=['image'])
         group.members.add(request.user)
@@ -251,6 +255,9 @@ class GroupUpdateAPIView(APIView):
                 except (TypeError, ValueError):
                     return Response({'error': 'Invalid category.'}, status=status.HTTP_400_BAD_REQUEST)
         if request.FILES.get('image'):
+            img_err = validate_uploaded_image(request.FILES['image'])
+            if img_err:
+                return Response({'error': img_err}, status=status.HTTP_400_BAD_REQUEST)
             group.image = request.FILES['image']
         group.save()
         return Response(CommunityGroupListSerializer(group, context={'request': request}).data)
@@ -358,6 +365,9 @@ class GroupPostCreateAPIView(APIView):
                 return Response(err, status=status.HTTP_400_BAD_REQUEST)
         if len(post_images) > 1:
             return Response({'error': 'A post cannot have more than one image.'}, status=status.HTTP_400_BAD_REQUEST)
+        img_err = validate_uploaded_images(post_images)
+        if img_err:
+            return Response({'error': img_err}, status=status.HTTP_400_BAD_REQUEST)
         post = GroupPost.objects.create(
             group=group,
             user=request.user,

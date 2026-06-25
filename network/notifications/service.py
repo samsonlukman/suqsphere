@@ -1,7 +1,7 @@
 from django.apps import apps
 from django.conf import settings
 from network.models import Notification, DeviceToken, Product
-from network.notifications.utils import send_push
+from network.notifications.utils import send_push as deliver_expo_push
 
 
 def _base_url():
@@ -160,7 +160,7 @@ class NotificationService:
         print(f"[Notification payload] title={push_title!r} message={message!r} data={data}")
         for dt in device_tokens:
             try:
-                send_push(
+                deliver_expo_push(
                     token=dt.token,
                     title=push_title,
                     message=message,

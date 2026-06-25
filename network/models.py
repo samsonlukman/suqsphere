@@ -50,7 +50,8 @@ class User(AbstractUser):
     profile_pics = models.ImageField(upload_to='profile_pics/', null=True, blank=True)
     phone_number = models.CharField(max_length=20, null=True, blank=True)
     about = models.TextField(null=True, blank=True)
-    state = models.CharField(max_length=50, choices=NIGERIAN_STATES, null=True, blank=True, help_text="State where user is located")
+    city = models.CharField(max_length=100, null=True, blank=True, help_text="City where user is located")
+    state = models.CharField(max_length=100, null=True, blank=True, help_text="State or region where user is located")
     country = models.CharField(max_length=100, default='Nigeria', help_text="Country where user is located")
     
     # Verification fields
@@ -330,6 +331,25 @@ class Message(models.Model):
 
     def __str__(self):
         return f"{self.sender} | {self.conversation} | {self.timestamp}"
+
+
+class GigChatMessage(models.Model):
+    """Dedicated per-gig chat — separate from social Conversation/Message."""
+    gig = models.ForeignKey('Gig', on_delete=models.CASCADE, related_name='chat_messages')
+    sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='gig_chat_sent')
+    recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='gig_chat_received')
+    content = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_read = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['created_at']
+        indexes = [
+            models.Index(fields=['gig', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f"Gig#{self.gig_id} {self.sender_id}->{self.recipient_id}"
 
 # Regular post reactions
 class Like(models.Model):
@@ -1043,7 +1063,33 @@ class DeviceToken(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.token[:20]}"
-    
+
+
+class IslamicQuote(models.Model):
+    """Pool of Islamic life/business quotes; each row is consumed once then deleted."""
+
+    CATEGORY_LIFE = "life"
+    CATEGORY_BUSINESS = "business"
+    CATEGORY_CHOICES = [
+        (CATEGORY_LIFE, "Life"),
+        (CATEGORY_BUSINESS, "Business"),
+    ]
+
+    text = models.TextField()
+    source = models.CharField(max_length=255, blank=True, default="")
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, default=CATEGORY_LIFE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["category", "id"]),
+        ]
+
+    def __str__(self):
+        return f"{self.category}: {self.text[:60]}…"
+
+
 class Notification(models.Model):
     NOTIFICATION_TYPES = [
         ('follow', 'Follow'),
@@ -1238,6 +1284,43 @@ class Gig(models.Model):
     flutterwave_payment_ref = models.CharField(max_length=255, blank=True, null=True, unique=True, help_text="Flutterwave transaction reference for funding payment")
     flutterwave_transaction_id = models.CharField(max_length=255, blank=True, null=True, help_text="Flutterwave transaction ID")
     funded_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, help_text="Amount that was funded")
+
+    # Direct artisan booking (handy-pros style)
+    is_direct_booking = models.BooleanField(
+        default=False,
+        help_text='True when client booked a specific expert directly',
+    )
+    is_open_job = models.BooleanField(
+        default=False,
+        help_text='True when client posted a job open to multiple expert proposals',
+    )
+    artisan_skill = models.ForeignKey(
+        'ArtisanSkill',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='gigs',
+    )
+    location_state = models.CharField(max_length=100, blank=True)
+    location_city = models.CharField(max_length=100, blank=True)
+    location_area = models.CharField(max_length=100, blank=True)
+    location_address = models.CharField(max_length=255, blank=True)
+    scheduled_date = models.DateField(null=True, blank=True)
+    scheduled_time = models.TimeField(null=True, blank=True)
+    accepted_quote = models.ForeignKey(
+        'ArtisanQuote',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='accepted_for_gigs',
+    )
+    agreed_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text='Locked price when client accepts an expert quote',
+    )
     
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1254,6 +1337,107 @@ class Gig(models.Model):
     
     def __str__(self):
         return f"{self.title} by {self.client.username} - {self.get_status_display()}"
+
+
+class ArtisanQuote(models.Model):
+    """Expert price quote for a direct artisan booking."""
+    QUOTE_TYPE_CHOICES = [
+        ('job', 'Job Quote'),
+        ('inspection', 'Inspection / Call-out Fee'),
+        ('change_order', 'Change Order'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('accepted', 'Accepted'),
+        ('rejected', 'Rejected'),
+        ('expired', 'Expired'),
+        ('superseded', 'Superseded'),
+    ]
+
+    gig = models.ForeignKey(Gig, on_delete=models.CASCADE, related_name='artisan_quotes')
+    expert = models.ForeignKey(User, on_delete=models.CASCADE, related_name='artisan_quotes_sent')
+    quote_type = models.CharField(max_length=20, choices=QUOTE_TYPE_CHOICES, default='job')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    message = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    parent_quote = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='change_orders',
+    )
+    expires_at = models.DateTimeField(null=True, blank=True)
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Quote ₦{self.amount} for {self.gig.title} ({self.status})"
+
+
+class ArtisanQuoteMilestone(models.Model):
+    """A priced milestone within an expert quote."""
+    STATUS_CHOICES = [
+        ('pending', 'Pending funding'),
+        ('funded', 'Funded in escrow'),
+        ('in_progress', 'In progress'),
+        ('completed_pending_payout', 'Complete — pending admin payout'),
+        ('paid_out', 'Paid out to expert'),
+        ('cancelled', 'Cancelled'),
+    ]
+
+    quote = models.ForeignKey(ArtisanQuote, on_delete=models.CASCADE, related_name='milestones')
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    sort_order = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='pending')
+    completed_at = models.DateTimeField(null=True, blank=True)
+    funded_at = models.DateTimeField(null=True, blank=True)
+    paid_out_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['sort_order', 'id']
+
+    def __str__(self):
+        return f"{self.title} — ₦{self.amount} ({self.status})"
+
+
+class ArtisanMilestoneEscrow(models.Model):
+    """Escrow hold for a single milestone payment."""
+    STATUS_CHOICES = [
+        ('held', 'Funds Held'),
+        ('released_to_freelancer', 'Released to Expert'),
+        ('refunded_to_client', 'Refunded to Client'),
+        ('failed', 'Payment Failed'),
+    ]
+
+    milestone = models.OneToOneField(
+        ArtisanQuoteMilestone, on_delete=models.CASCADE, related_name='escrow_payment'
+    )
+    gig = models.ForeignKey(Gig, on_delete=models.CASCADE, related_name='milestone_escrows')
+    client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='milestone_escrows_as_client')
+    expert = models.ForeignKey(User, on_delete=models.CASCADE, related_name='milestone_escrows_as_expert')
+    quote_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    platform_fee = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, help_text='Total charged to client')
+    flutterwave_tx_ref = models.CharField(max_length=255, unique=True)
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='held')
+    released_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Milestone escrow {self.milestone_id} — {self.get_status_display()}"
 
 
 class GigDispute(models.Model):
@@ -1533,6 +1717,8 @@ class ArtisanProfile(models.Model):
     country = models.CharField(max_length=100, default='Nigeria')
     state = models.CharField(max_length=100, blank=True)
     city = models.CharField(max_length=100, blank=True)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=30, blank=True)
     skills_description = models.TextField(blank=True, help_text="Description of skills and experience")
@@ -2015,8 +2201,17 @@ class EscrowTransaction(models.Model):
     client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='escrow_transactions_as_client')
     freelancer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='escrow_transactions_as_freelancer')
     
-    # Amount
+    # Amount (amount = total charged to client; quote_amount = agreed job price)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    quote_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    platform_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    artisan_quote = models.ForeignKey(
+        'ArtisanQuote',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='escrow_transactions',
+    )
     currency = models.ForeignKey('Currency', on_delete=models.SET_NULL, null=True)
     
     # Flutterwave Transaction Details

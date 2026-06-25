@@ -16,6 +16,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.authtoken.models import Token
 
 from network.models import Comment, DeviceToken, Post, Reel, ReelComment
@@ -51,6 +52,16 @@ def _verify_export_password(user, password: str) -> bool:
     return user.check_password(password)
 
 
+def _browser_origin_allowed(request) -> bool:
+    """Block cross-origin browser export requests (CORS bypass via form posts)."""
+    origin = (request.META.get("HTTP_ORIGIN") or "").strip()
+    if not origin:
+        return True
+    allowed = getattr(settings, "CORS_ALLOWED_ORIGINS", [])
+    normalized = {o.rstrip("/") for o in allowed}
+    return origin.rstrip("/") in normalized
+
+
 class AccountExportZipBrowserTokenView(APIView):
     """Mint a short-lived opaque token for browser ZIP download (requires password re-check)."""
 
@@ -58,6 +69,11 @@ class AccountExportZipBrowserTokenView(APIView):
     throttle_scope = "account_export"
 
     def post(self, request):
+        if not _browser_origin_allowed(request):
+            return Response(
+                {"detail": "Export not allowed from this origin."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         password = (request.data.get("password") or "").strip()
         if not _verify_export_password(request.user, password):
             return Response(
@@ -80,12 +96,39 @@ class AccountExportZipBrowserTokenView(APIView):
 
 
 class AccountDataExportView(APIView):
-    """JSON export of the user's posts, comments, and reels with timestamps (plus basic profile)."""
+    """JSON export of the user's posts, comments, and reels (requires password re-check)."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = "account_export"
 
     def get(self, request):
-        user = request.user
+        return Response(
+            {"detail": "Use POST with your account password to export data."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    def post(self, request):
+        if not _browser_origin_allowed(request):
+            return Response(
+                {"detail": "Export not allowed from this origin."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        password = (request.data.get("password") or "").strip()
+        if not _verify_export_password(request.user, password):
+            return Response(
+                {"detail": "Password confirmation required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not _export_rate_ok(request.user.pk):
+            return Response(
+                {"detail": "Export limit reached. Try again tomorrow."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        _record_export(request.user.pk)
+        return Response(self._build_payload(request.user))
+
+    @staticmethod
+    def _build_payload(user):
         posts = []
         for p in Post.objects.filter(user=user).order_by("-timestamp"):
             posts.append(
@@ -126,7 +169,7 @@ class AccountDataExportView(APIView):
                     "timestamp": rc.timestamp.isoformat(),
                 }
             )
-        payload = {
+        return {
             "export_version": 1,
             "exported_at": timezone.now().isoformat(),
             "profile": {
@@ -141,7 +184,6 @@ class AccountDataExportView(APIView):
             "reels": reels,
             "comments_on_reels": reel_comments,
         }
-        return Response(payload)
 
 
 class AccountDataExportZipView(APIView):
@@ -162,7 +204,7 @@ class AccountDataExportZipView(APIView):
         raw = request.GET.get("t") or request.GET.get("token")
         if raw:
             user = resolve_export_download_token(raw, request)
-            if user is None:
+        if user is None:
                 return HttpResponse("Unauthorized", status=401, content_type="text/plain")
         elif getattr(request.user, "is_authenticated", False):
             password = (request.GET.get("password") or "").strip()
@@ -391,9 +433,11 @@ class AccountPauseView(APIView):
 
 
 class AccountResumeView(APIView):
-    """Re-enable an account that was paused (requires username/email + password; no active session)."""
+    """Re-enable a paused account (username/email + password; rate-limited)."""
 
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "account_resume"
 
     def post(self, request):
         data = request.data or {}

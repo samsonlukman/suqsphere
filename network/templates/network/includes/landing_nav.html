@@ -1,0 +1,33 @@
+{% load static %}
+<header class="site-header">
+  <div class="container">
+    <nav class="nav-shell" id="navShell">
+      <div class="brand">
+        <a class="brand logo-brand" href="/" aria-label="SuqSphere Home">
+          <img src="{% static 'landing/site/images/suq green2.png' %}" alt="SuqSphere logo" class="site-logo" />
+        </a>
+        <div>
+          <div class="brand-title">SuqSphere</div>
+          <div class="brand-subtitle">Africa's Ecosystem</div>
+        </div>
+      </div>
+
+      <div class="nav-links">
+        <a href="{% if request.path == '/' %}#features{% else %}/#features{% endif %}">Features</a>
+        <a href="{% if request.path == '/' %}#how-it-works{% else %}/#how-it-works{% endif %}">How it Works</a>
+        <a href="{% url 'landing_about' %}">About</a>
+        <a href="{% url 'landing_vendors' %}">Vendors</a>
+        <a href="{% if request.path == '/' %}#stories{% else %}/#stories{% endif %}">Stories</a>
+        <a href="https://apps.apple.com/us/app/suqsphere/id6759906810" target="_blank" rel="noopener noreferrer">App Store</a>
+        <a href="https://play.google.com/store/apps/details?id=com.app.suqsphere" target="_blank" rel="noopener noreferrer">Google Play</a>
+      </div>
+
+      <div class="nav-actions">
+        <a class="btn btn-secondary" href="/app/" style="font-size: 14px;">Open web app</a>
+        <a class="btn btn-secondary" href="/app/login" style="font-size: 14px;">Sign in</a>
+        <a class="btn btn-primary" href="/app/register">Get Started</a>
+        <button class="nav-toggle" id="navToggle" aria-label="Open menu" type="button">☰</button>
+      </div>
+    </nav>
+  </div>
+</header>

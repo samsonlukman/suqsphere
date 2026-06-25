@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,6 @@ interface OnboardingData {
   city: string;
   area: string;
   yearsExperience: number;
-  hourlyRate: number;
 }
 
 export default function ExpertOnboarding() {
@@ -44,7 +43,6 @@ export default function ExpertOnboarding() {
     city: "",
     area: "",
     yearsExperience: 0,
-    hourlyRate: 0,
   });
 
   useEffect(() => {
@@ -77,30 +75,17 @@ export default function ExpertOnboarding() {
 
     setLoading(true);
     try {
-      // Update profile with phone
-      const { error: profileError } = await supabase
-        .from("profiles")
-        .update({ 
-          phone: data.phone,
-          state: data.state,
-          city: data.city,
-          area: data.area,
-        })
-        .eq("id", user.id);
-
-      if (profileError) throw profileError;
-
-      // Update expert profile
-      const { error: expertError } = await supabase
-        .from("expert_profiles")
-        .update({
-          bio: data.bio,
-          years_experience: data.yearsExperience,
-          hourly_rate: data.hourlyRate || null,
-        })
-        .eq("id", user.id);
-
-      if (expertError) throw expertError;
+      await suqsphereApi.updateExpertProfile({
+        phone: data.phone,
+        state: data.state,
+        city: data.city,
+        bio: data.bio,
+        is_active: true,
+        skill_ids: localStorage.getItem('suqsphere_pending_expert_skill')
+          ? [Number(localStorage.getItem('suqsphere_pending_expert_skill'))]
+          : undefined,
+      });
+      localStorage.removeItem('suqsphere_pending_expert_skill');
 
       await refreshProfile();
 
@@ -292,22 +277,6 @@ export default function ExpertOnboarding() {
                         updateField("yearsExperience", parseInt(e.target.value) || 0)
                       }
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="rate">Hourly Rate (₦) - Optional</Label>
-                    <Input
-                      id="rate"
-                      type="number"
-                      min={0}
-                      placeholder="e.g., 5000"
-                      value={data.hourlyRate || ""}
-                      onChange={(e) =>
-                        updateField("hourlyRate", parseInt(e.target.value) || 0)
-                      }
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Leave empty if you prefer to quote per job.
-                    </p>
                   </div>
                 </CardContent>
               </>

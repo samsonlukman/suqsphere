@@ -26,7 +26,7 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'first_name', 'last_name', 'username', 'email', 'profile_pics', 'about',
-            'phone_number', 'date_joined', 'state', 'state_display', 'country',
+            'phone_number', 'date_joined', 'city', 'state', 'state_display', 'country',
             'verified', 'verified_at', 'verification_level', 'verification_level_display',
         ]
 
@@ -68,6 +68,9 @@ class UserSerializer(serializers.ModelSerializer):
                 'country',
             ):
                 data.pop(field, None)
+            if data.get('about'):
+                from network.utils.pii_redaction import redact_public_contact_info
+                data['about'] = redact_public_contact_info(data['about'])
 
         return data
     
@@ -304,6 +307,14 @@ class ReelCommentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'message': 'This field is required.'})
         if self.instance is not None and 'message' in data and not data['message']:
             raise serializers.ValidationError({'message': 'This field cannot be empty.'})
+        if "message" in data and data["message"] is not None:
+            from network.utils.content_filter import validate_user_text
+            from network.utils.html_sanitize import sanitize_user_text
+
+            err = validate_user_text(data["message"])
+            if err:
+                raise serializers.ValidationError(err.get("detail", "Invalid content"))
+            data["message"] = sanitize_user_text(data["message"], max_length=10000)
         return data
 
     def get_likes_count(self, obj):
@@ -466,15 +477,33 @@ class EditProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("This username is already taken.")
         return value
 
+    def validate_profile_pics(self, value):
+        if not value:
+            return value
+        from network.utils.upload_validation import validate_uploaded_image
+
+        err = validate_uploaded_image(value)
+        if err:
+            raise serializers.ValidationError(err)
+        return value
+
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, validators=[validate_password])
-    wallet_middle_name = serializers.CharField(write_only=True, required=True, max_length=80)
-    wallet_dob = serializers.CharField(write_only=True, required=True, max_length=10)
-    wallet_city = serializers.CharField(write_only=True, required=True, max_length=100)
-    wallet_address = serializers.CharField(write_only=True, required=True, max_length=255)
-    wallet_terms_accepted = serializers.BooleanField(write_only=True, required=True)
-    wallet_terms_version = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=32)
+    city = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    state = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    country = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    # Legacy wallet fields from older app builds — accepted but ignored.
+    wallet_middle_name = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, max_length=80
+    )
+    wallet_dob = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=10)
+    wallet_city = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=100)
+    wallet_address = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=255)
+    wallet_terms_accepted = serializers.BooleanField(write_only=True, required=False, default=False)
+    wallet_terms_version = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, max_length=32
+    )
 
     class Meta:
         model = User
@@ -486,6 +515,9 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             'phone_number',
             'password',
             'profile_pics',
+            'city',
+            'state',
+            'country',
             'wallet_middle_name',
             'wallet_dob',
             'wallet_city',
@@ -493,59 +525,63 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             'wallet_terms_accepted',
             'wallet_terms_version',
         ]
-        
 
-    def validate_email(self, value):
-        if User.objects.filter(email=value).exists():
-            raise serializers.ValidationError(
-                "Unable to complete registration with the details provided."
-            )
-        return value
-
-    def validate_username(self, value):
-        if User.objects.filter(username__iexact=value).exists():
-            raise serializers.ValidationError(
-                "Unable to complete registration with the details provided."
-            )
-        return value
-
-    def validate_wallet_dob(self, value):
+    def validate_phone_number(self, value):
         import re
-        from datetime import date
 
-        s = str(value or "").strip()
-        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
-        if not m:
-            raise serializers.ValidationError("Date of birth must be in YYYY-MM-DD format.")
-        y, mo, da = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        try:
-            dob = date(y, mo, da)
-        except ValueError:
-            raise serializers.ValidationError("Date of birth is not a valid date.")
-        if dob >= date.today():
-            raise serializers.ValidationError("Date of birth must be in the past.")
-        if dob < date(1920, 1, 1):
-            raise serializers.ValidationError("Date of birth is too far in the past.")
+        s = re.sub(r"\s+", " ", (value or "").strip())
+        if not s:
+            return ""
+        if not re.match(r"^[\d+\s().-]+$", s):
+            raise serializers.ValidationError(
+                "Phone number can only contain digits, +, spaces, hyphens, and parentheses."
+            )
+        digits = re.sub(r"\D", "", s)
+        if len(digits) < 7 or len(digits) > 15:
+            raise serializers.ValidationError(
+                "Enter a valid phone number (7–15 digits)."
+            )
+        if len(s) > 20:
+            raise serializers.ValidationError("Phone number is too long.")
         return s
 
     def validate(self, attrs):
-        if attrs.get("wallet_terms_accepted") is not True:
+        username = (attrs.get("username") or "").strip()
+        email = (attrs.get("email") or "").strip()
+        if username and User.objects.filter(username__iexact=username).exists():
             raise serializers.ValidationError(
-                {"wallet_terms_accepted": "You must accept wallet terms and consent to continue."}
+                {"username": "This username is already taken."}
+            )
+        if email and User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError(
+                {"email": "An account with this email already exists."}
             )
         return attrs
 
     def create(self, validated_data):
-        # Wallet provisioning is done by RegisterAPIView after user creation.
+        legacy_city = (validated_data.pop("wallet_city", None) or "").strip()
         validated_data.pop("wallet_middle_name", None)
         validated_data.pop("wallet_dob", None)
-        validated_data.pop("wallet_city", None)
         validated_data.pop("wallet_address", None)
         validated_data.pop("wallet_terms_accepted", None)
         validated_data.pop("wallet_terms_version", None)
+
+        def _loc(value):
+            s = (value or "").strip()
+            return s[:100] if s else None
+
+        city = _loc(validated_data.pop("city", None)) or _loc(legacy_city)
+        state = _loc(validated_data.pop("state", None))
+        country = _loc(validated_data.pop("country", None)) or "Nigeria"
+
         user = User.objects.create_user(**validated_data)
-        user.is_active = False  # disable account until email verified
-        user.save()
+        User.objects.filter(pk=user.pk).update(
+            is_active=False,
+            city=city,
+            state=state,
+            country=country,
+        )
+        user.refresh_from_db()
         return user
         
 #MARKETPLACE SERIALIZERS
@@ -649,6 +685,12 @@ class ProductSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         images_data = self.context.get('request').FILES.getlist('images')
+        from network.utils.upload_validation import validate_uploaded_images
+        from rest_framework.exceptions import ValidationError
+
+        img_err = validate_uploaded_images(images_data)
+        if img_err:
+            raise ValidationError({"images": img_err})
 
         # Extract address fields from validated_data to ensure they're saved
         # Use get() to provide defaults if fields aren't provided
@@ -676,10 +718,19 @@ class ProductSerializer(serializers.ModelSerializer):
 
 class MarketCommentSerializer(serializers.ModelSerializer):
     author = serializers.StringRelatedField()
-    
+
     class Meta:
         model = MarketComment
         fields = ['id', 'author', 'message', 'created_at']
+
+    def validate_message(self, value):
+        from network.utils.content_filter import validate_user_text
+        from network.utils.html_sanitize import sanitize_user_text
+
+        err = validate_user_text(value or "")
+        if err:
+            raise serializers.ValidationError(err.get("detail", "Invalid content"))
+        return sanitize_user_text(value or "", max_length=5000)
 
 class CartItemSerializer(serializers.ModelSerializer):
     product = ProductSerializer(read_only=True)
@@ -879,22 +930,47 @@ class ServiceCategorySerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'description', 'icon', 'created_at']
 
 
+class ArtisanSkillBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArtisanSkill
+        fields = ['id', 'name', 'slug', 'icon', 'description']
+
+
 class GigSerializer(serializers.ModelSerializer):
     client = UserSerializer(read_only=True)
     selected_freelancer = UserSerializer(read_only=True)
     category = ServiceCategorySerializer(read_only=True)
     currency = CurrencySerializer(read_only=True)
+    artisan_skill = ArtisanSkillBriefSerializer(read_only=True)
     applications_count = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
+    hire_status = serializers.SerializerMethodField()
     funding_tx_ref = serializers.CharField(source="flutterwave_payment_ref", read_only=True)
     funding_transaction_id = serializers.CharField(source="flutterwave_transaction_id", read_only=True)
-    
-    def get_status_display(self, obj):
-        """Custom status display - show 'Completed' for completed_pending_admin"""
+
+    def get_hire_status(self, obj):
+        if obj.status == 'cancelled':
+            return 'cancelled'
         if obj.status == 'completed_pending_admin':
-            return 'Completed'
+            return 'pending_payout'
+        if obj.status == 'completed':
+            return 'completed'
+        if obj.status == 'in_progress':
+            return 'in_progress'
+        if obj.is_direct_booking and obj.is_funded and obj.status == 'open':
+            return 'confirmed'
+        if obj.accepted_quote_id and not obj.is_funded:
+            return 'awaiting_payment'
+        if obj.is_direct_booking and obj.artisan_quotes.filter(status='pending').exists():
+            return 'quoted'
+        return 'requested'
+
+    def get_status_display(self, obj):
+        """Custom status display for hire lifecycle."""
+        if obj.status == 'completed_pending_admin':
+            return 'Awaiting platform payout'
         return obj.get_status_display()
-    
+
     class Meta:
         model = Gig
         fields = [
@@ -902,10 +978,13 @@ class GigSerializer(serializers.ModelSerializer):
             'client', 'budget', 'currency', 'deadline', 'status', 'status_display',
             'selected_freelancer', 'escrow_amount', 'escrow_status',
             'is_funded', 'funded_at', 'funding_tx_ref', 'funding_transaction_id', 'funded_amount',
-            'applications_count', 'created_at', 'updated_at'
+            'is_direct_booking', 'artisan_skill', 'location_state', 'location_city',
+            'location_area', 'location_address', 'scheduled_date', 'scheduled_time',
+            'accepted_quote', 'agreed_price',
+            'hire_status', 'applications_count', 'created_at', 'updated_at'
         ]
         read_only_fields = ['client', 'created_at', 'updated_at']
-    
+
     def get_applications_count(self, obj):
         return obj.applications.count()
 
@@ -1219,10 +1298,12 @@ class ServiceReviewCreateSerializer(serializers.ModelSerializer):
 
     def validate_comment(self, value):
         from network.utils.content_filter import validate_user_text
+        from network.utils.html_sanitize import sanitize_user_text
+
         err = validate_user_text(value or '')
         if err:
             raise serializers.ValidationError(err.get('detail', 'Invalid content'))
-        return value
+        return sanitize_user_text(value or '', max_length=5000)
     
     def create(self, validated_data):
         validated_data['reviewer'] = self.context['request'].user
@@ -1233,8 +1314,8 @@ class ServiceProfileSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
     hourly_rate_currency = CurrencySerializer(read_only=True)
     availability_display = serializers.CharField(source='get_availability_display', read_only=True)
-    skills = ServiceSkillSerializer(many=True, read_only=True)
-    portfolio = ServicePortfolioSerializer(many=True, read_only=True)
+    skills = ServiceSkillSerializer(source='user.service_skills', many=True, read_only=True)
+    portfolio = ServicePortfolioSerializer(source='user.service_portfolio', many=True, read_only=True)
     reviews = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
     total_reviews = serializers.SerializerMethodField()
@@ -1648,6 +1729,196 @@ class ArtisanSkillSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'slug', 'description', 'icon', 'created_at']
 
 
+class ArtisanListItemSerializer(serializers.ModelSerializer):
+    """Public artisan card for directory browse."""
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
+    name = serializers.SerializerMethodField()
+    avatar = serializers.SerializerMethodField()
+    skills = ArtisanSkillSerializer(many=True, read_only=True)
+    primary_skill = serializers.SerializerMethodField()
+    portfolio_preview = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ArtisanProfile
+        fields = [
+            'id', 'user_id', 'name', 'avatar', 'country', 'state', 'city',
+            'skills_description', 'skills', 'primary_skill', 'is_active',
+            'portfolio_preview', 'updated_at',
+        ]
+
+    def get_name(self, obj):
+        u = obj.user
+        full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+        return full or u.username
+
+    def get_avatar(self, obj):
+        request = self.context.get('request')
+        if obj.user.profile_pics:
+            if request:
+                return request.build_absolute_uri(obj.user.profile_pics.url)
+            return obj.user.profile_pics.url
+        return None
+
+    def get_primary_skill(self, obj):
+        skill = obj.skills.first()
+        return ArtisanSkillSerializer(skill).data if skill else None
+
+    def get_portfolio_preview(self, obj):
+        photos = obj.work_photos.all()[:3]
+        request = self.context.get('request')
+        out = []
+        for p in photos:
+            url = None
+            if p.image:
+                url = request.build_absolute_uri(p.image.url) if request else p.image.url
+            out.append({'id': p.id, 'image_url': url})
+        return out
+
+
+class ExpertListSerializer(serializers.ModelSerializer):
+    """Public expert card for SuqSphere Hire directory."""
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
+    name = serializers.SerializerMethodField()
+    avatar = serializers.SerializerMethodField()
+    bio = serializers.SerializerMethodField()
+    skills = ArtisanSkillBriefSerializer(many=True, read_only=True)
+    primary_skill = serializers.SerializerMethodField()
+    hourly_rate = serializers.SerializerMethodField()
+    availability = serializers.SerializerMethodField()
+    rating = serializers.SerializerMethodField()
+    review_count = serializers.SerializerMethodField()
+    completed_jobs = serializers.SerializerMethodField()
+    is_verified = serializers.SerializerMethodField()
+    portfolio_preview = serializers.SerializerMethodField()
+    latitude = serializers.SerializerMethodField()
+    longitude = serializers.SerializerMethodField()
+    distance_km = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ArtisanProfile
+        fields = [
+            'id', 'user_id', 'name', 'avatar', 'bio', 'country', 'state', 'city',
+            'latitude', 'longitude', 'distance_km',
+            'phone', 'email', 'skills', 'primary_skill', 'hourly_rate', 'availability',
+            'rating', 'review_count', 'completed_jobs', 'is_verified', 'is_active',
+            'portfolio_preview', 'skills_description', 'created_at',
+        ]
+
+    def _service_profile(self, obj):
+        cache = getattr(self, '_sp_cache', None)
+        if cache is None:
+            self._sp_cache = {}
+        if obj.user_id not in self._sp_cache:
+            try:
+                self._sp_cache[obj.user_id] = obj.user.service_profile
+            except ServiceProfile.DoesNotExist:
+                self._sp_cache[obj.user_id] = None
+        return self._sp_cache[obj.user_id]
+
+    def get_name(self, obj):
+        u = obj.user
+        full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+        return full or u.username
+
+    def get_avatar(self, obj):
+        request = self.context.get('request')
+        if obj.user.profile_pics:
+            if request:
+                return request.build_absolute_uri(obj.user.profile_pics.url)
+            return _ensure_media_https(obj.user.profile_pics.url)
+        return None
+
+    def get_bio(self, obj):
+        """Artisan about text — independent from social profile (User.about)."""
+        return (obj.skills_description or '').strip()
+
+    def get_primary_skill(self, obj):
+        skill = obj.skills.first()
+        if skill:
+            return ArtisanSkillBriefSerializer(skill).data
+        return None
+
+    def get_hourly_rate(self, obj):
+        sp = self._service_profile(obj)
+        if sp and sp.hourly_rate is not None:
+            return float(sp.hourly_rate)
+        return None
+
+    def get_availability(self, obj):
+        sp = self._service_profile(obj)
+        return sp.availability if sp else 'available'
+
+    def get_rating(self, obj):
+        from django.db.models import Avg
+        avg = obj.user.service_reviews.aggregate(avg=Avg('rating'))['avg']
+        return round(float(avg), 2) if avg else 0.0
+
+    def get_review_count(self, obj):
+        return obj.user.service_reviews.count()
+
+    def get_completed_jobs(self, obj):
+        sp = self._service_profile(obj)
+        return sp.completed_jobs_count if sp else 0
+
+    def get_is_verified(self, obj):
+        return bool(obj.user.verified)
+
+    def get_portfolio_preview(self, obj):
+        photos = obj.work_photos.all()[:3]
+        request = self.context.get('request')
+        out = []
+        for p in photos:
+            url = None
+            if p.image:
+                url = request.build_absolute_uri(p.image.url) if request else p.image.url
+            out.append({'id': p.id, 'image_url': url, 'description': ''})
+        return out
+
+    def get_latitude(self, obj):
+        from network.api.geo_utils import expert_coordinates
+        coords = expert_coordinates(obj)
+        return coords[0] if coords else None
+
+    def get_longitude(self, obj):
+        from network.api.geo_utils import expert_coordinates
+        coords = expert_coordinates(obj)
+        return coords[1] if coords else None
+
+    def get_distance_km(self, obj):
+        distance_map = self.context.get('distance_map') or {}
+        if obj.id in distance_map:
+            return distance_map[obj.id]
+        return None
+
+
+class GigDirectBookSerializer(serializers.Serializer):
+    expert_user_id = serializers.IntegerField()
+    skill_id = serializers.IntegerField()
+    title = serializers.CharField(max_length=200)
+    description = serializers.CharField()
+    currency_id = serializers.IntegerField(required=False, allow_null=True)
+    scheduled_date = serializers.DateField(required=False, allow_null=True)
+    scheduled_time = serializers.TimeField(required=False, allow_null=True)
+    state = serializers.CharField(max_length=100)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    area = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    policy_accepted = serializers.BooleanField(default=False)
+
+
+class GigOpenJobSerializer(serializers.Serializer):
+    skill_id = serializers.IntegerField()
+    title = serializers.CharField(max_length=200)
+    description = serializers.CharField()
+    scheduled_date = serializers.DateField(required=False, allow_null=True)
+    scheduled_time = serializers.TimeField(required=False, allow_null=True)
+    state = serializers.CharField(max_length=100)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    area = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    policy_accepted = serializers.BooleanField(default=False)
+
+
 class ArtisanWorkPhotoSerializer(serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField()
 
@@ -1655,6 +1926,14 @@ class ArtisanWorkPhotoSerializer(serializers.ModelSerializer):
         model = ArtisanWorkPhoto
         fields = ['id', 'image', 'image_url', 'order', 'created_at']
         read_only_fields = ['created_at']
+
+    def validate_image(self, value):
+        from network.utils.upload_validation import validate_uploaded_image
+
+        err = validate_uploaded_image(value)
+        if err:
+            raise serializers.ValidationError(err)
+        return value
 
     def get_image_url(self, obj):
         if obj.image:
@@ -1666,10 +1945,43 @@ class ArtisanWorkPhotoSerializer(serializers.ModelSerializer):
 
 
 class ArtisanWorkVideoSerializer(serializers.ModelSerializer):
+    video_play_url = serializers.SerializerMethodField()
+
     class Meta:
         model = ArtisanWorkVideo
-        fields = ['id', 'video', 'video_url', 'order', 'created_at']
+        fields = ['id', 'video', 'video_url', 'video_play_url', 'order', 'created_at']
         read_only_fields = ['created_at']
+
+    def get_video_play_url(self, obj):
+        if obj.video_url:
+            return obj.video_url
+        if obj.video:
+            request = self.context.get('request')
+            url = request.build_absolute_uri(obj.video.url) if request else obj.video.url
+            return _ensure_media_https(url)
+        return None
+
+    def validate(self, data):
+        video = data.get('video')
+        video_url = (data.get('video_url') or '').strip()
+        if not video and not video_url:
+            raise serializers.ValidationError('Upload a video file or provide a video link.')
+        if video:
+            import os
+            max_bytes = 200 * 1024 * 1024
+            if getattr(video, 'size', 0) > max_bytes:
+                raise serializers.ValidationError({
+                    'video': (
+                        'Video must be 200MB or smaller. '
+                        'Upload a shorter clip or add a YouTube link instead.'
+                    ),
+                })
+            name = (getattr(video, 'name', '') or '').lower()
+            ext = os.path.splitext(name)[1]
+            allowed = {'.mp4', '.mov', '.m4v', '.webm', '.3gp', '.mkv'}
+            if ext and ext not in allowed:
+                raise serializers.ValidationError({'video': 'Use MP4, MOV, or WebM video.'})
+        return data
 
 
 class ArtisanProfileSerializer(serializers.ModelSerializer):
@@ -1684,7 +1996,8 @@ class ArtisanProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = ArtisanProfile
         fields = [
-            'id', 'user', 'country', 'state', 'city', 'email', 'phone',
+            'id', 'user', 'country', 'state', 'city', 'latitude', 'longitude',
+            'email', 'phone',
             'skills_description', 'skills', 'skill_ids', 'is_active',
             'work_photos', 'work_videos', 'created_at', 'updated_at'
         ]
@@ -1713,7 +2026,8 @@ class ArtisanProfileCreateUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = ArtisanProfile
         fields = [
-            'country', 'state', 'city', 'email', 'phone', 'skills_description',
+            'country', 'state', 'city', 'latitude', 'longitude',
+            'email', 'phone', 'skills_description',
             'skill_ids', 'is_active'
         ]
 

@@ -7,11 +7,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useJobs, useTransactions } from "@/hooks/useJobs";
 import { 
   Search, Briefcase, MessageSquare, Star, Clock, 
   CheckCircle, ArrowRight, CreditCard, AlertCircle, ShieldCheck
 } from "lucide-react";
+import { ACTIVE_JOB_STATUSES, HIRE_STATUS_LABELS } from "@/lib/hireStatus";
 
 interface Job {
   id: string;
@@ -35,50 +36,41 @@ interface Transaction {
 
 const ClientDashboard = () => {
   const { profile } = useAuth();
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: jobList = [], isLoading: jobsLoading } = useJobs('client');
+  const { data: transactions = [], isLoading: txLoading } = useTransactions();
+  const loading = jobsLoading || txLoading;
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const jobs = jobList.map((j) => ({
+    id: j.id,
+    title: j.title,
+    description: j.description,
+    status: j.status,
+    created_at: j.createdAt,
+    scheduled_date: j.scheduledDate || null,
+    expert_id: j.expertId,
+  }));
 
-  const fetchData = async () => {
-    try {
-      const [jobsRes, txRes] = await Promise.all([
-        supabase.from("jobs").select("*").order("created_at", { ascending: false }),
-        supabase.from("transactions").select("*").order("created_at", { ascending: false }),
-      ]);
-
-      if (jobsRes.error) throw jobsRes.error;
-      if (txRes.error) throw txRes.error;
-
-      setJobs(jobsRes.data || []);
-      setTransactions(txRes.data || []);
-    } catch (error) {
-      console.error("Error fetching data:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const activeJobs = jobs.filter(j => ["requested", "confirmed", "in_progress"].includes(j.status));
+  const activeJobs = jobs.filter(j => (ACTIVE_JOB_STATUSES as readonly string[]).includes(j.status));
   const completedJobs = jobs.filter(j => j.status === "completed");
   
   const heldPayments = transactions.filter(t => t.status === "held");
   const pendingPaymentJobs = jobs.filter(j => 
-    j.status === "requested" && !transactions.some(t => t.job_id === j.id && t.status === "held")
+    j.status === "awaiting_payment" && !transactions.some(t => t.job_id === j.id && t.status === "held")
   );
 
   const getStatusBadge = (status: string) => {
-    const config: Record<string, { label: string; variant: "default" | "secondary" | "outline" }> = {
-      requested: { label: "Pending", variant: "secondary" },
-      confirmed: { label: "Confirmed", variant: "default" },
-      in_progress: { label: "In Progress", variant: "default" },
-      completed: { label: "Completed", variant: "outline" },
-      cancelled: { label: "Cancelled", variant: "secondary" },
+    const label = HIRE_STATUS_LABELS[status] || status;
+    const variantMap: Record<string, "default" | "secondary" | "outline"> = {
+      requested: "secondary",
+      quoted: "secondary",
+      awaiting_payment: "default",
+      confirmed: "default",
+      in_progress: "default",
+      pending_payout: "secondary",
+      completed: "outline",
+      cancelled: "secondary",
     };
-    const { label, variant } = config[status] || { label: status, variant: "secondary" };
+    const variant = variantMap[status] || "secondary";
     return <Badge variant={variant}>{label}</Badge>;
   };
 
@@ -148,7 +140,7 @@ const ClientDashboard = () => {
                       ₦{heldPayments.reduce((sum, p) => sum + p.amount, 0).toLocaleString()} held in escrow
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      Release payment when job is completed to your satisfaction
+                      Held in escrow until SuqSphere admin verifies job completion and pays the expert
                     </p>
                   </div>
                 </CardContent>
@@ -216,6 +208,12 @@ const ClientDashboard = () => {
                 </Link>
               </Button>
               <Button size="lg" variant="outline" className="gap-2" asChild>
+                <Link to="/jobs/post">
+                  <Briefcase className="h-4 w-4" />
+                  Post a Job
+                </Link>
+              </Button>
+              <Button size="lg" variant="outline" className="gap-2" asChild>
                 <Link to="/categories">
                   Browse Categories
                   <ArrowRight className="h-4 w-4" />
@@ -237,7 +235,7 @@ const ClientDashboard = () => {
             {activeJobs.length > 0 ? (
               <div className="space-y-4">
                 {activeJobs.map((job) => {
-                  const hasPendingPayment = job.status === "requested" && !transactions.some(t => t.job_id === job.id && t.status === "held");
+                  const hasPendingPayment = job.status === "awaiting_payment" && !transactions.some(t => t.job_id === job.id && t.status === "held");
                   const hasHeldPayment = transactions.some(t => t.job_id === job.id && t.status === "held");
                   
                   return (
@@ -258,7 +256,13 @@ const ClientDashboard = () => {
                                   Payment Required
                                 </span>
                               )}
-                              {hasHeldPayment && (
+                              {job.status === "pending_payout" && (
+                                <span className="flex items-center gap-1 text-primary">
+                                  <ShieldCheck className="h-4 w-4" />
+                                  Awaiting admin payout
+                                </span>
+                              )}
+                              {hasHeldPayment && job.status !== "pending_payout" && (
                                 <span className="flex items-center gap-1 text-primary">
                                   <ShieldCheck className="h-4 w-4" />
                                   Payment Secured
@@ -332,12 +336,8 @@ const ClientDashboard = () => {
                           </div>
                           <div className="flex flex-col items-end gap-2">
                             {getPaymentStatusBadge(tx.status)}
-                            {tx.status === "held" && job && (
-                              <Button size="sm" variant="outline" asChild>
-                                <Link to={`/jobs/${job.id}/release-payment`}>
-                                  Release Payment
-                                </Link>
-                              </Button>
+                            {tx.status === "held" && (
+                              <span className="text-xs text-muted-foreground">Awaiting admin payout</span>
                             )}
                           </div>
                         </div>

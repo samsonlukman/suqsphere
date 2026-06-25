@@ -16,7 +16,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useNigeriaServiceGate } from "@/hooks/useNigeriaServiceGate";
+import { suqsphereApi } from "@/integrations/suqsphere/client";
 import { toast } from "sonner";
 import { CalendarIcon, Loader2, MapPin, Shield } from "lucide-react";
 import { format } from "date-fns";
@@ -36,6 +37,7 @@ interface BookingModalProps {
 
 export function BookingModal({ open, onOpenChange, expert }: BookingModalProps) {
   const { user, profile } = useAuth();
+  const { blockIfNeeded, allowed: nigeriaAllowed, message: nigeriaMessage } = useNigeriaServiceGate();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [title, setTitle] = useState("");
@@ -60,6 +62,8 @@ export function BookingModal({ open, onOpenChange, expert }: BookingModalProps) 
       return;
     }
 
+    if (blockIfNeeded()) return;
+
     if (!title || !description) {
       toast.error("Please fill in all required fields");
       return;
@@ -68,26 +72,23 @@ export function BookingModal({ open, onOpenChange, expert }: BookingModalProps) 
     setLoading(true);
 
     try {
-      const { error } = await supabase.from("jobs").insert({
-        client_id: user.id,
-        expert_id: expert.id,
-        category_id: expert.categoryId,
+      const gig = await suqsphereApi.bookExpert({
+        expert_user_id: Number(expert.id),
+        skill_id: Number(expert.categoryId),
         title,
         description,
-        scheduled_date: date ? format(date, "yyyy-MM-dd") : null,
-        scheduled_time: time || null,
-        location_state: state,
-        location_city: state,
-        location_area: area,
-        location_address: address,
-        status: "requested",
+        scheduled_date: date ? format(date, "yyyy-MM-dd") : undefined,
+        scheduled_time: time || undefined,
+        state,
+        city: state,
+        area,
+        address,
+        policy_accepted: true,
       });
-
-      if (error) throw error;
 
       toast.success("Booking request sent successfully!");
       onOpenChange(false);
-      navigate("/dashboard");
+      navigate(`/jobs/${gig.id}`);
     } catch (error: any) {
       console.error("Booking error:", error);
       toast.error(error.message || "Failed to send booking request");
@@ -105,6 +106,12 @@ export function BookingModal({ open, onOpenChange, expert }: BookingModalProps) 
             Send a booking request for {expert.categoryName} services
           </DialogDescription>
         </DialogHeader>
+
+        {!nigeriaAllowed && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {nigeriaMessage}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4 mt-4">
           {/* Job Title */}
@@ -237,7 +244,7 @@ export function BookingModal({ open, onOpenChange, expert }: BookingModalProps) 
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || !nigeriaAllowed}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Send Request
             </Button>

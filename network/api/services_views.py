@@ -42,6 +42,25 @@ def _user_sees_gig_financials(user, gig) -> bool:
     return gig.client_id == user.id or gig.selected_freelancer_id == user.id
 
 
+def _serialize_gig(gig, request):
+    ctx = {"request": request}
+    if _user_sees_gig_financials(request.user, gig):
+        return GigSerializer(gig, context=ctx).data
+    return GigPublicSerializer(gig, context=ctx).data
+
+
+def _marketplace_gigs_queryset(base=None):
+    """Public gigs board — artisan hire jobs use is_direct_booking and live under Artisans."""
+    qs = base if base is not None else Gig.objects.all()
+    return qs.filter(is_direct_booking=False)
+
+
+def _marketplace_applications_queryset(base=None):
+    """Gig applications for the services marketplace only (not artisan direct/open hire)."""
+    qs = base if base is not None else GigApplication.objects.all()
+    return qs.filter(gig__is_direct_booking=False)
+
+
 # Policy warning message
 PLATFORM_POLICY_WARNING = (
     "⚠️ IMPORTANT WARNING: Do not take this job or payment outside of Suqsphere. "
@@ -73,7 +92,9 @@ class GigListView(APIView):
     permission_classes = [AllowAny]
     
     def get(self, request):
-        queryset = Gig.objects.select_related('client', 'category', 'currency', 'selected_freelancer').annotate(
+        queryset = _marketplace_gigs_queryset(
+            Gig.objects.select_related('client', 'category', 'currency', 'selected_freelancer')
+        ).annotate(
             applications_count=Count('applications')
         )
         
@@ -119,10 +140,7 @@ class GigListView(APIView):
         ctx = {"request": request}
         payload = []
         for gig in ordered_gigs:
-            if _user_sees_gig_financials(request.user, gig):
-                payload.append(GigSerializer(gig, context=ctx).data)
-            else:
-                payload.append(GigPublicSerializer(gig, context=ctx).data)
+            payload.append(_serialize_gig(gig, request))
         return Response(payload, status=status.HTTP_200_OK)
 
 
@@ -148,6 +166,11 @@ class GigDetailView(APIView):
     def get(self, request, pk):
         try:
             gig = Gig.objects.select_related('client', 'category', 'currency', 'selected_freelancer').prefetch_related('applications').get(pk=pk)
+            if gig.is_direct_booking and not getattr(request.user, 'is_staff', False):
+                return Response(
+                    {'error': 'This is an artisan hire job. Open it from Artisans → Bookings.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
             if _user_sees_gig_financials(request.user, gig):
                 data = GigSerializer(gig, context={"request": request}).data
             else:
@@ -194,12 +217,37 @@ class GigDetailView(APIView):
 
 
 class MyGigsView(APIView):
-    """Get gigs posted by the current user"""
+    """Get gigs for the current user (as client, expert, or both)."""
     permission_classes = [IsAuthenticated]
-    
+
     def get(self, request):
-        gigs = Gig.objects.filter(client=request.user).select_related('category', 'currency', 'selected_freelancer')
-        serializer = GigSerializer(gigs, many=True, context={'request': request})
+        role = (request.query_params.get('role') or 'client').lower()
+        direct_only = request.query_params.get('direct_only', '').lower() in ('1', 'true', 'yes')
+        qs = Gig.objects.select_related(
+            'category', 'currency', 'selected_freelancer', 'artisan_skill'
+        )
+
+        if direct_only:
+            qs = qs.filter(is_direct_booking=True)
+        else:
+            qs = qs.filter(is_direct_booking=False)
+
+        if role == 'expert':
+            qs = qs.filter(
+                Q(selected_freelancer=request.user)
+                | Q(applications__freelancer=request.user)
+            ).distinct()
+        elif role == 'all':
+            qs = qs.filter(
+                Q(client=request.user)
+                | Q(selected_freelancer=request.user)
+                | Q(applications__freelancer=request.user)
+            ).distinct()
+        else:
+            qs = qs.filter(client=request.user)
+
+        qs = qs.order_by('-created_at')
+        serializer = GigSerializer(qs, many=True, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
@@ -216,10 +264,17 @@ class GigApplicationListView(APIView):
         my_applications = request.query_params.get('my_applications', 'false').lower() == 'true'
         
         if my_applications:
-            applications = GigApplication.objects.filter(freelancer=request.user).select_related('gig', 'freelancer')
+            applications = _marketplace_applications_queryset(
+                GigApplication.objects.filter(freelancer=request.user)
+            ).select_related('gig', 'freelancer')
         elif gig_id:
             try:
                 gig = Gig.objects.get(pk=gig_id)
+                if gig.is_direct_booking:
+                    return Response(
+                        {'error': 'Artisan bookings are managed under Artisans, not Services gigs.'},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
                 if gig.client != request.user:
                     return Response({'error': 'You can only view applications for your own gigs'}, status=status.HTTP_403_FORBIDDEN)
                 applications = GigApplication.objects.filter(gig_id=gig_id).select_related('freelancer', 'gig')
@@ -248,6 +303,14 @@ class GigApplicationCreateView(APIView):
         serializer = GigApplicationCreateSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             gig = serializer.validated_data['gig']
+
+            if getattr(gig, 'is_direct_booking', False):
+                return Response(
+                    {
+                        'error': 'This is an artisan hire job. Apply from Artisans or manage it in Bookings.',
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             if getattr(gig, 'listing_type', 'hire') != 'hire':
                 return Response(
@@ -614,65 +677,75 @@ class GigDisputeCreateView(APIView):
 
 
 # ============================================================================
-# GIG MESSAGING (Client-Freelancer Communication)
+# GIG MESSAGING (Client-Freelancer Communication — dedicated gig chat)
 # ============================================================================
 
-class GigConversationView(APIView):
-    """Get or create a conversation between client and freelancer for a gig"""
+class GigChatMessagesView(APIView):
+    """Per-gig chat thread between client and freelancer/provider."""
     permission_classes = [IsAuthenticated]
-    
+
+    def get(self, request, gig_id, other_user_id):
+        try:
+            gig = Gig.objects.select_related('client', 'selected_freelancer').get(pk=gig_id)
+        except Gig.DoesNotExist:
+            return Response({'error': 'Gig not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        from network.api.gig_chat import resolve_gig_chat_users, list_gig_chat_messages
+        gig, other_user, err = resolve_gig_chat_users(gig, request.user, other_user_id)
+        if err:
+            return err
+        return Response(list_gig_chat_messages(gig, request.user, other_user))
+
+    def post(self, request, gig_id, other_user_id):
+        try:
+            gig = Gig.objects.select_related('client', 'selected_freelancer').get(pk=gig_id)
+        except Gig.DoesNotExist:
+            return Response({'error': 'Gig not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        content = (request.data.get('content') or '').strip()
+        if not content:
+            return Response({'content': 'Message cannot be empty.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from network.api.gig_chat import (
+            resolve_gig_chat_users,
+            create_gig_chat_message,
+            _serialize_message,
+        )
+        gig, other_user, err = resolve_gig_chat_users(gig, request.user, other_user_id)
+        if err:
+            return err
+        msg = create_gig_chat_message(gig, request.user, other_user, content)
+        return Response(_serialize_message(msg, gig, request.user), status=status.HTTP_201_CREATED)
+
+
+class GigConversationView(APIView):
+    """Legacy alias — returns gig chat thread metadata (no social conversation)."""
+    permission_classes = [IsAuthenticated]
+
     def get(self, request, gig_id, freelancer_id):
-        """Get or create conversation between client and freelancer"""
         try:
             gig = Gig.objects.get(pk=gig_id)
-            freelancer = User.objects.get(pk=freelancer_id)
-            user = request.user
-            
-            # Verify user is either the client or the freelancer
-            if user != gig.client and user != freelancer:
-                return Response(
-                    {'error': 'You can only access conversations for gigs you are involved in'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            
-            # Verify freelancer has applied to this gig (optional check)
-            application_exists = GigApplication.objects.filter(
-                gig=gig, freelancer=freelancer
-            ).exists()
-            
-            if not application_exists and user != gig.client:
-                return Response(
-                    {'error': 'Freelancer must have applied to this gig'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            
-            # Find or create conversation
-            conversation = Conversation.objects.filter(
-                participants=user
-            ).filter(
-                participants=freelancer if user == gig.client else gig.client
-            ).first()
-            
-            if not conversation:
-                conversation = Conversation.objects.create()
-                conversation.participants.add(user)
-                conversation.participants.add(freelancer if user == gig.client else gig.client)
-            
-            return Response({
-                'conversation_id': conversation.id,
-                'gig_id': gig.id,
-                'gig_title': gig.title,
-                'other_user': {
-                    'id': (freelancer if user == gig.client else gig.client).id,
-                    'username': (freelancer if user == gig.client else gig.client).username,
-                    'profile_pics': str((freelancer if user == gig.client else gig.client).profile_pics) if (freelancer if user == gig.client else gig.client).profile_pics else None,
-                }
-            }, status=status.HTTP_200_OK)
-            
+            other = User.objects.get(pk=freelancer_id)
         except Gig.DoesNotExist:
             return Response({'error': 'Gig not found'}, status=status.HTTP_404_NOT_FOUND)
         except User.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        from network.api.gig_chat import assert_gig_chat_allowed
+        err = assert_gig_chat_allowed(gig, request.user, other)
+        if err:
+            return Response({'error': err}, status=status.HTTP_403_FORBIDDEN)
+
+        return Response({
+            'gig_id': gig.id,
+            'gig_title': gig.title,
+            'other_user': {
+                'id': other.id,
+                'username': other.username,
+                'profile_pics': str(other.profile_pics) if other.profile_pics else None,
+            },
+            'messages_url': f'/api/gigs/{gig.id}/messages/{other.id}/',
+        }, status=status.HTTP_200_OK)
 
 
 # ============================================================================
@@ -726,8 +799,10 @@ class RecommendedGigsView(APIView):
     permission_classes = [IsAuthenticated]
     
     def get(self, request):
-        # Open hire listings only (job board); service offers use profile + messages
-        queryset = Gig.objects.filter(status='open', listing_type='hire').select_related(
+        # Open hire listings only (job board); exclude artisan direct-booking jobs.
+        queryset = _marketplace_gigs_queryset(
+            Gig.objects.filter(status='open', listing_type='hire')
+        ).select_related(
             'client', 'category', 'currency'
         ).annotate(
             applications_count=Count('applications')
@@ -745,8 +820,8 @@ class RecommendedGigsView(APIView):
         # Limit to top 50
         recommended_gigs = [gig for gig, score in gigs_with_scores[:50]]
         
-        serializer = GigSerializer(recommended_gigs, many=True, context={'request': request})
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        payload = [_serialize_gig(gig, request) for gig in recommended_gigs]
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class GigProfileView(APIView):
@@ -762,8 +837,8 @@ class GigProfileView(APIView):
         except User.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
         
-        # Posted gigs statistics
-        posted_gigs = Gig.objects.filter(client=target_user)
+        # Posted gigs statistics (marketplace only — exclude artisan direct/open hire)
+        posted_gigs = _marketplace_gigs_queryset(Gig.objects.filter(client=target_user))
         posted_stats = {
             'total': posted_gigs.count(),
             'open': posted_gigs.filter(status='open').count(),
@@ -772,8 +847,10 @@ class GigProfileView(APIView):
             'cancelled': posted_gigs.filter(status='cancelled').count(),
         }
         
-        # Applications statistics
-        applications = GigApplication.objects.filter(freelancer=target_user)
+        # Applications statistics (marketplace gigs only)
+        applications = _marketplace_applications_queryset(
+            GigApplication.objects.filter(freelancer=target_user)
+        )
         application_stats = {
             'total': applications.count(),
             'pending': applications.filter(status='pending').count(),
@@ -782,11 +859,9 @@ class GigProfileView(APIView):
         }
         
         # Recent gigs (last 5 posted)
-        recent_posted = GigSerializer(
-            posted_gigs.order_by('-created_at')[:5],
-            many=True,
-            context={'request': request}
-        ).data
+        recent_posted = [
+            _serialize_gig(g, request) for g in posted_gigs.order_by('-created_at')[:5]
+        ]
         
         # Recent applications (last 5)
         recent_applications = GigApplicationSerializer(
@@ -796,8 +871,8 @@ class GigProfileView(APIView):
         ).data
         
         # Top categories user works in
-        category_counts = GigApplication.objects.filter(
-            freelancer=target_user
+        category_counts = _marketplace_applications_queryset(
+            GigApplication.objects.filter(freelancer=target_user)
         ).values('gig__category__name').annotate(
             count=Count('id')
         ).order_by('-count')[:5]
@@ -986,6 +1061,12 @@ class ServicePortfolioImageCreateView(APIView):
             if portfolio.user != request.user:
                 return Response({'error': 'You can only add images to your own portfolio items'}, status=status.HTTP_403_FORBIDDEN)
             
+            image_file = request.FILES.get('image')
+            from network.utils.upload_validation import validate_uploaded_image
+            img_err = validate_uploaded_image(image_file)
+            if img_err:
+                return Response({'error': img_err}, status=status.HTTP_400_BAD_REQUEST)
+
             image = ServicePortfolioImage.objects.create(
                 portfolio=portfolio,
                 image=request.FILES.get('image'),

@@ -10,16 +10,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Menu, Search, User, BriefcaseBusiness, LogOut, Settings, LayoutDashboard, X, ShieldCheck } from "lucide-react";
+import { Menu, Search, User, LogOut, Settings, LayoutDashboard, X, ShieldCheck } from "lucide-react";
 import { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
 
 const navLinks = [
-  { href: "/", label: "Home" },
-  { href: "/experts", label: "Find Experts" },
-  { href: "/categories", label: "Categories" },
-  { href: "/how-it-works", label: "How It Works" },
+  { href: "/jobs/open", label: "Jobs" },
+  { href: "/experts", label: "Experts" },
+  { href: "/jobs/post", label: "Post Job", auth: true },
+  { href: "/dashboard", label: "Bookings", auth: true },
 ];
 
 export function Header() {
@@ -59,9 +59,11 @@ export function Header() {
       <div className="container flex h-14 md:h-16 items-center justify-between">
         {/* Logo */}
         <Link to="/" className="flex items-center gap-2 flex-shrink-0">
-          <div className="h-8 w-8 md:h-9 md:w-9 rounded-lg bg-primary flex items-center justify-center shadow-glow">
-            <BriefcaseBusiness className="h-4 w-4 md:h-5 md:w-5 text-primary-foreground" />
-          </div>
+          <img
+            src={`${import.meta.env.BASE_URL}logo.png`}
+            alt="SuqSphere"
+            className="h-8 w-8 md:h-9 md:w-9 rounded-lg object-cover"
+          />
           <span className="text-lg md:text-xl font-bold text-foreground">
             SuqSphere <span className="text-primary">Hire</span>
           </span>
@@ -69,10 +71,10 @@ export function Header() {
 
         {/* Desktop Navigation */}
         <nav className="hidden md:flex items-center gap-1">
-          {navLinks.map((link) => (
+          {navLinks.filter((link) => !('auth' in link) || !link.auth || user).map((link) => (
             <Link
               key={link.href}
-              to={link.href}
+              to={link.auth && !user ? '/login' : link.href}
               className={cn(
                 "px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200",
                 location.pathname === link.href
@@ -118,7 +120,7 @@ export function Header() {
                     <DropdownMenuItem asChild>
                       <Link to="/dashboard" className="cursor-pointer">
                         <LayoutDashboard className="mr-2 h-4 w-4" />
-                        Dashboard
+                        Bookings
                       </Link>
                     </DropdownMenuItem>
                     {profile?.user_type === "admin" && (
@@ -175,9 +177,11 @@ export function Header() {
                 {/* Sheet Header */}
                 <div className="flex items-center justify-between p-4 border-b">
                   <Link to="/" onClick={() => setIsOpen(false)} className="flex items-center gap-2">
-                    <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
-                      <BriefcaseBusiness className="h-4 w-4 text-primary-foreground" />
-                    </div>
+                    <img
+                      src={`${import.meta.env.BASE_URL}logo.png`}
+                      alt="SuqSphere"
+                      className="h-8 w-8 rounded-lg object-cover"
+                    />
                     <span className="text-lg font-bold">
                       SuqSphere <span className="text-primary">Hire</span>
                     </span>
@@ -187,10 +191,10 @@ export function Header() {
                 {/* Navigation Links */}
                 <nav className="flex-1 overflow-y-auto p-4">
                   <div className="space-y-1">
-                    {navLinks.map((link) => (
+                    {navLinks.filter((link) => !('auth' in link) || !link.auth || user).map((link) => (
                       <Link
                         key={link.href}
-                        to={link.href}
+                        to={link.auth && !user ? '/login' : link.href}
                         onClick={() => setIsOpen(false)}
                         className={cn(
                           "flex items-center h-12 px-4 rounded-lg text-base font-medium transition-colors",
@@ -228,7 +232,7 @@ export function Header() {
                         className="flex items-center h-12 px-4 rounded-lg text-base font-medium text-foreground hover:bg-muted"
                       >
                         <LayoutDashboard className="mr-3 h-5 w-5" />
-                        Dashboard
+                        Bookings
                       </Link>
                       {profile?.user_type === "admin" && (
                         <Link

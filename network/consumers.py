@@ -21,12 +21,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.close(code=4001)
             return
 
-        # Join chat group
-        await self.channel_layer.group_add(
-            self.conversation_group_name,
-            self.channel_name
-        )
-
         if not self.scope["user"].is_authenticated:
             print("❌ WebSocket rejected: user not authenticated")
             await self.close(code=4001)
@@ -42,6 +36,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
             )
             await self.close(code=4003)
             return
+
+        await self.channel_layer.group_add(
+            self.conversation_group_name,
+            self.channel_name
+        )
 
         await self.accept()
         print(

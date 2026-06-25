@@ -15,7 +15,7 @@ class InitializeEscrowPaymentView(APIView):
     """Legacy endpoint — card escrow collection is not available."""
 
     permission_classes = [IsAuthenticated]
-
+    
     def post(self, request, gig_id):
         return Response(
             {
@@ -28,7 +28,7 @@ class InitializeEscrowPaymentView(APIView):
 
 class VerifyEscrowPaymentView(APIView):
     permission_classes = [IsAuthenticated]
-
+    
     def post(self, request):
         return Response(
             {
@@ -42,12 +42,12 @@ class VerifyEscrowPaymentView(APIView):
 class ReleaseEscrowView(APIView):
     """Release escrow to freelancer (client only, when gig completed)"""
     permission_classes = [IsAuthenticated]
-
+    
     def post(self, request, escrow_id):
         try:
             escrow = EscrowTransaction.objects.select_related("gig", "freelancer").get(pk=escrow_id)
             gig = escrow.gig
-
+            
             if escrow.client != request.user:
                 return Response(
                     {"error": "Only the client can release escrow"},
@@ -70,10 +70,10 @@ class ReleaseEscrowView(APIView):
             escrow.released_at = timezone.now()
             escrow.release_reason = request.data.get("reason", "Gig completed successfully")
             escrow.save()
-
+            
             gig.escrow_status = "released"
             gig.save()
-
+            
             Notification.objects.create(
                 recipient=escrow.freelancer,
                 sender=escrow.client,
@@ -90,7 +90,7 @@ class ReleaseEscrowView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
-
+            
         except EscrowTransaction.DoesNotExist:
             return Response(
                 {"error": "Escrow transaction not found"},
@@ -103,12 +103,12 @@ class ReleaseEscrowView(APIView):
 class RefundEscrowView(APIView):
     """Refund escrow to client (for disputes/cancellations)"""
     permission_classes = [IsAuthenticated]
-
+    
     def post(self, request, escrow_id):
         try:
             escrow = EscrowTransaction.objects.select_related("gig", "client").get(pk=escrow_id)
             gig = escrow.gig
-
+            
             if escrow.client != request.user and escrow.freelancer != request.user:
                 return Response(
                     {"error": "Only client or freelancer can request refund"},
@@ -125,10 +125,10 @@ class RefundEscrowView(APIView):
             escrow.refunded_at = timezone.now()
             escrow.release_reason = request.data.get("reason", "Escrow refunded")
             escrow.save()
-
+            
             gig.escrow_status = "refunded"
             gig.save()
-
+            
             Notification.objects.create(
                 recipient=escrow.client,
                 notification_type="escrow_held",
@@ -144,7 +144,7 @@ class RefundEscrowView(APIView):
                 },
                 status=status.HTTP_200_OK,
             )
-
+            
         except EscrowTransaction.DoesNotExist:
             return Response(
                 {"error": "Escrow transaction not found"},
@@ -157,19 +157,19 @@ class RefundEscrowView(APIView):
 class EscrowDetailView(APIView):
     """Get escrow transaction details"""
     permission_classes = [IsAuthenticated]
-
+    
     def get(self, request, escrow_id):
         try:
             escrow = EscrowTransaction.objects.select_related(
                 "gig", "client", "freelancer", "currency"
             ).get(pk=escrow_id)
-
+            
             if escrow.client != request.user and escrow.freelancer != request.user:
                 return Response({"error": "Access denied"}, status=status.HTTP_403_FORBIDDEN)
-
+            
             serializer = EscrowTransactionSerializer(escrow)
             return Response(serializer.data, status=status.HTTP_200_OK)
-
+            
         except EscrowTransaction.DoesNotExist:
             return Response(
                 {"error": "Escrow transaction not found"},

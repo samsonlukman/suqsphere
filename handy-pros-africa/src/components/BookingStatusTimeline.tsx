@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { CheckCircle, Clock, Loader2, XCircle, CreditCard, Wrench } from "lucide-react";
+import { CheckCircle, Clock, Loader2, XCircle, CreditCard, FileText, Wrench, ShieldCheck } from "lucide-react";
 
 interface BookingStatusTimelineProps {
   status: string;
@@ -7,13 +7,16 @@ interface BookingStatusTimelineProps {
 }
 
 const steps = [
-  { key: "requested", label: "Requested", icon: Clock, description: "Waiting for expert response" },
-  { key: "confirmed", label: "Confirmed", icon: CheckCircle, description: "Expert accepted the job" },
-  { key: "in_progress", label: "In Progress", icon: Wrench, description: "Expert is working on it" },
-  { key: "completed", label: "Completed", icon: CheckCircle, description: "Job finished successfully" },
+  { key: "requested", label: "Requested", icon: Clock, description: "Job posted — experts can propose" },
+  { key: "quoted", label: "Quoted", icon: FileText, description: "Expert sent a proposal" },
+  { key: "awaiting_payment", label: "Fund milestone", icon: CreditCard, description: "Client funds the next milestone (+ fee)" },
+  { key: "confirmed", label: "Funded", icon: CheckCircle, description: "Milestone paid — expert can start work" },
+  { key: "in_progress", label: "In Progress", icon: Wrench, description: "Expert is working on this milestone" },
+  { key: "pending_payout", label: "Payout review", icon: ShieldCheck, description: "Milestone done — admin releases payment" },
+  { key: "completed", label: "Complete", icon: CheckCircle, description: "All milestones done — job closed" },
 ];
 
-const statusOrder = ["requested", "confirmed", "in_progress", "completed"];
+const statusOrder = ["requested", "quoted", "awaiting_payment", "confirmed", "in_progress", "pending_payout", "completed"];
 
 export function BookingStatusTimeline({ status, className }: BookingStatusTimelineProps) {
   if (status === "cancelled") {
@@ -33,14 +36,13 @@ export function BookingStatusTimeline({ status, className }: BookingStatusTimeli
   return (
     <div className={cn("space-y-0", className)}>
       {steps.map((step, index) => {
-        const isCompleted = index < currentIndex;
+        const isCompleted = currentIndex >= 0 && index < currentIndex;
         const isCurrent = index === currentIndex;
-        const isFuture = index > currentIndex;
+        const isFuture = currentIndex >= 0 && index > currentIndex;
         const Icon = step.icon;
 
         return (
           <div key={step.key} className="flex gap-3">
-            {/* Vertical line & dot */}
             <div className="flex flex-col items-center">
               <div
                 className={cn(
@@ -60,13 +62,12 @@ export function BookingStatusTimeline({ status, className }: BookingStatusTimeli
                 <div
                   className={cn(
                     "w-0.5 h-8 transition-colors",
-                    index < currentIndex ? "bg-accent" : "bg-border"
+                    isCompleted ? "bg-accent" : "bg-border"
                   )}
                 />
               )}
             </div>
 
-            {/* Label */}
             <div className="pb-4">
               <p
                 className={cn(

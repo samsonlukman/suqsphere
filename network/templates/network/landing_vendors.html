@@ -1,0 +1,53 @@
+{% extends "network/landing_base.html" %}
+{% load static %}
+
+{% block title %}For Sellers — SuqSphere{% endblock %}
+{% block meta_description %}Sell on SuqSphere Market — reach buyers in Nigeria with storefront tools and secure wallet checkout.{% endblock %}
+
+{% block content %}
+<section class="hero" style="padding: 100px 0 72px; min-height: 480px; background-image: linear-gradient(rgba(29,29,29,0.72), rgba(29,29,29,0.72)), url('{% static 'landing/site/images/web (6).jpg' %}'); background-size: cover; background-position: center; color: #fff;">
+  <div class="container">
+    <div style="max-width: 820px; color: #fff;">
+      <div class="label reveal" style="background: rgba(255,255,255,0.12); color: #fff;">For sellers</div>
+      <h1 class="reveal" style="margin-top: 24px; font-size: clamp(2.5rem, 5vw, 3.75rem); line-height: 1.15; color: #fff;">
+        Scale your business on SuqSphere Market
+      </h1>
+      <p class="reveal" style="margin-top: 20px; font-size: 18px; line-height: 1.75; color: rgba(255,255,255,0.9);">
+        List products, manage orders, and get paid through SuqSphere wallet checkout. Market is available to
+        sellers in Nigeria — create your account from anywhere, then start selling when you're in Nigeria.
+      </p>
+      <div class="hero-actions reveal" style="margin-top: 28px;">
+        <a class="btn btn-primary btn-lg" href="{% url 'network_register' %}">Start selling</a>
+        <a class="btn btn-secondary btn-lg" href="https://apps.apple.com/us/app/suqsphere/id6759906810" target="_blank" rel="noopener noreferrer">App Store</a>
+        <a class="btn btn-secondary btn-lg" href="https://play.google.com/store/apps/details?id=com.app.suqsphere" target="_blank" rel="noopener noreferrer">Google Play</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="features">
+  <div class="container">
+    <div class="section-heading reveal">
+      <div class="label">Seller tools</div>
+      <h2>Everything you need to run a storefront</h2>
+    </div>
+    <div class="card-grid">
+      <article class="feature-card reveal">
+        <div class="feature-icon yellow">📦</div>
+        <h3>List products</h3>
+        <p>Photos, categories, pricing in NGN, and inventory — from the mobile app.</p>
+      </article>
+      <article class="feature-card reveal">
+        <div class="feature-icon green">💳</div>
+        <h3>Secure checkout</h3>
+        <p>Buyers pay with SuqSphere wallet; you get clear order and sales tracking.</p>
+      </article>
+      <article class="feature-card reveal">
+        <div class="feature-icon yellow">📈</div>
+        <h3>Reach buyers</h3>
+        <p>Market browse, search, and social sharing bring customers to your listings.</p>
+      </article>
+    </div>
+  </div>
+</section>
+{% endblock %}

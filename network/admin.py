@@ -280,6 +280,18 @@ admin.site.register(MarketImage)
 admin.site.register(Review)
 admin.site.register(DeviceToken)
 admin.site.register(Notification)
+
+
+@admin.register(IslamicQuote)
+class IslamicQuoteAdmin(admin.ModelAdmin):
+    list_display = ("id", "category", "short_text", "source", "created_at")
+    list_filter = ("category",)
+    search_fields = ("text", "source")
+    ordering = ("id",)
+
+    @admin.display(description="Text")
+    def short_text(self, obj):
+        return (obj.text[:80] + "…") if len(obj.text) > 80 else obj.text
 admin.site.register(CompletedPurchase)
 
 # Services Marketplace Models
