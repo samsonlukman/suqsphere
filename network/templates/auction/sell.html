@@ -1,0 +1,78 @@
+{% extends "auction/base.html" %}
+{% block title %}Submit a product — 1448 Auctions{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <p class="aq-kicker">Sellers</p>
+  <h1>Enter next Tuesday’s sale.</h1>
+  <p class="aq-lead">Genuine photographs of the actual product. 1448 reviews every submission before preview.</p>
+</section>
+<form class="aq-sell" method="post" enctype="multipart/form-data" data-sell>
+  {% csrf_token %}
+  <ol class="aq-steps" data-steps>
+    <li class="is-on">Product</li>
+    <li>Photographs</li>
+    <li>Pricing</li>
+    <li>Fulfilment</li>
+    <li>Review</li>
+  </ol>
+
+  <fieldset data-step="0">
+    <legend>Product information</legend>
+    <label>Name <input name="title" required maxlength="160" /></label>
+    <label>Category
+      <select name="category" required>
+        {% for value, label in categories %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Brand / model <input name="brand_model" /></label>
+    <label>Condition
+      <select name="condition" required>
+        {% for value, label in conditions %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Description <textarea name="description" rows="6" required></textarea></label>
+  </fieldset>
+
+  <fieldset data-step="1" hidden>
+    <legend>Photography</legend>
+    <p class="aq-note">Daylight or even indoor light. Clean background. Sharp focus. At least three frames: front, another angle, and condition/details. Do not generate or alter the product.</p>
+    <label>Photographs (minimum 3)
+      <input name="photos" type="file" accept="image/*" multiple required />
+    </label>
+  </fieldset>
+
+  <fieldset data-step="2" hidden>
+    <legend>Pricing</legend>
+    <label>Comparable market value (₦) <input name="market_value" type="number" min="1" step="1" required /></label>
+    <label>Evidence for that figure <textarea name="market_value_evidence" rows="3" placeholder="Recent listings, receipt, typical street price…"></textarea></label>
+    <label>Starting bid (₦) <input name="starting_bid" type="number" min="1" step="1" required /></label>
+    <label>Confidential reserve (optional, ₦) <input name="reserve_price" type="number" min="1" step="1" /></label>
+    <p class="aq-note">Starting price should invite a bargain. Reserve is never shown to buyers.</p>
+  </fieldset>
+
+  <fieldset data-step="3" hidden>
+    <legend>Location and fulfilment</legend>
+    <label>State <input name="state" required /></label>
+    <label>City <input name="city" required /></label>
+    <label>Coverage
+      <select name="fulfilment">
+        {% for value, label in fulfilments %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Delivery notes <textarea name="delivery_notes" rows="3"></textarea></label>
+    <label class="aq-check"><input type="checkbox" name="collection" checked /> Collection available</label>
+  </fieldset>
+
+  <fieldset data-step="4" hidden>
+    <legend>Review</legend>
+    <p class="aq-note">After submit, status is <strong>Submitted</strong>, then under review. Preview begins only if approved.</p>
+    <div class="aq-preview" data-preview></div>
+  </fieldset>
+
+  <div class="aq-sell__nav">
+    <button type="button" class="aq-btn aq-btn--ghost" data-prev hidden>Back</button>
+    <button type="button" class="aq-btn aq-btn--solid" data-next>Continue</button>
+    <button type="submit" class="aq-btn aq-btn--solid" data-finish hidden>Submit for review</button>
+  </div>
+</form>
+{% endblock %}

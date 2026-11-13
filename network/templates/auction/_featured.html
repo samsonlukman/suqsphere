@@ -1,0 +1,21 @@
+{% if lots %}
+<ul class="aq-mosaic">
+  {% for item in lots %}
+  <li class="aq-mosaic__cell aq-mosaic__cell--{{ forloop.counter }}">
+    <a class="aq-mosaic__link" href="{% url 'auction_lot' item.lot.pk %}">
+      {% include "auction/_card_media.html" with item=item %}
+      <div class="aq-mosaic__copy">
+        <p class="aq-kicker">{{ item.lot.get_category_display }} · {{ item.location }}</p>
+        <h3>{{ item.lot.title }}</h3>
+        <p class="aq-mosaic__price">
+          <em>{% if item.lot.bid_count %}{{ item.current }}{% else %}{{ item.starting }}{% endif %}</em>
+          <span>ref {{ item.market }}</span>
+        </p>
+      </div>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+  <p class="aq-empty">{{ empty }}</p>
+{% endif %}

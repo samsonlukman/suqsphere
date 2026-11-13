@@ -1,0 +1,12 @@
+{% extends "auction/base.html" %}
+{% block title %}Upcoming — 1448 Auctions{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <p class="aq-kicker">Preview catalogue</p>
+  <h1>Approved for the next Tuesday.</h1>
+  <p class="aq-lead">You can save lots now. Bidding opens only when the auction clock starts — never before.</p>
+</section>
+<section class="aq-chapter aq-chapter--preview">
+  {% include "auction/_preview.html" with lots=lots empty="Preview fills from Saturday once lots are approved." %}
+</section>
+{% endblock %}

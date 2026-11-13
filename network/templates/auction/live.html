@@ -1,0 +1,14 @@
+{% extends "auction/base.html" %}
+{% block title %}Live Auctions — 1448 Auctions{% endblock %}
+{% block content %}
+<div class="aq-chapter aq-chapter--live aq-chapter--livepage">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker"><span class="aq-live"><span class="aq-live__dot" aria-hidden="true"></span> Live</span> The floor</p>
+      <h1>Live bidding.</h1>
+      <p class="aq-lead">Highest valid bid wins, if the seller’s reserve is met. There is no artificial cap.</p>
+    </div>
+  </header>
+  {% include "auction/_live.html" with lots=lots empty="Bidding runs on Tuesdays. Until then, use Upcoming and Discover." %}
+</div>
+{% endblock %}

@@ -1,0 +1,120 @@
+{% extends "auction/base.html" %}
+{% block title %}{{ lot.title }} — 1448 Auctions{% endblock %}
+{% block content %}
+<article class="aq-detail" data-lot="{{ lot.pk }}" data-closes="{{ closes_iso }}" data-opens="{{ opens_iso }}" data-user="{% if user.is_authenticated %}{{ user.id }}{% endif %}">
+  <div class="aq-gallery">
+    {% if images %}
+      <figure class="aq-gallery__hero">
+        <img
+          id="aqHero"
+          class="aq-img"
+          src="{{ images.0.image.url }}"
+          alt="{{ lot.title }}"
+          width="1200"
+          height="1500"
+          decoding="async"
+        />
+      </figure>
+      {% if images|length > 1 %}
+      <ul class="aq-gallery__thumbs">
+        {% for img in images %}
+          <li>
+            <button type="button" data-src="{{ img.image.url }}" aria-label="View photograph {{ forloop.counter }}">
+              <img class="aq-img" src="{{ img.image.url }}" alt="" width="160" height="200" loading="lazy" />
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    {% else %}
+      <div class="aq-card__ph aq-gallery__hero"></div>
+    {% endif %}
+  </div>
+
+  <div class="aq-detail__info">
+    <p class="aq-kicker">{{ lot.get_category_display }} · {% if lot.is_demo %}Preview catalogue{% else %}{{ lot.get_status_display }}{% endif %}</p>
+    <h1>{{ lot.title }}</h1>
+    {% if lot.is_demo %}
+      <p class="aq-banner">Studio photography for layout only. This is not a live seller listing and these frames are not photographs of a specific 1448 seller’s item.</p>
+    {% endif %}
+    <p class="aq-meta">{{ location }} · {{ lot.get_condition_display }}{% if lot.brand_model %} · {{ lot.brand_model }}{% endif %}</p>
+
+    <dl class="aq-stats">
+      <div><dt>Current bid</dt><dd data-current>{{ current }}</dd></div>
+      <div><dt>Starting</dt><dd>{{ starting }}</dd></div>
+      <div><dt>Market reference</dt><dd>{{ market }}</dd></div>
+      <div><dt>Bids</dt><dd data-count>{{ lot.bid_count }}</dd></div>
+    </dl>
+    {% if reserve_label %}<p class="aq-note">{{ reserve_label }} (amount is confidential).</p>{% endif %}
+    <p class="aq-note">{{ lot.get_fulfilment_display }}. {% if lot.collection_available %}Collection available.{% endif %}</p>
+    {% if lot.delivery_notes %}<p class="aq-note">{{ lot.delivery_notes }}</p>{% endif %}
+
+    <p class="aq-clock" data-countdown="{% if can_bid %}{{ closes_iso }}{% else %}{{ opens_iso }}{% endif %}">—</p>
+
+    {% if bid_block %}
+      <p class="aq-banner">{{ bid_block }}</p>
+    {% endif %}
+
+    {% if can_pay %}
+    <form class="aq-bid" data-pay-form>
+      {% csrf_token %}
+      <p class="aq-kicker">You won this lot</p>
+      <p class="aq-lead">Pay {{ pay_amount }} from your 1448 wallet by <span data-countdown="{{ pay_deadline_iso }}">—</span>.</p>
+      <button class="aq-btn aq-btn--solid" type="submit">Pay from wallet</button>
+      <p class="aq-note"><a href="/app/wallet">Fund wallet first</a> if the balance is short. This moves real money into 1448 escrow.</p>
+      <p class="aq-bid__msg" data-pay-msg hidden></p>
+    </form>
+    {% elif pay_status == "held" %}
+      <p class="aq-note">Payment is held in 1448 escrow. The seller will fulfil from here.</p>
+    {% endif %}
+
+    {% if can_bid and not is_owner %}
+    <form class="aq-bid" data-bid-form>
+      {% csrf_token %}
+      <label>Your bid (₦)
+        <input name="amount" type="number" min="0" step="1" value="{{ min_next_value }}" required />
+      </label>
+      <p class="aq-note">Minimum next bid: <span data-min>{{ min_next }}</span></p>
+      <button class="aq-btn aq-btn--solid" type="submit">Place bid</button>
+      <p class="aq-bid__msg" data-bid-msg hidden></p>
+    </form>
+    {% elif lot.is_demo %}
+      <p class="aq-note">Preview lots cannot be bid on. Submit a real product to enter Tuesday’s sale.</p>
+    {% elif is_owner %}
+      <p class="aq-note">You listed this lot. Sellers cannot bid on their own products.</p>
+    {% elif lot.status == 'scheduled' %}
+      <p class="aq-note">Preview only. Bidding opens Tuesday.</p>
+    {% endif %}
+
+    <div class="aq-detail__tools">
+      {% if user.is_authenticated %}
+        <button type="button" class="aq-text-link" data-watch>{% if watching %}Saved{% else %}Save to watchlist{% endif %}</button>
+      {% endif %}
+      <button type="button" class="aq-text-link" data-share>Share</button>
+    </div>
+
+    <section>
+      <h2>The product</h2>
+      <p class="aq-copy">{{ lot.description|linebreaksbr }}</p>
+    </section>
+    <section>
+      <h2>Seller</h2>
+      <p>{{ seller_name }}{% if seller_verified %} · Verified{% endif %} · {{ location }}</p>
+    </section>
+    <section>
+      <h2>Bid history</h2>
+      <ol class="aq-bids" data-history>
+        {% for b in bid_rows %}
+          <li data-bid-id="{{ b.id }}" data-when="{{ b.created_at }}" data-bidder-id="{{ b.bidder_id }}">
+            <strong>{{ b.amount }}</strong>
+            · {{ b.bidder }}
+            · <time datetime="{{ b.created_at }}" data-reltime>{{ b.when_label }}</time>
+          </li>
+        {% empty %}
+          <li data-empty>No bids yet.</li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+</article>
+{% endblock %}

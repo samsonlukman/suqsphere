@@ -1,0 +1,11 @@
+{% extends "auction/base.html" %}
+{% block title %}Submission {{ payload.lot.get_status_display }} — 1448 Auctions{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <p class="aq-kicker">{{ payload.lot.get_status_display }}</p>
+  <h1>{{ payload.lot.title }}</h1>
+  <p class="aq-lead">1448 will review this before Saturday preview. You will see Information required if we need more photographs or facts.</p>
+</section>
+{% include "auction/_grid.html" with lots=lots empty="—" %}
+<p class="aq-note"><a href="{% url 'auction_mine' %}">My auctions</a></p>
+{% endblock %}

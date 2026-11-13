@@ -1,0 +1,42 @@
+{% extends "auction/base.html" %}
+{% block title %}My Auctions — 1448{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <p class="aq-kicker">Account</p>
+  <h1>My auctions.</h1>
+  <p class="aq-lead">Bids, lots you lead, and anything still due after the hammer.</p>
+  {% if bid_block %}<p class="aq-banner">{{ bid_block }}</p>{% endif %}
+</section>
+<section class="aq-section"><header class="aq-section__head"><h2>Active bids</h2></header>
+  {% include "auction/_grid.html" with lots=active empty="You are not leading any live lots." %}</section>
+<section class="aq-section"><header class="aq-section__head"><h2>Outbid</h2></header>
+  {% include "auction/_grid.html" with lots=outbid empty="Nothing has passed you." %}</section>
+<section class="aq-section"><header class="aq-section__head"><h2>Won</h2></header>
+  {% include "auction/_grid.html" with lots=won empty="No wins yet." %}</section>
+<section class="aq-section">
+  <header class="aq-section__head"><h2>Pending payments</h2></header>
+  {% if pending %}
+    <ul class="aq-plain">
+      {% for s in pending %}
+        <li>{{ s.lot.title }} — ₦{{ s.amount }} due {{ s.payment_deadline }}. <a href="{% url 'auction_lot' s.lot.pk %}">Pay from wallet</a></li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="aq-empty">No outstanding auction payments.</p>
+  {% endif %}
+</section>
+{% if held_settlements %}
+<section class="aq-section">
+  <header class="aq-section__head"><h2>Held in escrow</h2></header>
+  <ul class="aq-plain">
+    {% for s in held_settlements %}
+      <li>{{ s.lot.title }} — ₦{{ s.amount }} held. Waiting on fulfilment.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+<section class="aq-section"><header class="aq-section__head"><h2>Saved</h2></header>
+  {% include "auction/_grid.html" with lots=saved empty="Watchlist is empty." %}</section>
+<section class="aq-section"><header class="aq-section__head"><h2>My submitted products</h2></header>
+  {% include "auction/_grid.html" with lots=submitted empty="You have not submitted a lot." %}</section>
+{% endblock %}

@@ -1,0 +1,74 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}1448 Auctions{% endblock %}</title>
+  <meta name="description" content="{% block meta_description %}Exceptional deals. Real competition. Secure transactions. Nationwide weekly auctions on 1448.{% endblock %}" />
+  <meta property="og:title" content="{% block og_title %}1448 Auctions{% endblock %}" />
+  <meta property="og:description" content="Discover exceptional deals from across Nigeria. Compete for them. Buy securely." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://fourteenfortyeight.com{{ request.path }}" />
+  <meta property="og:image" content="https://fourteenfortyeight.com/static/landing/og-image.png?v=2" />
+  <link rel="icon" href="{% static 'landing/favicon.png' %}" type="image/png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{% static 'landing/site/styles.css' %}" />
+  <link rel="stylesheet" href="{% static 'landing/site/landing-editorial.css' %}" />
+  <link rel="stylesheet" href="{% static 'landing/site/auction.css' %}?v=19" />
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="aq-body">
+  {% csrf_token %}
+  <header class="aq-header">
+    <div class="aq-header__bar">
+      <a class="aq-brand" href="{% url 'auction_home' %}">
+        <img src="{% static 'landing/site/images/logo.png' %}" alt="" width="36" height="26" />
+        <span>1448 <em>Auctions</em></span>
+      </a>
+      <nav class="aq-nav" aria-label="Auctions">
+        <a href="{% url 'auction_discover' %}"{% if nav == 'discover' %} aria-current="page"{% endif %}>Discover</a>
+        <a href="{% url 'auction_upcoming' %}"{% if nav == 'upcoming' %} aria-current="page"{% endif %}>Upcoming</a>
+        <a href="{% url 'auction_live' %}"{% if nav == 'live' %} aria-current="page"{% endif %}>Live Auctions</a>
+        <a href="{% url 'auction_how' %}"{% if nav == 'how' %} aria-current="page"{% endif %}>How It Works</a>
+        <a href="{% url 'auction_mine' %}"{% if nav == 'mine' %} aria-current="page"{% endif %}>My Auctions</a>
+      </nav>
+      <div class="aq-header__actions">
+        <a class="aq-text-link" href="/">1448</a>
+        {% if user.is_authenticated %}
+          <a class="aq-btn aq-btn--ghost" href="{% url 'auction_sell' %}">Sell</a>
+        {% else %}
+          <a class="aq-btn aq-btn--ghost" href="{% url 'auction_login' %}?next=/auction/sell/">Sign in</a>
+        {% endif %}
+      </div>
+      <button class="aq-menu" type="button" data-aq-menu aria-label="Open menu">Menu</button>
+    </div>
+    {% if cycle %}
+    <div class="aq-ticker" aria-label="{{ cycle.label }}">
+      <div class="aq-ticker__track">
+        {% include "auction/_ticker_run.html" %}
+        {% include "auction/_ticker_run.html" with ticker_dup=True %}
+      </div>
+    </div>
+    {% endif %}
+  </header>
+  <main class="aq-main">
+    {% if messages %}
+      <div class="aq-flash">
+        {% for message in messages %}<p>{{ message }}</p>{% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="aq-footer">
+    <div class="aq-footer__grid">
+      <p>1448 Auctions is part of 1448. Winning lots settle through existing 1448 escrow and wallet rules — never a separate purse.</p>
+      <p><a href="{% url 'auction_how' %}">Rules</a> · <a href="{% url 'terms' %}">Terms</a> · <a href="{% url 'privacy_policy' %}">Privacy</a></p>
+    </div>
+  </footer>
+  <script src="{% static 'landing/site/auction.js' %}?v=19"></script>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

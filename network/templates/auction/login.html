@@ -1,0 +1,21 @@
+{% extends "auction/base.html" %}
+{% block title %}Sign in — 1448 Auctions{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <h1>Sign in with your 1448 account.</h1>
+  <p class="aq-lead">Same account as the app. No second identity.</p>
+</section>
+<form class="aq-login" method="post">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next_url }}" />
+  {% if error %}<p class="aq-error">{{ error }}</p>{% endif %}
+  <label>Username or the username on your 1448 account
+    <input name="username" autocomplete="username" required />
+  </label>
+  <label>Password
+    <input name="password" type="password" autocomplete="current-password" required />
+  </label>
+  <button class="aq-btn aq-btn--solid" type="submit">Continue</button>
+  <p class="aq-note"><a href="/app/register">Create an account</a> · <a href="/app/login">App sign-in</a></p>
+</form>
+{% endblock %}

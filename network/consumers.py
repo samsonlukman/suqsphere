@@ -63,8 +63,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
             print("⚠️ Empty message received, skipping.")
             return
 
-        # Save message to DB
-        new_message = await self.save_message(self.scope['user'], message)
+        try:
+            new_message = await self.save_message(self.scope['user'], message)
+        except (ValueError, PermissionError) as e:
+            await self.send(text_data=json.dumps({'type': 'error', 'error': str(e)}))
+            return
+        except Exception as e:
+            print(f"❌ save_message failed: {e}")
+            await self.send(text_data=json.dumps({'type': 'error', 'error': 'Failed to send message'}))
+            return
 
         # Broadcast to group
         await self.channel_layer.group_send(
@@ -97,59 +104,82 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @sync_to_async
     def save_message(self, user, message):
-        """Save message to database and trigger notification"""
-        from .models import Message, Conversation
-        from network.notifications.service import NotificationService
-        from django.shortcuts import get_object_or_404
+        from network.chat_service import send_conversation_message
+        from network.models import Conversation
 
         conversation = get_object_or_404(Conversation, id=self.conversation_id)
-        if not conversation.participants.filter(pk=user.pk).exists():
-            raise PermissionError("Not a participant in this conversation")
-        
-        # Check if conversation is accepted or if sender is the requester (they can send initial message)
-        if conversation.status != 'accepted':
-            # Only the requester can send messages to pending conversations
-            if conversation.requested_by != user:
-                raise ValueError("Cannot send messages to a pending conversation. Please wait for approval.")
-        
-        # Check if this is the first message in a pending conversation
-        is_first_message = conversation.messages.count() == 0 and conversation.status == 'pending'
+        return send_conversation_message(conversation, user, message)
 
-        # Save the message
-        new_message = Message.objects.create(
-            conversation=conversation,
-            sender=user,
-            content=message
+
+class AuctionLotConsumer(AsyncWebsocketConsumer):
+    """Public live feed for one auction lot. Anonymous viewers can watch bids."""
+
+    async def connect(self):
+        self.lot_id = self.scope["url_route"]["kwargs"]["lot_id"]
+        self.group_name = f"auction_lot_{self.lot_id}"
+        if not await self._lot_exists(self.lot_id):
+            await self.close(code=4404)
+            return
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
+        await self.accept()
+        state = await self._snapshot(self.lot_id)
+        if state:
+            await self.send(text_data=json.dumps({"type": "lot_state", **state}))
+
+    async def disconnect(self, close_code):
+        if getattr(self, "group_name", None):
+            await self.channel_layer.group_discard(self.group_name, self.channel_name)
+
+    async def lot_event(self, event):
+        payload = {k: v for k, v in event.items() if k != "type"}
+        payload["type"] = "bid"
+        await self.send(text_data=json.dumps(payload))
+
+    @sync_to_async
+    def _lot_exists(self, lot_id):
+        from network.models_auction import AuctionLot
+
+        return AuctionLot.objects.filter(pk=lot_id).exists()
+
+    @sync_to_async
+    def _snapshot(self, lot_id):
+        from network.auction.present import lot_snapshot
+        from network.models_auction import AuctionLot
+
+        lot = AuctionLot.objects.filter(pk=lot_id).first()
+        if not lot:
+            return None
+        return lot_snapshot(lot)
+
+
+class AuctionFloorConsumer(AsyncWebsocketConsumer):
+    """Public live feed for homepage floor rankings. No bidder identities."""
+
+    async def connect(self):
+        self.group_name = "auction_floor"
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
+        await self.accept()
+        state = await self._state()
+        if state:
+            await self.send(text_data=json.dumps({"type": "floor_state", **state}))
+
+    async def disconnect(self, close_code):
+        if getattr(self, "group_name", None):
+            await self.channel_layer.group_discard(self.group_name, self.channel_name)
+
+    async def floor_event(self, event):
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "bid",
+                    "event": event.get("event"),
+                    "lot": event.get("lot"),
+                }
+            )
         )
 
-        # Notify other participants
-        other_participants = conversation.participants.exclude(id=user.id)
-        
-        for recipient in other_participants:
-            if conversation.status == 'accepted':
-                # Normal message notification
-                NotificationService.create(
-                    recipient=recipient,
-                    sender=user,
-                    notification_type='message',
-                    message=f"{user.username} sent you a message: {message[:50]}",
-                    metadata={
-                        'conversation_id': conversation.id,
-                        'message_id': new_message.id,
-                    }
-                )
-            else:
-                # Message request notification (only for first message)
-                if is_first_message:
-                    NotificationService.create(
-                        recipient=recipient,
-                        sender=user,
-                        notification_type='message_request',
-                        message=f"{user.username} wants to message you",
-                        metadata={
-                            'conversation_id': conversation.id,
-                            'message_id': new_message.id,
-                        }
-                    )
+    @sync_to_async
+    def _state(self):
+        from network.auction.floor import floor_state
 
-        return new_message
+        return floor_state()

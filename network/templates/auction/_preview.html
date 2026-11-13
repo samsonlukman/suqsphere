@@ -1,0 +1,25 @@
+{% if lots %}
+<ol class="aq-preview">
+  {% for item in lots %}
+  <li>
+    <a class="aq-preview__row" href="{% url 'auction_lot' item.lot.pk %}">
+      <span class="aq-preview__n">{% if forloop.counter < 10 %}0{% endif %}{{ forloop.counter }}</span>
+      <div class="aq-preview__shot">
+        {% include "auction/_card_media.html" with item=item %}
+      </div>
+      <div class="aq-preview__copy">
+        <p class="aq-kicker">{{ item.lot.get_category_display }}</p>
+        <h3>{{ item.lot.title }}</h3>
+        <p>{{ item.location }} · {{ item.lot.get_condition_display }}{% if item.lot.brand_model %} · {{ item.lot.brand_model }}{% endif %}</p>
+      </div>
+      <dl class="aq-preview__meta">
+        <div><dt>Starts at</dt><dd>{{ item.starting }}</dd></div>
+        <div><dt>Market ref</dt><dd>{{ item.market }}</dd></div>
+      </dl>
+    </a>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+  <p class="aq-empty">{{ empty }}</p>
+{% endif %}

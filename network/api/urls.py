@@ -11,6 +11,9 @@ from network.api import artisan_views
 from network.api import gigs_hire_views
 from network.api import embedly_wallet_views
 from network.api import group_views
+from network.api import story_views
+from network.auction import api_views as auction_api
+from network.api.captcha_views import CaptchaConfigAPIView
 from rest_framework.routers import DefaultRouter
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.routers import APIRootView
@@ -30,8 +33,11 @@ router = AuthenticatedDefaultRouter()
 router.register(r'reviews', ReviewViewSet, basename='review')
 
 
+from network.api.captcha_views import CaptchaConfigAPIView
+
 urlpatterns = [
     path('index', IndexView.as_view(), name='api_index'),
+    path('captcha-config/', CaptchaConfigAPIView.as_view(), name='api_captcha_config'),
     path('random-posts', RandomPostsView.as_view(), name='api_random-posts'),
     path('post/<int:pk>/', PostDetailView.as_view(), name='api_post-detail'),
     path('posts/<int:post_id>/', PostUpdateDeleteView.as_view(), name='api_post-update-delete'),
@@ -62,10 +68,10 @@ urlpatterns = [
     path('login/', LoginView.as_view(), name='api_login'),
     path('logout/', LogoutView.as_view(), name='logout_functional_api'),
     path('password-reset/', CustomPasswordResetView.as_view(), name='password_reset'),
-    path('password-reset/', CustomPasswordResetView.as_view(), name='password_reset'),
     path('password-reset/done/', CustomPasswordResetDoneView.as_view(), name='password_reset_done'),
     path('password-reset/complete/', CustomPasswordResetCompleteView.as_view(), name='password_reset_complete'),
     path('register/', RegisterAPIView.as_view(), name='api_register'),
+    path('captcha-config/', CaptchaConfigAPIView.as_view(), name='api_captcha_config'),
     path("verify-email/<uidb64>/<token>/", VerifyEmailAPIView.as_view(), name="verify-email"),
     
     path('profile/<int:user_id>/', ProfileView.as_view(), name='api_profile'),
@@ -114,6 +120,13 @@ urlpatterns = [
     path('reels/comments/', ReelCommentListCreateView.as_view(), name='api_reel-comments-list-create'),
     path('reels/comments/<int:pk>/', ReelCommentDetailView.as_view(), name='api_reel-comment-detail'),
     path('users/<int:user_id>/reels/', UserReelsView.as_view(), name='api_user-reels'),
+
+    path('stories/', story_views.StoryTrayListView.as_view(), name='api_stories-tray'),
+    path('stories/create/', story_views.StoryCreateView.as_view(), name='api_stories-create'),
+    path('stories/<int:pk>/', story_views.StoryDetailView.as_view(), name='api_stories-detail'),
+    path('stories/<int:pk>/add-remove-reaction/<str:reaction_type>/', story_views.StoryReactionView.as_view(), name='api_stories-reaction'),
+    path('stories/<int:pk>/reactions/', story_views.StoryReactionView.as_view(), name='api_stories-reactions'),
+    path('stories/<int:pk>/record-view/', story_views.StoryRecordViewView.as_view(), name='api_stories-record-view'),
 
     path('friends/', FriendsListView.as_view(), name='api_friends-list'),
     path('friend-requests/send/<int:user_id>/', FriendRequestSendView.as_view(), name='api_friend-request-send'),
@@ -296,6 +309,8 @@ urlpatterns = [
     # Artisans URLs (legacy aliases — prefer /api/artisan/)
     path('artisans/', artisan_views.ArtisanDirectoryListView.as_view(), name='artisan-directory-legacy'),
     path('artisan-skills/', artisan_views.ArtisanSkillListView.as_view(), name='artisan-skills'),
+    path('artisan-custom-skills/', artisan_views.ArtisanCustomSkillView.as_view(), name='artisan-custom-skills'),
+    path('artisan-custom-skills/<int:pk>/', artisan_views.ArtisanCustomSkillView.as_view(), name='artisan-custom-skill-delete'),
     path('artisan-profile/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile'),
     path('artisan-profile/<int:user_id>/', artisan_views.ArtisanProfileView.as_view(), name='artisan-profile-user'),
     path('artisan-work-photos/', artisan_views.ArtisanWorkPhotoListCreateView.as_view(), name='artisan-work-photos'),
@@ -362,6 +377,12 @@ urlpatterns = [
     path('admin/withdrawals/<int:pk>/approve/', crowdfunding_views.WithdrawalRequestAdminApproveView.as_view(), name='admin-withdrawal-approve'),
     path('admin/withdrawals/<int:pk>/reject/', crowdfunding_views.WithdrawalRequestAdminRejectView.as_view(), name='admin-withdrawal-reject'),
     
+    path('auction/floor/', auction_api.AuctionFloorView.as_view(), name='api-auction-floor'),
+    path('auction/lots/<int:pk>/bid/', auction_api.AuctionLotBidView.as_view(), name='api-auction-bid'),
+    path('auction/lots/<int:pk>/state/', auction_api.AuctionLotStateView.as_view(), name='api-auction-state'),
+    path('auction/lots/<int:pk>/watch/', auction_api.AuctionWatchView.as_view(), name='api-auction-watch'),
+    path('auction/lots/<int:pk>/pay-wallet/', auction_api.AuctionPayWalletView.as_view(), name='api-auction-pay-wallet'),
+
     path('app-version/', views.get_app_version, name='app-version'),
     
     path('', include(router.urls)),

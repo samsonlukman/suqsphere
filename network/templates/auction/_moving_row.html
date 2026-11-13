@@ -1,0 +1,33 @@
+<li data-lot-id="{{ item.id }}">
+  <a class="aq-moving__row" href="{{ item.url }}">
+    <span class="aq-moving__n" aria-hidden="true">{% if forloop.counter < 10 %}0{% endif %}{{ forloop.counter }}</span>
+    <div class="aq-moving__shot">
+      {% if item.photo %}
+        <img class="aq-img" src="{{ item.photo }}" alt="" width="400" height="400" loading="lazy" decoding="async" />
+      {% else %}
+        <div class="aq-card__ph" aria-hidden="true"></div>
+      {% endif %}
+      {% if item.live %}
+        <span class="aq-moving__pulse" aria-hidden="true"><span class="aq-live__dot"></span></span>
+      {% endif %}
+    </div>
+    <div class="aq-moving__copy">
+      <h3>{{ item.title }}</h3>
+      <p>{{ item.city }}{% if item.state %} · {{ item.state }}{% endif %}</p>
+    </div>
+    <dl class="aq-moving__meta">
+      <div>
+        <dt>{% if item.winning %}Hammer{% elif item.bid_count %}Highest bid{% else %}Opening{% endif %}</dt>
+        <dd data-floor-bid>{{ item.winning|default:item.current_bid }}</dd>
+      </div>
+      <div>
+        <dt>Bids</dt>
+        <dd data-floor-count>{{ item.bid_count }}</dd>
+      </div>
+      <div>
+        <dt>{% if item.live %}Remaining{% elif item.winning %}Closed{% else %}Opens{% endif %}</dt>
+        <dd>{% if item.live and item.closes_at %}<span data-countdown="{{ item.closes_at }}">—</span>{% elif item.opens_at and not item.winning %}<span data-countdown="{{ item.opens_at }}">—</span>{% else %}—{% endif %}</dd>
+      </div>
+    </dl>
+  </a>
+</li>

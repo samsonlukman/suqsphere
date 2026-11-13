@@ -7,8 +7,11 @@ urlpatterns = [
     # Marketing landing page (web app disabled for now)
     path("", landing_views.landing, name="landing"),
     path("about/", landing_views.landing_about, name="landing_about"),
+    path("team/", landing_views.landing_team, name="landing_team"),
     path("vendors/", landing_views.landing_vendors, name="landing_vendors"),
     path("contact/", landing_views.landing_contact, name="landing_contact"),
+    path("volunteer/", landing_views.landing_volunteer, name="landing_volunteer"),
+    path("volunteer/thanks/", landing_views.landing_volunteer_success, name="landing_volunteer_success"),
     # SEO endpoints (homepage only)
     path("robots.txt", seo_views.robots_txt, name="robots_txt"),
     path("sitemap.xml", seo_views.sitemap_xml, name="sitemap_xml"),
@@ -57,6 +60,14 @@ urlpatterns = [
     path("gigs/<int:gig_id>/", views.gig_link, name="gigs_link"),
     # App section entrypoints (must match Android pathPrefix /open/ + App.js linking)
     path("open/feed/", views.open_app_feed, name="open_app_feed"),
+    path("open/post/", views.open_app_section, {"section": "post"}, name="open_app_post"),
+    path("open/reels/", views.open_app_section, {"section": "reels"}, name="open_app_reels"),
+    path("open/story/", views.open_app_section, {"section": "story"}, name="open_app_story"),
+    path("open/people/", views.open_app_section, {"section": "people"}, name="open_app_people"),
+    path("open/groups/", views.open_app_section, {"section": "groups"}, name="open_app_groups"),
+    path("open/wallet/", views.open_app_section, {"section": "wallet"}, name="open_app_wallet"),
+    path("open/profile/", views.open_app_section, {"section": "profile"}, name="open_app_own_profile"),
+    path("open/artisan-profile/", views.open_app_section, {"section": "artisan-profile"}, name="open_app_artisan_profile"),
     path("open/marketplace/", views.open_app_marketplace, name="open_app_marketplace"),
     path("open/gigs/", views.open_app_gigs, name="open_app_gigs"),
     path("open/artisans/", views.open_app_artisans, name="open_app_artisans"),
@@ -106,6 +117,9 @@ urlpatterns = [
     path('password_reset/done/',auth_views.PasswordResetDoneView.as_view(),name='password_reset_done'),
     path('reset/<uidb64>/<token>/',auth_views.PasswordResetConfirmView.as_view(),name='password_reset_confirm'),
     path('reset/done/',auth_views.PasswordResetCompleteView.as_view(),name='password_reset_complete'),
+    # 1448 Auctions (premium weekly marketplace) — distinct from legacy /auctions/
+    path("auction", lambda r: redirect("/auction/")),
+    path("auction/", include("network.auction.urls")),
     # Include the URLs from auctions_urls.py, market and mobile app
     path("auctions/", include("network.urls_auctions")),
     path("market/", include("network.urls_market")),

@@ -1,0 +1,17 @@
+{% extends "auction/base.html" %}
+{% block title %}Auction staff — 1448{% endblock %}
+{% block content %}
+<section class="aq-pagehead"><p class="aq-kicker">Staff</p><h1>Moderation</h1></section>
+{% for name, qs in buckets.items %}
+<section class="aq-section">
+  <header class="aq-section__head"><h2>{{ name }}</h2></header>
+  <ul class="aq-plain">
+    {% for lot in qs %}
+      <li><a href="{% url 'auction_staff_review' lot.pk %}">{{ lot.title }}</a> — {{ lot.get_status_display }} — {{ lot.seller }}</li>
+    {% empty %}
+      <li class="aq-empty">None.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

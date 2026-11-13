@@ -1,0 +1,140 @@
+{% extends "auction/base.html" %}
+{% load static %}
+{% block title %}The Tuesday Drop — 1448 Auctions{% endblock %}
+{% block content %}
+<section class="aq-drop" aria-labelledby="aqDropTitle">
+  <div class="aq-drop__campaign">
+    <h1 id="aqDropTitle">The Tuesday <em>Drop.</em></h1>
+    <p class="aq-drop__tag"><em>Just Tuesdays.</em></p>
+    <div class="aq-clockface" data-countdown="{{ cycle.countdown_iso }}" role="timer" aria-label="{% if cycle.is_live %}Time until close{% else %}Time until bidding opens{% endif %}">
+      <span><b data-u="d">00</b><i>Days</i></span>
+      <span><b data-u="h">00</b><i>Hours</i></span>
+      <span><b data-u="m">00</b><i>Min</i></span>
+      <span><b data-u="s">00</b><i>Sec</i></span>
+    </div>
+    <div class="aq-hero__actions">
+      {% if cycle.is_live %}
+        <a class="aq-btn aq-btn--solid" href="{% url 'auction_live' %}">Enter the floor</a>
+      {% else %}
+        <a class="aq-btn aq-btn--solid" href="{% url 'auction_upcoming' %}">Preview the drop</a>
+      {% endif %}
+      <a class="aq-btn aq-btn--ghost" href="{% url 'auction_sell' %}">Enter a product</a>
+    </div>
+  </div>
+
+  <div class="aq-drop__lot">
+    <p class="aq-drop__stamp">{% if cycle.is_live %}On the floor now{% else %}This Tuesday{% endif %}</p>
+    <div class="aq-drop__stage" data-hero-stage>
+      <img
+        class="is-on"
+        src="{% static 'landing/site/images/auction/hero-01.jpg' %}"
+        alt="Leather swivel chair"
+        width="1600"
+        height="1600"
+        decoding="async"
+        data-title="Swivel chair"
+        data-note="Campaign still"
+      />
+      <img
+        src="{% static 'landing/site/images/auction/hero-02.jpg' %}"
+        alt="Espresso machine"
+        width="1600"
+        height="1600"
+        decoding="async"
+        data-title="Coffee maker"
+        data-note="Campaign still"
+      />
+    </div>
+    <div class="aq-drop__facts">
+      <h2 data-hero-title>Swivel chair</h2>
+      <p data-hero-note>Campaign still</p>
+    </div>
+  </div>
+</section>
+
+{% include "auction/_moving.html" %}
+
+{% if live or featured %}
+<section class="aq-chapter aq-chapter--live">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">{% if cycle.is_live %}<span class="aq-live"><span class="aq-live__dot" aria-hidden="true"></span> Live</span> Auctions{% else %}This Tuesday{% endif %}</p>
+      <h2>{% if cycle.is_live %}The floor is open.{% else %}The floor is set.{% endif %}</h2>
+    </div>
+    <a class="aq-chapter__link" href="{% if cycle.is_live %}{% url 'auction_live' %}{% else %}{% url 'auction_upcoming' %}{% endif %}">{% if cycle.is_live %}All live lots{% else %}Full preview{% endif %}</a>
+  </header>
+  {% if live %}
+    {% include "auction/_live.html" with lots=live empty="No lots are live this hour." %}
+  {% else %}
+    {% include "auction/_live.html" with lots=featured empty="Approved lots will appear here after Friday review." %}
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="aq-chapter aq-chapter--featured">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">Featured deals</p>
+      <h2>{% if cycle.is_live %}Worth competing for this Tuesday.{% else %}Selected for Tuesday.{% endif %}</h2>
+    </div>
+    <a class="aq-chapter__link" href="{% url 'auction_discover' %}">Full catalogue</a>
+  </header>
+  {% include "auction/_featured.html" with lots=featured empty="Approved lots will appear here after Friday review." %}
+</section>
+
+{% if upcoming %}
+<section class="aq-chapter aq-chapter--preview">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">Upcoming auctions</p>
+      <h2>In the catalogue. Not yet on the clock.</h2>
+    </div>
+    <a class="aq-chapter__link" href="{% url 'auction_upcoming' %}">Full preview</a>
+  </header>
+  {% include "auction/_preview.html" with lots=upcoming empty="Nothing scheduled yet. Sellers can submit from Wednesday." %}
+</section>
+{% endif %}
+
+{% if nearby %}
+<section class="aq-chapter">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">Near you</p>
+      <h2>Prioritised by your 1448 location.</h2>
+      <p class="aq-note">Nationwide lots remain available.</p>
+    </div>
+  </header>
+  {% include "auction/_grid.html" with lots=nearby %}
+</section>
+{% endif %}
+
+<section class="aq-chapter">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">Nationwide</p>
+      <h2>From every state that ships.</h2>
+    </div>
+    <a class="aq-chapter__link" href="{% url 'auction_discover' %}">Discover</a>
+  </header>
+  {% include "auction/_grid.html" with lots=nationwide empty="Nationwide lots will list here as they are approved." %}
+</section>
+
+{% if completed %}
+<section class="aq-chapter aq-chapter--quiet">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">Recently completed</p>
+      <h2>Where the hammer fell.</h2>
+    </div>
+  </header>
+  {% include "auction/_grid.html" with lots=completed empty="Winning prices will show here after the first Tuesday close." %}
+</section>
+{% endif %}
+
+<section class="aq-cta">
+  <p class="aq-kicker">Sellers</p>
+  <h2>Have something worth competing for?</h2>
+  <p>Submit genuine products at a starting price that invites a bargain. 1448 reviews every lot. Tuesday is auction day.</p>
+  <a class="aq-btn aq-btn--solid" href="{% url 'auction_sell' %}">Submit a product</a>
+</section>
+{% endblock %}

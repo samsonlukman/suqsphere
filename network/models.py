@@ -82,7 +82,7 @@ class User(AbstractUser):
     # Email/phone last sent to Embedly customer API (includes staging synthetic values).
     embedly_registered_email = models.CharField(max_length=120, null=True, blank=True)
     embedly_registered_phone = models.CharField(max_length=20, null=True, blank=True)
-    # SuqSphere in-app wallet (Embedly) — user must accept terms before provisioning.
+    # 1448 in-app wallet (Embedly) — user must accept terms before provisioning.
     embedly_wallet_terms_accepted_at = models.DateTimeField(null=True, blank=True)
     embedly_wallet_terms_version = models.CharField(max_length=32, blank=True, default="")
     # Last observed available wallet balance (for credit-change alerts).
@@ -445,6 +445,85 @@ class ReelView(models.Model):
         return f"{self.user} viewed reel {self.reel.id}"
 
 
+STORY_REACTION_TYPES = (
+    ("like", "Like"),
+    ("love", "Love"),
+    ("haha", "Haha"),
+    ("sad", "Sad"),
+    ("shock", "Shock"),
+)
+
+
+class Story(models.Model):
+    """Ephemeral image/video that expires 24 hours after creation."""
+
+    MEDIA_IMAGE = "image"
+    MEDIA_VIDEO = "video"
+    MEDIA_TYPE_CHOICES = (
+        (MEDIA_IMAGE, "Image"),
+        (MEDIA_VIDEO, "Video"),
+    )
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="stories")
+    media = models.FileField(upload_to="stories/media/")
+    thumbnail = models.ImageField(upload_to="stories/thumbnails/", null=True, blank=True)
+    media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES, default=MEDIA_IMAGE)
+    caption = models.CharField(max_length=500, blank=True, default="")
+    duration = models.FloatField(null=True, blank=True, help_text="Video duration in seconds")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    view_count = models.PositiveIntegerField(default=0)
+    moderation_removed = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["expires_at", "user"]),
+            models.Index(fields=["user", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"Story {self.pk} by {self.user_id}"
+
+    def is_active(self, now=None):
+        now = now or timezone.now()
+        return (
+            not self.moderation_removed
+            and self.created_at <= now < self.expires_at
+        )
+
+
+class StoryReaction(models.Model):
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="reactions")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="story_reactions")
+    reaction_type = models.CharField(max_length=10, choices=STORY_REACTION_TYPES)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("story", "user")
+        indexes = [
+            models.Index(fields=["story", "reaction_type"]),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} {self.reaction_type} story {self.story_id}"
+
+
+class StoryView(models.Model):
+    """One view record per user per story (used for unviewed rings)."""
+
+    story = models.ForeignKey(Story, on_delete=models.CASCADE, related_name="view_records")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="story_views")
+    viewed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("story", "user")
+        ordering = ["-viewed_at"]
+
+    def __str__(self):
+        return f"{self.user_id} viewed story {self.story_id}"
+
+
 class ReelComment(models.Model):
     author = models.ForeignKey(User, on_delete=models.CASCADE, related_name="user_reel_comments")
     reel = models.ForeignKey(Reel, on_delete=models.CASCADE, related_name="reel_comments")
@@ -549,6 +628,7 @@ class GroupComment(models.Model):
     author = models.ForeignKey(User, on_delete=models.CASCADE, blank=True, null=True, related_name="group_userComment")
     post = models.ForeignKey(GroupPost, on_delete=models.CASCADE, blank=True, null=True, related_name="group_postComment")
     message = models.CharField(max_length=10000)
+    timestamp = models.DateTimeField(default=timezone.now)
 
     def __str__(self):
         return f"{str(self.author)} commented on {self.post}"
@@ -1127,6 +1207,10 @@ class Notification(models.Model):
         ('message_request', 'Message Request'),
         ('artisan_request', 'Artisan Request'),
         ('artisan_application', 'Artisan Application'),
+        ('auction_outbid', 'Auction Outbid'),
+        ('auction_won', 'Auction Won'),
+        ('auction_opening', 'Auction Opening'),
+        ('auction_info', 'Auction Information'),
     ]
 
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
@@ -1711,6 +1795,44 @@ class ArtisanSkill(models.Model):
         super().save(*args, **kwargs)
 
 
+class ArtisanCustomSkill(models.Model):
+    """
+    Extra trade labels on an artisan profile. Used for search/discovery only until approved.
+    Official matching still uses ArtisanSkill M2M on ArtisanProfile.
+    """
+    STATUS_PENDING = 'pending'
+    STATUS_APPROVED = 'approved'
+    STATUS_REJECTED = 'rejected'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'Pending review'),
+        (STATUS_APPROVED, 'Approved (promoted to official list)'),
+        (STATUS_REJECTED, 'Rejected'),
+    ]
+
+    profile = models.ForeignKey(
+        'ArtisanProfile',
+        on_delete=models.CASCADE,
+        related_name='custom_skills',
+    )
+    name = models.CharField(max_length=80)
+    normalized_name = models.CharField(max_length=80, db_index=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['profile', 'normalized_name'],
+                name='uniq_artisan_custom_skill_per_profile',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.get_status_display()})"
+
+
 class ArtisanProfile(models.Model):
     """Profile for users who are artisans (location, skills, portfolio)"""
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='artisan_profile')
@@ -2014,6 +2136,7 @@ class UserHiddenContent(models.Model):
     CONTENT_TYPES = [
         ('post', 'Post'),
         ('reel', 'Reel'),
+        ('story', 'Story'),
         ('product', 'Product'),
         ('product_review', 'Product Review'),
         ('service_review', 'Service Review'),
@@ -2754,3 +2877,48 @@ class CommunityScheduledPost(models.Model):
 
     def __str__(self):
         return f"{self.author.user.username} @ {self.scheduled_at:%Y-%m-%d %H:%M} ({self.status})"
+
+
+class VolunteerApplication(models.Model):
+    """Public applications from people who want to help build 1448."""
+
+    STATUS_CHOICES = [
+        ("new", "New"),
+        ("reviewing", "Reviewing"),
+        ("contacted", "Contacted"),
+        ("accepted", "Accepted"),
+        ("declined", "Declined"),
+    ]
+
+    full_name = models.CharField(max_length=160)
+    email = models.EmailField()
+    phone = models.CharField(max_length=40, blank=True)
+    location = models.CharField(max_length=160, blank=True)
+    offices = models.JSONField(default=list)
+    roles = models.JSONField(default=list)
+    portfolio_url = models.URLField(blank=True)
+    availability = models.CharField(max_length=120, blank=True)
+    motivation = models.TextField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="new", db_index=True)
+    admin_notes = models.TextField(blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.full_name} — {self.email}"
+
+
+from network.models_auction import (  # noqa: E402,F401
+    AuctionBid,
+    AuctionBidderStatus,
+    AuctionLot,
+    AuctionLotImage,
+    AuctionModerationEvent,
+    AuctionSettlement,
+    AuctionWatch,
+    AuctionWeek,
+)

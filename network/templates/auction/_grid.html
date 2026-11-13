@@ -1,0 +1,21 @@
+{% if lots %}
+<ul class="aq-grid">
+  {% for item in lots %}
+  <li>
+    <a class="aq-card" href="{% url 'auction_lot' item.lot.pk %}">
+      {% include "auction/_card_media.html" with item=item %}
+      <div class="aq-card__body">
+        <h3>{{ item.lot.title }}</h3>
+        <p>{{ item.location }} · {{ item.lot.get_condition_display }}</p>
+        <dl>
+          <div><dt>{% if item.lot.bid_count %}Current{% else %}Starting{% endif %}</dt><dd>{{ item.current }}</dd></div>
+          <div><dt>Reference</dt><dd>{{ item.market }}</dd></div>
+        </dl>
+      </div>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+  <p class="aq-empty">{{ empty }}</p>
+{% endif %}

@@ -1,0 +1,61 @@
+<section class="aq-moving" data-floor aria-labelledby="aqMovingTitle">
+  <header class="aq-chapter__head">
+    <div>
+      <p class="aq-kicker">
+        {% if floor.is_live %}<span class="aq-live"><span class="aq-live__dot" aria-hidden="true"></span> Live</span>{% endif %}
+        The floor is moving
+      </p>
+      <h2 id="aqMovingTitle">{% if floor.is_live %}What the room is on right now.{% elif floor.phase == "submit" %}After the hammer.{% else %}What Tuesday is gathering.{% endif %}</h2>
+    </div>
+    <a class="aq-chapter__link" href="{% if floor.is_live %}{% url 'auction_live' %}{% else %}{% url 'auction_upcoming' %}{% endif %}">{% if floor.is_live %}All live lots{% else %}Full preview{% endif %}</a>
+  </header>
+
+  {% if floor.is_live %}
+  <div class="aq-moving__tabs" role="tablist" aria-label="Activity rankings">
+    <button type="button" role="tab" aria-selected="true" data-floor-tab="trending">Trending now</button>
+    <button type="button" role="tab" aria-selected="false" data-floor-tab="contested">Most contested</button>
+    <button type="button" role="tab" aria-selected="false" data-floor-tab="closing">Closing soon</button>
+  </div>
+  {% else %}
+  <div class="aq-moving__tabs" role="tablist" aria-label="Upcoming activity">
+    <button type="button" role="tab" aria-selected="true" data-floor-tab="watched">Most watched</button>
+    <button type="button" role="tab" aria-selected="false" data-floor-tab="anticipated">Most anticipated</button>
+    <button type="button" role="tab" aria-selected="false" data-floor-tab="approved">Newly approved</button>
+    {% if floor.completed %}
+    <button type="button" role="tab" aria-selected="false" data-floor-tab="completed">Last hammer</button>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <p class="aq-moving__lede" data-floor-lede></p>
+
+  <ol class="aq-moving__list" data-floor-list>
+    {% if floor.is_live %}
+      {% for item in floor.trending %}
+        {% include "auction/_moving_row.html" %}
+      {% empty %}
+        {% for item in floor.contested %}
+          {% include "auction/_moving_row.html" %}
+        {% empty %}
+          {% for item in floor.active %}
+            {% include "auction/_moving_row.html" %}
+          {% empty %}
+            <li class="aq-empty">The floor is open. Bids will appear here the moment they are accepted.</li>
+          {% endfor %}
+        {% endfor %}
+      {% endfor %}
+    {% else %}
+      {% for item in floor.watched %}
+        {% include "auction/_moving_row.html" %}
+      {% empty %}
+        {% for item in floor.anticipated %}
+          {% include "auction/_moving_row.html" %}
+        {% empty %}
+          <li class="aq-empty">Lots for the next Tuesday will show here as they are approved.</li>
+        {% endfor %}
+      {% endfor %}
+    {% endif %}
+  </ol>
+</section>
+{{ floor|json_script:"aq-floor-data" }}
+<aside class="aq-pulse" data-floor-pulse hidden role="status" aria-live="polite"></aside>

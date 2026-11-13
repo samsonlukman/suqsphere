@@ -19,7 +19,7 @@ PLATFORM_WEB_FRONTEND_DIST = (os.environ.get("PLATFORM_WEB_FRONTEND_DIST") or ""
     BASE_DIR, "platform-web", "dist"
 )
 
-# SuqSphere Hire (Vite SPA): `python manage.py build_hire` writes here; Django serves it at /hire/.
+# 1448 Hire (Vite SPA): `python manage.py build_hire` writes here; Django serves it at /hire/.
 HIRE_FRONTEND_DIST = (os.environ.get("HIRE_FRONTEND_DIST") or "").strip() or os.path.join(
     BASE_DIR, "handy-pros-africa", "dist"
 )
@@ -49,7 +49,7 @@ if not (os.environ.get("SSL_CERT_FILE") or "").strip():
 SECRET_KEY = '13kl@xtukpwe&xj2xoysxe9_6=tf@f8ewxer5n&ifnd46+6$%8'
 DEBUG = os.environ.get("DEBUG", "0").strip().lower() in ("1", "true", "yes")
 
-FRONTEND_URL = "https://suqsphere.com"
+FRONTEND_URL = "https://fourteenfortyeight.com"
 
 # Embedly (wallet / virtual account). Auth uses x-api-key from the merchant dashboard (APIs & Integration),
 # not the dashboard login. Set EMBEDLY_API_KEY and EMBEDLY_ORGANIZATION_ID in the environment (never commit keys).
@@ -79,7 +79,7 @@ EMBEDLY_MERCHANT_DASHBOARD_URL = (
 ).strip()
 # NUBAN / bank transfer title prefix; Embedly individual name is appended as "{prefix} / {name}" for the app.
 EMBEDLY_WALLET_ACCOUNT_TITLE_PREFIX = (
-    os.environ.get("EMBEDLY_WALLET_ACCOUNT_TITLE_PREFIX") or "SuqSphere LTD"
+    os.environ.get("EMBEDLY_WALLET_ACCOUNT_TITLE_PREFIX") or "1448 LTD"
 ).strip()
 # Optional override for WaaS API origin (defaults: waas-staging vs waas-prod). Dashboard URL is not the API host.
 EMBEDLY_WAAS_API_HOST = (os.environ.get("EMBEDLY_WAAS_API_HOST") or "").strip().rstrip("/")
@@ -126,7 +126,7 @@ EMBEDLY_PAYOUT_API_BASE = (os.environ.get("EMBEDLY_PAYOUT_API_BASE") or "").stri
 EMBEDLY_PAYOUT_API_KEY = (os.environ.get("EMBEDLY_PAYOUT_API_KEY") or "").strip()
 # Embedly payout initiation sends callbacks here (must match dashboard “Webhook URL”).
 # Override with EMBEDLY_PAYOUT_WEBHOOK_URL on the server if needed.
-_DEFAULT_EMBEDLY_PAYOUT_WEBHOOK = "https://suqsphere.com/api/wallet/embedly/payout-webhook/"
+_DEFAULT_EMBEDLY_PAYOUT_WEBHOOK = "https://fourteenfortyeight.com/api/wallet/embedly/payout-webhook/"
 EMBEDLY_PAYOUT_WEBHOOK_URL = (
     os.environ.get("EMBEDLY_PAYOUT_WEBHOOK_URL") or _DEFAULT_EMBEDLY_PAYOUT_WEBHOOK
 ).strip()
@@ -153,12 +153,14 @@ _payout_operator_ids_raw = (os.environ.get("EMBEDLY_WALLET_PAYOUT_OPERATOR_USER_
 EMBEDLY_WALLET_PAYOUT_OPERATOR_USER_IDS = tuple(
     int(x) for x in _payout_operator_ids_raw.split(",") if x.strip().isdigit()
 )
-# Default avatar for notifications when user has no profile picture (SuqSphere logo)
+# Default avatar for notifications when user has no profile picture (1448 logo)
 DEFAULT_AVATAR_URL = f"{FRONTEND_URL}/static/landing/favicon.png"
 
 ALLOWED_HOSTS = [
-    'suqsphere.com', '10.142.156.38', "10.16.73.38", '10.16.73.38', '10.51.149.66', '10.32.97.66', '127.0.0.1',
-    'www.suqsphere.com', '10.124.104.66', '10.168.29.66', '172.20.10.12',
+    'fourteenfortyeight.com', 'www.fourteenfortyeight.com',
+    'suqsphere.com', 'www.suqsphere.com',
+    '10.142.156.38', "10.16.73.38", '10.16.73.38', '10.51.149.66', '10.32.97.66', '127.0.0.1',
+    '10.124.104.66', '10.168.29.66', '172.20.10.12',
       '192.168.0.202', '192.168.0.50', '10.219.198.66', 'localhost', '*'
 ]
 
@@ -193,6 +195,7 @@ MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.common.CommonMiddleware',
     # NOTE: Web lockdown removed so Django web routes (e.g. password reset) work normally.
+    'network.middleware.csrf_cookie.CsrfCookieReconcileMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'network.middleware.auth_token_cookie.AuthTokenCookieMiddleware',
@@ -226,6 +229,8 @@ REST_FRAMEWORK = {
         'account_export': '3/day',
         'users_by_ids': '60/minute',
         'account_resume': '10/hour',
+        # Bot signup protection (also requires Cloudflare Turnstile when configured)
+        'register': '8/hour',
     },
     'EXCEPTION_HANDLER': 'network.api.exceptions.api_exception_handler',
 }
@@ -240,6 +245,8 @@ _admin_ips = (os.environ.get("ADMIN_ALLOWED_IPS") or "").strip()
 ADMIN_ALLOWED_IPS = [ip.strip() for ip in _admin_ips.split(",") if ip.strip()]
 
 CSRF_TRUSTED_ORIGINS = [
+    'https://fourteenfortyeight.com',
+    'https://www.fourteenfortyeight.com',
     'https://suqsphere.com',
     'https://www.suqsphere.com',
     'http://10.142.156.38:8000',
@@ -252,8 +259,16 @@ CSRF_TRUSTED_ORIGINS = [
     # Note: These values must include the scheme (http:// or https://)
 ]
 
+# nginx terminates TLS and forwards to Daphne over a unix socket. Without this,
+# Django treats POSTs as http:// and CSRF origin/referer checks fail with 403.
+USE_X_FORWARDED_HOST = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+CSRF_FAILURE_VIEW = "network.views_csrf.csrf_failure"
+
 CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOWED_ORIGINS = [
+    "https://fourteenfortyeight.com",
+    "https://www.fourteenfortyeight.com",
     "https://suqsphere.com",
     "https://www.suqsphere.com",
 ]
@@ -353,11 +368,6 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
-# Django admin: email OTP (second step after password). See network/admin_login_views.py
-ADMIN_LOGIN_OTP_DIGITS = int((os.environ.get("ADMIN_LOGIN_OTP_DIGITS") or "6").strip() or "6")
-ADMIN_LOGIN_OTP_TTL_SECONDS = int((os.environ.get("ADMIN_LOGIN_OTP_TTL_SECONDS") or "600").strip() or "600")
-ADMIN_LOGIN_OTP_RESEND_SECONDS = int((os.environ.get("ADMIN_LOGIN_OTP_RESEND_SECONDS") or "45").strip() or "45")
-
 # ============================================================
 # 🌍 INTERNATIONALIZATION
 # ============================================================
@@ -375,17 +385,32 @@ if os.environ.get('DJANGO_EMAIL_CONSOLE') == '1':
     EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 else:
     EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = "smtp.hostinger.com"
-EMAIL_PORT = 587  # TLS port
-EMAIL_HOST_USER = "support@suqsphere.com"  # SMTP authentication username
-EMAIL_HOST_PASSWORD = "Filani2025@"  # SMTP authentication password
-EMAIL_USE_TLS = True  # Use TLS encryption
-EMAIL_USE_SSL = False  # Don't use SSL (TLS is used instead)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.hostinger.com")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() in ("1", "true", "yes")
+EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "false").lower() in ("1", "true", "yes")
 # Note: DEFAULT_FROM_EMAIL can be different from EMAIL_HOST_USER
 # Some SMTP servers allow sending from aliases when authenticated with main account
-DEFAULT_FROM_EMAIL = 'support@suqsphere.com'  # Changed to match EMAIL_HOST_USER for better compatibility
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL",
+    "support@fourteenfortyeight.com",
+).strip()
+PASSWORD_RESET_FROM_EMAIL = os.environ.get(
+    "PASSWORD_RESET_FROM_EMAIL",
+    "passwordreset@fourteenfortyeight.com",
+).strip()
 SERVER_EMAIL = DEFAULT_FROM_EMAIL  # Email address used for error messages sent to admins
-SUPPORT_EMAIL = 'support@suqsphere.com'  # Support email for reports and disputes
+SUPPORT_EMAIL = 'support@fourteenfortyeight.com'  # Support email for reports and disputes
+
+# ============================================================
+# 🛡️ Cloudflare Turnstile (registration CAPTCHA)
+# ============================================================
+# Create a widget at https://dash.cloudflare.com/?to=/:account/turnstile
+# Hostnames: fourteenfortyeight.com, www.fourteenfortyeight.com (and localhost for local web).
+TURNSTILE_SITE_KEY = (os.environ.get("TURNSTILE_SITE_KEY") or "").strip()
+TURNSTILE_SECRET_KEY = (os.environ.get("TURNSTILE_SECRET_KEY") or "").strip()
 
 # Who receives automated moderation/safety emails (content reports, user blocks, etc.):
 # - SUPPORT_EMAIL (above)
@@ -399,6 +424,14 @@ ADMINS = [
 MODERATION_EMAILS = [
     # 'safety@example.com',
 ]
+
+# ============================================================
+# 🛡️ Cloudflare Turnstile (registration CAPTCHA)
+# ============================================================
+# Create a widget at https://dash.cloudflare.com/?to=/:account/turnstile
+# Hostnames: fourteenfortyeight.com, www.fourteenfortyeight.com, localhost
+TURNSTILE_SITE_KEY = (os.environ.get("TURNSTILE_SITE_KEY") or "").strip()
+TURNSTILE_SECRET_KEY = (os.environ.get("TURNSTILE_SECRET_KEY") or "").strip()
 
 # ============================================================
 # 🖼️ STATIC & MEDIA
@@ -461,6 +494,33 @@ COMMUNITY_AUTOMATION_ENABLED = os.environ.get("COMMUNITY_AUTOMATION_ENABLED", "f
 )
 
 CELERY_BEAT_SCHEDULE = {
+    # Daily discovery pushes for users with registered push tokens.
+    # These are spaced through the day and deep-link to the selected content.
+    "daily-discovery-artisan": {
+        "task": "network.notifications.daily_discovery.send_daily_discovery_notification",
+        "schedule": crontab(hour=8, minute=0),
+        "args": ("artisan",),
+    },
+    "daily-discovery-product": {
+        "task": "network.notifications.daily_discovery.send_daily_discovery_notification",
+        "schedule": crontab(hour=11, minute=30),
+        "args": ("product",),
+    },
+    "daily-discovery-friend-post": {
+        "task": "network.notifications.daily_discovery.send_daily_discovery_notification",
+        "schedule": crontab(hour=14, minute=0),
+        "args": ("friend_post",),
+    },
+    "daily-discovery-reel": {
+        "task": "network.notifications.daily_discovery.send_daily_discovery_notification",
+        "schedule": crontab(hour=17, minute=30),
+        "args": ("reel",),
+    },
+    "daily-discovery-post": {
+        "task": "network.notifications.daily_discovery.send_daily_discovery_notification",
+        "schedule": crontab(hour=19, minute=0),
+        "args": ("random_post",),
+    },
     # Islamic quote push — 9:00 AM & 8:30 PM West Africa Time (Africa/Lagos)
     "islamic-quote-morning": {
         "task": "network.notifications.tasks.send_islamic_quote_notification",
@@ -471,6 +531,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "network.notifications.tasks.send_islamic_quote_notification",
         "schedule": crontab(hour=20, minute=30),
         "kwargs": {"run_slot": "evening"},
+    },
+    "purge-expired-stories": {
+        "task": "network.notifications.tasks.purge_expired_stories",
+        "schedule": crontab(minute=20),
     },
 }
 if COMMUNITY_AUTOMATION_ENABLED:
@@ -554,6 +618,7 @@ CHANNEL_LAYERS = {
 if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_HTTPONLY = False
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     CSRF_COOKIE_SAMESITE = "Lax"
@@ -567,12 +632,12 @@ if not DEBUG:
 # (or enable auto-update in the store). For silent JS/asset updates, use expo-updates / EAS Update.
 
 # Android (Play Store)
-ANDROID_LATEST_VERSION_NAME = "2.1.1"
-ANDROID_LATEST_VERSION_CODE = 28
+ANDROID_LATEST_VERSION_NAME = "6.0.1"
+ANDROID_LATEST_VERSION_CODE = 51
 # If a user is below this code, you can force them to update
-ANDROID_MIN_SUPPORTED_VERSION_CODE = 28
+ANDROID_MIN_SUPPORTED_VERSION_CODE = 50
 
-# iOS (App Store) - optional, kept for future
-IOS_LATEST_VERSION_NAME = "1.0.0"
-IOS_LATEST_BUILD_NUMBER = 1
-IOS_MIN_SUPPORTED_BUILD_NUMBER = 1
+# iOS (App Store)
+IOS_LATEST_VERSION_NAME = "6.0.1"
+IOS_LATEST_BUILD_NUMBER = 9
+IOS_MIN_SUPPORTED_BUILD_NUMBER = 8

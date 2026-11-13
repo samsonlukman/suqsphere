@@ -24,6 +24,15 @@ class CommunityScheduledPostAdmin(admin.ModelAdmin):
     ordering = ("-scheduled_at",)
 
 
+@admin.register(VolunteerApplication)
+class VolunteerApplicationAdmin(admin.ModelAdmin):
+    list_display = ("full_name", "email", "location", "status", "created_at")
+    list_filter = ("status", "created_at")
+    search_fields = ("full_name", "email", "location", "motivation")
+    readonly_fields = ("created_at", "updated_at", "ip_address")
+    ordering = ("-created_at",)
+
+
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
     list_display = (
@@ -327,6 +336,35 @@ class ArtisanSkillAdmin(admin.ModelAdmin):
     search_fields = ('name',)
     prepopulated_fields = {'slug': ('name',)}
 
+
+@admin.register(ArtisanCustomSkill)
+class ArtisanCustomSkillAdmin(admin.ModelAdmin):
+    list_display = ('name', 'profile', 'status', 'created_at', 'reviewed_at')
+    list_filter = ('status',)
+    search_fields = ('name', 'profile__user__username')
+    actions = ('approve_and_add_to_official_list', 'reject_suggestion')
+
+    @admin.action(description='Approve — add to official catalog and artisan profile')
+    def approve_and_add_to_official_list(self, request, queryset):
+        from network.artisan_skill_utils import approve_custom_skill
+
+        count = 0
+        for row in queryset.filter(status=ArtisanCustomSkill.STATUS_PENDING):
+            approve_custom_skill(row)
+            count += 1
+        self.message_user(request, f'Approved {count} skill suggestion(s).')
+
+    @admin.action(description='Reject suggestion')
+    def reject_suggestion(self, request, queryset):
+        from django.utils import timezone
+
+        updated = queryset.filter(status=ArtisanCustomSkill.STATUS_PENDING).update(
+            status=ArtisanCustomSkill.STATUS_REJECTED,
+            reviewed_at=timezone.now(),
+        )
+        self.message_user(request, f'Rejected {updated} suggestion(s).')
+
+
 @admin.register(ArtisanProfile)
 class ArtisanProfileAdmin(admin.ModelAdmin):
     list_display = ('user', 'country', 'state', 'city', 'is_active', 'updated_at')
@@ -543,3 +581,53 @@ class FeedbackAdmin(admin.ModelAdmin):
     def user_feedback_preview(self, obj):
         return obj.user_feedback[:50] + '...' if len(obj.user_feedback) > 50 else obj.user_feedback
     user_feedback_preview.short_description = 'Feedback'
+
+
+class AuctionLotImageInline(admin.TabularInline):
+    model = AuctionLotImage
+    extra = 0
+
+
+@admin.register(AuctionWeek)
+class AuctionWeekAdmin(admin.ModelAdmin):
+    list_display = ("auction_date", "bidding_open_at", "bidding_close_at")
+
+
+@admin.register(AuctionLot)
+class AuctionLotAdmin(admin.ModelAdmin):
+    list_display = ("id", "title", "seller", "status", "starting_bid", "current_bid", "state", "is_demo")
+    list_filter = ("status", "category", "is_demo")
+    search_fields = ("title", "seller__username", "city", "state")
+    inlines = [AuctionLotImageInline]
+    readonly_fields = ("current_bid", "bid_count", "high_bidder")
+
+
+@admin.register(AuctionBid)
+class AuctionBidAdmin(admin.ModelAdmin):
+    list_display = ("id", "lot", "bidder", "amount", "created_at")
+    search_fields = ("lot__title", "bidder__username")
+
+
+@admin.register(AuctionWatch)
+class AuctionWatchAdmin(admin.ModelAdmin):
+    list_display = ("id", "lot", "user", "created_at")
+
+
+@admin.register(AuctionModerationEvent)
+class AuctionModerationEventAdmin(admin.ModelAdmin):
+    list_display = ("id", "lot", "actor", "action", "created_at")
+    readonly_fields = ("lot", "actor", "action", "note", "created_at")
+
+
+@admin.register(AuctionSettlement)
+class AuctionSettlementAdmin(admin.ModelAdmin):
+    list_display = ("id", "lot", "buyer", "seller", "amount", "status", "payment_deadline", "offer_round")
+    list_filter = ("status",)
+
+
+@admin.register(AuctionBidderStatus)
+class AuctionBidderStatusAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "unpaid_wins", "floor_locked", "sit_out_until", "locked_at")
+    list_filter = ("floor_locked",)
+    search_fields = ("user__username", "user__email")
+    readonly_fields = ("locked_at", "updated_at")

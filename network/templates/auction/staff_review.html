@@ -1,0 +1,29 @@
+{% extends "auction/base.html" %}
+{% block title %}Review {{ lot.title }}{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <p class="aq-kicker">{{ lot.get_status_display }}</p>
+  <h1>{{ lot.title }}</h1>
+  <p>{{ lot.seller }} {% if payload.seller_verified %}· verified{% endif %} · {{ payload.location }} · start {{ payload.starting }} · claimed {{ payload.market }}{% if lot.reserve_price %} · reserve ₦{{ lot.reserve_price }}{% endif %}</p>
+</section>
+<div class="aq-gallery">
+  {% for img in payload.images %}
+    <img src="{{ img.image.url }}" alt="" style="width:100%;max-width:640px" />
+  {% endfor %}
+</div>
+<p class="aq-copy">{{ lot.description|linebreaksbr }}</p>
+<form method="post" class="aq-sell">
+  {% csrf_token %}
+  <label>Note <textarea name="note" rows="3"></textarea></label>
+  <div class="aq-sell__nav">
+    <button name="action" value="review" class="aq-btn aq-btn--ghost">Mark under review</button>
+    <button name="action" value="info" class="aq-btn aq-btn--ghost">Request information</button>
+    <button name="action" value="reject" class="aq-btn aq-btn--ghost">Reject</button>
+    <button name="action" value="approve" class="aq-btn aq-btn--solid">Approve &amp; schedule</button>
+  </div>
+</form>
+<h2>Audit</h2>
+<ul class="aq-plain">{% for e in events %}<li>{{ e.created_at }} — {{ e.actor }} — {{ e.action }} — {{ e.note }}</li>{% endfor %}</ul>
+<h2>Bids</h2>
+<ul class="aq-plain">{% for b in bids %}<li>{{ b.created_at }} — {{ b.bidder }} — ₦{{ b.amount }}</li>{% empty %}<li>None</li>{% endfor %}</ul>
+{% endblock %}

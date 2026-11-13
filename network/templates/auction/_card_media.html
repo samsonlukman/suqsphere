@@ -1,0 +1,18 @@
+<div class="aq-media">
+  {% if item.hero %}
+    <img
+      class="aq-img"
+      src="{{ item.hero.image.url }}"
+      alt="{{ item.lot.title }}"
+      width="1200"
+      height="1500"
+      loading="{{ loading|default:'lazy' }}"
+      decoding="async"
+    />
+  {% else %}
+    <div class="aq-card__ph" aria-hidden="true"></div>
+  {% endif %}
+  <span class="aq-flag">
+    {% if item.lot.is_demo %}Preview imagery{% elif item.lot.status == "live" or item.can_bid %}<span class="aq-live"><span class="aq-live__dot" aria-hidden="true"></span> Live</span>{% else %}{{ item.lot.get_status_display }}{% endif %}
+  </span>
+</div>

@@ -1,0 +1,54 @@
+<div class="aq-ticker__run"{% if ticker_dup %} aria-hidden="true"{% endif %}>
+  {% if cycle.is_live %}
+    <span class="aq-live"><span class="aq-live__dot" aria-hidden="true"></span> Live</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>Bidding 11:00–17:00 Lagos</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>Closes in <b data-countdown="{{ cycle.countdown_iso }}">—</b></span>
+  {% elif cycle.phase == "review" %}
+    <span>Review in progress</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>1448 is checking this week’s lots</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>Bidding opens Tuesday <b data-countdown="{{ cycle.countdown_iso }}">—</b></span>
+  {% elif cycle.phase == "preview" %}
+    <span>Preview is open</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>You can look. You cannot bid yet</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>Bidding starts Tuesday <b data-countdown="{{ cycle.countdown_iso }}">—</b></span>
+  {% else %}
+    <span>Submissions are open</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>Sellers are sending lots for Tuesday</span>
+    <span class="aq-ticker__sep">|</span>
+    <span>Review starts Thursday <b data-countdown="{{ cycle.countdown_iso }}">—</b></span>
+  {% endif %}
+  <span class="aq-ticker__sep">|</span>
+  <span>Just Tuesdays</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Nationwide</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Same 1448 login</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Paid through 1448 escrow</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Highest valid bid wins</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Lots open low</span>
+  <span class="aq-ticker__sep">|</span>
+    <span>The hammer is 17:00</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Winner pays in 24 hours</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Late bids cannot run past 17:00</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Wednesday: send a lot</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Thursday–Friday: review</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Saturday–Monday: preview</span>
+  <span class="aq-ticker__sep">|</span>
+  <span>Tuesday: the hammer</span>
+  <span class="aq-ticker__sep">|</span>
+</div>

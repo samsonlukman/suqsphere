@@ -1,0 +1,45 @@
+{% extends "auction/base.html" %}
+{% block title %}Discover — 1448 Auctions{% endblock %}
+{% block content %}
+<section class="aq-pagehead">
+  <p class="aq-kicker">Discover</p>
+  <h1>Lots from across Nigeria.</h1>
+  <p class="aq-lead">A nationwide catalogue. Filter by place, condition and whether the floor is open.</p>
+</section>
+<form class="aq-filters" method="get">
+  <label>Category
+    <select name="category">
+      <option value="">All</option>
+      {% for value, label in categories %}
+        <option value="{{ value }}"{% if filters.category == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Status
+    <select name="status">
+      <option value="">Any</option>
+      <option value="live"{% if filters.status == 'live' %} selected{% endif %}>Live</option>
+      <option value="scheduled"{% if filters.status == 'scheduled' %} selected{% endif %}>Upcoming</option>
+    </select>
+  </label>
+  <label>Condition
+    <select name="condition">
+      <option value="">Any</option>
+      {% for value, label in conditions %}
+        <option value="{{ value }}"{% if filters.condition == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>State
+    <input type="text" name="state" value="{{ filters.state }}" placeholder="e.g. Lagos" />
+  </label>
+  <label>City
+    <input type="text" name="city" value="{{ filters.city }}" placeholder="e.g. Ibadan" />
+  </label>
+  <label class="aq-check">
+    <input type="checkbox" name="nearby" value="1"{% if filters.nearby %} checked{% endif %} /> Nearby first
+  </label>
+  <button class="aq-btn aq-btn--solid" type="submit">Filter</button>
+</form>
+{% include "auction/_grid.html" with lots=lots empty="No lots match those filters. Nationwide inventory is not hidden — try clearing a filter." %}
+{% endblock %}

@@ -25,7 +25,9 @@ from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from .models import *
 from django.db.models import Count
 from django.shortcuts import redirect, render, get_object_or_404
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from network.middleware.csrf_cookie import origin_ok
 from django.contrib.auth.views import PasswordResetView
 from django.shortcuts import redirect
 from django.contrib.auth.views import (
@@ -391,8 +393,10 @@ def create_group(request):
 
 
 def join_group(request, group_id):
-    if not request.user.is_authenticated:
-        return render(request, "network/error.html")
+    # Shared links are GET. Logged-out visitors used to get the error page
+    # ("something went wrong"), which is what people saw instead of the app.
+    if request.method != 'POST' or not request.user.is_authenticated:
+        return group_join_link(request, group_id)
     group = get_object_or_404(Group, pk=group_id)
     user = request.user
     group.members.add(request.user)
@@ -428,38 +432,10 @@ def group_newPost(request, group_id):
 
 
     
-@login_required
 def group_detail(request, group_id):
-    if not request.user.is_authenticated:
-        return render(request, "network/error.html")
-    user = request.user
-    group = get_object_or_404(Group, pk=group_id)
-    group_posts = GroupPost.objects.filter(group=group).order_by("-timestamp").select_related("user")
-    shared_group_posts = GroupShare.objects.filter(shared_to=group).order_by("-timestamp")
-    paginator = Paginator(group_posts, 30)
-    page_number = request.GET.get('page')
-    page_group_posts = paginator.get_page(page_number)
-
-    # Filter GroupComment based on related Post objects (not GroupPost)
-    post_ids = group_posts.values_list('id', flat=True)
-    comments = GroupComment.objects.filter(post__in=post_ids)
-    profile_pics = user.profile_pics
-    is_group_member = group.members.filter(id=user.id).exists()
-    is_admin = group.creator == user
-
-    context = {
-        "group": group,
-        "group_posts": group_posts,
-        "page_group_posts": page_group_posts,
-        "profile_pics": profile_pics,
-        "comments": comments,
-        "group_id": group_id,
-        "is_group_member": is_group_member,
-        "is_admin": is_admin,
-        "shared": shared_group_posts,
-    }
-
-    return render(request, "network/group_detail.html", context)
+    # Public group URLs open the app. The old web page 404'd or showed an error
+    # once the link left WhatsApp and landed in the browser.
+    return group_join_link(request, group_id)
 
 
 
@@ -885,9 +861,9 @@ def profile(request, user_id):
     """Profile page; if not logged in, show share/deeplink page with OG (profile pic, name) for Facebook/WhatsApp."""
     user = get_object_or_404(User, pk=user_id)
     if not request.user.is_authenticated:
-        base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+        base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com")
         canonical_url = f"{base_url}/profile/{user_id}/"
-        app_url = f"suqsphere://profile/{user_id}"
+        app_url = f"1448://profile/{user_id}"
         display_name = user.get_full_name() or user.username
         og_image_url = _absolute_media_url(request, user.profile_pics) or _default_og_image_url(request)
         return render(
@@ -895,10 +871,10 @@ def profile(request, user_id):
             "network/deeplink_redirect.html",
             _deeplink_context(
                 canonical_url, app_url,
-                title=f"{display_name} on SuqSphere",
-                description=f"View {display_name}'s profile on SuqSphere.",
+                title=f"{display_name} on 1448",
+                description=f"View {display_name}'s profile on 1448.",
                 og_title=display_name,
-                og_description=f"View profile on SuqSphere — @{user.username}",
+                og_description=f"View profile on 1448 — @{user.username}",
                 og_image_url=og_image_url,
             ),
         )
@@ -1003,25 +979,55 @@ def chat(request, user_id=None):
     return render(request, "network/chat.html", context)
 
 def _ensure_app_url_scheme(url):
-    """Ensure app deep link URL always has full scheme suqsphere:// so clients never get protocol-relative //path."""
+    """Ensure app deep link URL always has full scheme 1448:// so clients never get protocol-relative //path."""
     if not url or not isinstance(url, str):
         return url
     url = url.strip()
-    if url.startswith("suqsphere://"):
+    if url.startswith("1448://"):
         return url
     if url.startswith("//"):
         return "suqsphere:" + url
-    return "suqsphere://" + url.lstrip("/")
+    return "1448://" + url.lstrip("/")
+
+
+def _app_link_path(app_url):
+    """Path after the custom scheme, including an optional query string."""
+    url = _ensure_app_url_scheme(app_url) or ""
+    for prefix in ("1448://", "app1448://", "suqsphere://"):
+        if url.startswith(prefix):
+            return url[len(prefix):]
+    return url.lstrip("/")
+
+
+def _open_url_fields(app_url):
+    """
+    Schemes the installed apps actually register.
+    iOS cannot use a scheme that starts with a digit, so it is app1448://.
+    Android builds register 1448://; an intent URL opens that app, or the Play Store if it is missing.
+    """
+    from urllib.parse import quote
+
+    path = _app_link_path(app_url)
+    play = "https://play.google.com/store/apps/details?id=com.app.suqsphere"
+    return {
+        "ios_open_url": f"app1448://{path}",
+        "android_open_url": (
+            f"intent://{path}#Intent;scheme=1448;package=com.app.suqsphere;"
+            f"S.browser_fallback_url={quote(play, safe='')};end"
+        ),
+    }
 
 
 def _deeplink_context(canonical_url, app_url, title, description, og_title=None, og_description=None, og_image_url=None):
+    app_url = _ensure_app_url_scheme(app_url)
     base = {
         "canonical_url": canonical_url,
-        "app_url": _ensure_app_url_scheme(app_url),
+        "app_url": app_url,
         "title": title,
         "description": description,
         "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
-        "ios_store_url": "",
+        "ios_store_url": "https://apps.apple.com/us/app/suqsphere/id6759906810",
+        **_open_url_fields(app_url),
     }
     if og_title is not None:
         base["og_title"] = og_title
@@ -1035,10 +1041,10 @@ def _deeplink_context(canonical_url, app_url, title, description, og_title=None,
 def post_link(request, post_id):
     """Public share/deep-link for post (path: /post/<id>). Rich OG: post image + content snippet."""
     post = get_object_or_404(Post, pk=post_id)
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com")
     canonical_url = f"{base_url}/post/{post_id}"
-    app_url = f"suqsphere://post_content/{post_id}"
-    content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
+    app_url = f"1448://post_content/{post_id}"
+    content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on 1448")
     first_img = post.post_images.first()
     og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None) or _default_og_image_url(request)
     return render(
@@ -1046,9 +1052,9 @@ def post_link(request, post_id):
         "network/deeplink_redirect.html",
         _deeplink_context(
             canonical_url, app_url,
-            title="Post on SuqSphere",
+            title="Post on 1448",
             description=content,
-            og_title="Post on SuqSphere",
+            og_title="Post on 1448",
             og_description=content,
             og_image_url=og_image_url,
         ),
@@ -1062,28 +1068,28 @@ def post_content(request, post_id):
     - If the web session is authenticated, render the legacy web post page.
     - Otherwise, render a lightweight "Open in app" page with rich OG for sharing.
     """
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com")
     comment_id = request.GET.get("comment", "").strip()
     canonical_url = f"{base_url}/post_content/{post_id}" + (f"?comment={comment_id}" if comment_id else "")
-    app_url = f"suqsphere://post_content/{post_id}" + (f"?comment={comment_id}" if comment_id else "")
+    app_url = f"1448://post_content/{post_id}" + (f"?comment={comment_id}" if comment_id else "")
 
     if not request.user.is_authenticated:
         try:
             post = Post.objects.get(pk=post_id)
-            content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on SuqSphere")
+            content = (post.postContent[:160] + "…") if post.postContent and len(post.postContent) > 160 else (post.postContent or "Post on 1448")
             first_img = post.post_images.first()
             og_image_url = _absolute_media_url(request, first_img.post_image if first_img else None) or _default_og_image_url(request)
         except Post.DoesNotExist:
-            content = "This post opens in the SuqSphere app."
+            content = "This post opens in the 1448 app."
             og_image_url = _default_og_image_url(request)
         return render(
             request,
             "network/deeplink_redirect.html",
             _deeplink_context(
                 canonical_url, app_url,
-                title="Open Post in SuqSphere",
+                title="Open Post in 1448",
                 description=content,
-                og_title="Post on SuqSphere",
+                og_title="Post on 1448",
                 og_description=content,
                 og_image_url=og_image_url,
             ),
@@ -1108,69 +1114,74 @@ def _absolute_media_url(request, file_field):
     url = file_field.url
     if url.startswith("http"):
         return url
-    base = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    base = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     return base + (url if url.startswith("/") else "/" + url)
 
 
 def _default_og_image_url(request):
     """Fallback OG image (e.g. for reels/gigs or when content has no image). Uses fixed domain so crawlers can fetch it."""
-    base = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    base = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     return base + "/static/landing/og-image.png"
 
 
 def group_join_link(request, group_id):
-    """Public share link for groups (Facebook/WhatsApp). Opens app + join flow; rich OG."""
-    group = get_object_or_404(Group, pk=group_id)
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    """Public share link for groups (Facebook/WhatsApp). Opens app + join flow; rich OG.
+
+    Always render the open-in-app page. A missing group used to 404 ("page not found"),
+    which is what people saw after the shared link failed to open the app.
+    """
+    group = Group.objects.filter(pk=group_id).first()
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     canonical_url = f"{base_url}/join-group/{group_id}/"
-    app_url = f"suqsphere://join-group/{group_id}"
-    title = group.name[:70] + "…" if len(group.name) > 70 else group.name
-    desc = (
-        (group.description[:160] + "…")
-        if group.description and len(group.description) > 160
-        else (group.description or f"Join {group.name} on SuqSphere.")
-    )
-    og_image_url = _absolute_media_url(request, group.image if group.image else None) or _default_og_image_url(request)
+    app_url = f"1448://join-group/{group_id}"
+    if group:
+        title = group.name[:70] + "…" if len(group.name) > 70 else group.name
+        desc = (
+            (group.description[:160] + "…")
+            if group.description and len(group.description) > 160
+            else (group.description or f"Join {group.name} on 1448.")
+        )
+        og_image_url = _absolute_media_url(request, group.image if group.image else None) or _default_og_image_url(request)
+    else:
+        title = "Group"
+        desc = "Open this group in the 1448 app."
+        og_image_url = _default_og_image_url(request)
     return render(
         request,
         "network/deeplink_redirect.html",
-        {
-            "title": f"Join group on SuqSphere — {title}",
-            "description": desc,
-            "og_title": title,
-            "og_description": desc,
-            "og_image_url": og_image_url,
-            "canonical_url": canonical_url,
-            "app_url": app_url,
-            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
-            "ios_store_url": "",
-        },
+        _deeplink_context(
+            canonical_url,
+            app_url,
+            title=f"Join group on 1448 — {title}",
+            description=desc,
+            og_title=title,
+            og_description=desc,
+            og_image_url=og_image_url,
+        ),
     )
 
 
 def product_link(request, product_id):
     """Public share/deep-link entry for a marketplace product. Rich OG: image, title, description."""
     product = get_object_or_404(Product, pk=product_id)
-    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/product/{product_id}"
-    app_url = _ensure_app_url_scheme(f"suqsphere://product/{product_id}")
+    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://fourteenfortyeight.com')}/product/{product_id}"
+    app_url = _ensure_app_url_scheme(f"1448://product/{product_id}")
     first_img = product.images.first()
     og_image_url = _absolute_media_url(request, first_img.image if first_img else None) or _default_og_image_url(request)
     title = product.title[:70] + "…" if len(product.title) > 70 else product.title
-    desc = (product.description[:160] + "…") if product.description and len(product.description) > 160 else (product.description or "View on SuqSphere")
+    desc = (product.description[:160] + "…") if product.description and len(product.description) > 160 else (product.description or "View on 1448")
     return render(
         request,
         "network/deeplink_redirect.html",
-        {
-            "title": f"Open in SuqSphere — {title}",
-            "description": desc,
-            "og_title": title,
-            "og_description": desc,
-            "og_image_url": og_image_url,
-            "canonical_url": canonical_url,
-            "app_url": app_url,
-            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
-            "ios_store_url": "",
-        },
+        _deeplink_context(
+            canonical_url,
+            app_url,
+            title=f"Open in 1448 — {title}",
+            description=desc,
+            og_title=title,
+            og_description=desc,
+            og_image_url=og_image_url,
+        ),
     )
 
 
@@ -1178,35 +1189,33 @@ def reel_link(request, reel_id):
     """Public share/deep-link entry for a reel. Rich OG: caption; image from reel thumbnail when available."""
     reel = get_object_or_404(Reel, pk=reel_id)
     comment_id = request.GET.get("comment", "").strip()
-    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://suqsphere.com')}/reels/{reel_id}/" + (f"?comment={comment_id}" if comment_id else "")
-    app_url = _ensure_app_url_scheme(f"suqsphere://reel/{reel_id}" + (f"?comment={comment_id}" if comment_id else ""))
-    caption = (reel.caption[:160] + "…") if reel.caption and len(reel.caption) > 160 else (reel.caption or "Watch on SuqSphere")
+    canonical_url = f"{getattr(settings, 'FRONTEND_URL', 'https://fourteenfortyeight.com')}/reels/{reel_id}/" + (f"?comment={comment_id}" if comment_id else "")
+    app_url = _ensure_app_url_scheme(f"1448://reel/{reel_id}" + (f"?comment={comment_id}" if comment_id else ""))
+    caption = (reel.caption[:160] + "…") if reel.caption and len(reel.caption) > 160 else (reel.caption or "Watch on 1448")
     og_image_url = _absolute_media_url(request, reel.thumbnail) or _default_og_image_url(request)
     return render(
         request,
         "network/deeplink_redirect.html",
-        {
-            "title": "Reel on SuqSphere",
-            "description": caption,
-            "og_title": "Reel on SuqSphere",
-            "og_description": caption,
-            "og_image_url": og_image_url,
-            "canonical_url": canonical_url,
-            "app_url": app_url,
-            "android_store_url": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
-            "ios_store_url": "",
-        },
+        _deeplink_context(
+            canonical_url,
+            app_url,
+            title="Reel on 1448",
+            description=caption,
+            og_title="Reel on 1448",
+            og_description=caption,
+            og_image_url=og_image_url,
+        ),
     )
 
 
 def gig_link(request, gig_id):
     """Public share/deep-link entry for a gig. Rich OG: title, description, budget."""
     gig = get_object_or_404(Gig, pk=gig_id)
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com")
     canonical_url = f"{base_url}/gig/{gig_id}"
-    app_url = f"suqsphere://gig/{gig_id}"
+    app_url = f"1448://gig/{gig_id}"
     title = gig.title[:70] + "…" if len(gig.title) > 70 else gig.title
-    desc = (gig.description[:160] + "…") if gig.description and len(gig.description) > 160 else (gig.description or "Gig on SuqSphere")
+    desc = (gig.description[:160] + "…") if gig.description and len(gig.description) > 160 else (gig.description or "Gig on 1448")
     price_str = ""
     if gig.currency:
         price_str = f" — {gig.currency.currencyName} {gig.budget:,.0f}"
@@ -1217,7 +1226,7 @@ def gig_link(request, gig_id):
         "network/deeplink_redirect.html",
         _deeplink_context(
             canonical_url, app_url,
-            title=f"Gig on SuqSphere — {title}",
+            title=f"Gig on 1448 — {title}",
             description=og_description,
             og_title=title,
             og_description=og_description,
@@ -1226,18 +1235,102 @@ def gig_link(request, gig_id):
     )
 
 
+def open_app_section(request, section):
+    """Email entry for a specific app screen. Path stays under /open/ so app links match."""
+    sections = {
+        "post": (
+            "open/post",
+            "1448 — Write a post",
+            "Write a post in the 1448 app.",
+            "Write a post",
+            "Share an update on 1448.",
+            "/app/",
+        ),
+        "reels": (
+            "open/reels",
+            "1448 — Reels",
+            "Watch and share reels in the 1448 app.",
+            "Reels",
+            "Watch and share reels on 1448.",
+            "/app/",
+        ),
+        "story": (
+            "open/story",
+            "1448 — Add a story",
+            "Add a story in the 1448 app.",
+            "Add a story",
+            "Add a story on 1448.",
+            "/app/",
+        ),
+        "people": (
+            "open/people",
+            "1448 — Find people",
+            "Find people to follow in the 1448 app.",
+            "Find people",
+            "Find people to follow on 1448.",
+            "/app/search",
+        ),
+        "groups": (
+            "open/groups",
+            "1448 — Groups",
+            "Join groups in the 1448 app.",
+            "Groups",
+            "Join groups on 1448.",
+            "/app/",
+        ),
+        "wallet": (
+            "open/wallet",
+            "1448 — Wallet",
+            "Open your wallet in the 1448 app.",
+            "Wallet",
+            "Pay and get paid in the 1448 app.",
+            "/app/",
+        ),
+        "profile": (
+            "open/profile",
+            "1448 — Your profile",
+            "Edit your profile in the 1448 app.",
+            "Your profile",
+            "Add your name and photo on 1448.",
+            "/app/settings",
+        ),
+        "artisan-profile": (
+            "open/artisan-profile",
+            "1448 — Artisan profile",
+            "Set up your artisan profile in the 1448 app.",
+            "Artisan profile",
+            "Set up your artisan profile so people can hire you.",
+            "/app/",
+        ),
+    }
+    path, title, description, og_title, og_description, web_path = sections[section]
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
+    canonical_url = f"{base_url}/{path}/"
+    ctx = _deeplink_context(
+        canonical_url,
+        f"1448://{path}",
+        title=title,
+        description=description,
+        og_title=og_title,
+        og_description=og_description,
+        og_image_url=_default_og_image_url(request),
+    )
+    ctx["web_url"] = f"{base_url}{web_path}"
+    return render(request, "network/deeplink_redirect.html", ctx)
+
+
 def open_app_feed(request):
     """Email / share entry: open mobile app home feed (matches Android pathPrefix /open/)."""
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     canonical_url = f"{base_url}/open/feed/"
-    app_url = "suqsphere://open/feed"
+    app_url = "1448://open/feed"
     ctx = _deeplink_context(
         canonical_url,
         app_url,
-        title="SuqSphere — Home & feed",
-        description="Open the SuqSphere app to post, comment, and browse your feed.",
-        og_title="SuqSphere — Feed",
-        og_description="Post, comment, and connect on SuqSphere.",
+        title="1448 — Home & feed",
+        description="Open the 1448 app to post, comment, and browse your feed.",
+        og_title="1448 — Feed",
+        og_description="Post, comment, and connect on 1448.",
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
@@ -1247,16 +1340,16 @@ def open_app_feed(request):
 
 def open_app_marketplace(request):
     """Email / share entry: open mobile app marketplace hub."""
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     canonical_url = f"{base_url}/open/marketplace/"
-    app_url = "suqsphere://open/marketplace"
+    app_url = "1448://open/marketplace"
     ctx = _deeplink_context(
         canonical_url,
         app_url,
-        title="SuqSphere — Marketplace",
-        description="Browse and shop on SuqSphere with escrow protection — in the app.",
-        og_title="SuqSphere — Marketplace",
-        og_description="Browse products and shop securely on SuqSphere.",
+        title="1448 — Marketplace",
+        description="Browse and shop on 1448 with escrow protection — in the app.",
+        og_title="1448 — Marketplace",
+        og_description="Browse products and shop securely on 1448.",
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
@@ -1266,16 +1359,16 @@ def open_app_marketplace(request):
 
 def open_app_gigs(request):
     """Email / share entry: open mobile app gigs & jobs hub."""
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     canonical_url = f"{base_url}/open/gigs/"
-    app_url = "suqsphere://open/gigs"
+    app_url = "1448://open/gigs"
     ctx = _deeplink_context(
         canonical_url,
         app_url,
-        title="SuqSphere — Gigs & jobs",
-        description="Post jobs, apply to gigs, and manage work — in the SuqSphere app.",
-        og_title="SuqSphere — Gigs & jobs",
-        og_description="Find gigs and hire on SuqSphere.",
+        title="1448 — Gigs & jobs",
+        description="Post jobs, apply to gigs, and manage work — in the 1448 app.",
+        og_title="1448 — Gigs & jobs",
+        og_description="Find gigs and hire on 1448.",
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
@@ -1285,16 +1378,16 @@ def open_app_gigs(request):
 
 def open_app_artisans(request):
     """Email / share entry: open mobile app artisans hub."""
-    base_url = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    base_url = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     canonical_url = f"{base_url}/open/artisans/"
-    app_url = "suqsphere://open/artisans"
+    app_url = "1448://open/artisans"
     ctx = _deeplink_context(
         canonical_url,
         app_url,
-        title="SuqSphere — Artisans",
-        description="Find local trades, book experts, and post job requests — in the SuqSphere app.",
-        og_title="SuqSphere — Artisans",
-        og_description="Hire plumbers, electricians, mechanics and more on SuqSphere.",
+        title="1448 — Artisans",
+        description="Find local trades, book experts, and post job requests — in the 1448 app.",
+        og_title="1448 — Artisans",
+        og_description="Hire plumbers, electricians, mechanics and more on 1448.",
         og_image_url=_default_og_image_url(request),
     )
     ctx["ios_store_url"] = "https://apps.apple.com/us/app/suqsphere/id6759906810"
@@ -1360,7 +1453,7 @@ def serve_platform_web(request, path=""):
 
 def page_not_found(request, exception):
     """Branded 404 — referenced by handler404 in project4.urls."""
-    home = getattr(settings, "FRONTEND_URL", "https://suqsphere.com").rstrip("/")
+    home = getattr(settings, "FRONTEND_URL", "https://fourteenfortyeight.com").rstrip("/")
     return render(
         request,
         "404.html",
@@ -1541,8 +1634,15 @@ def edit(request, post_id):
         return JsonResponse({"message": "Change successful", "data": data["content"]})
 
 
+@csrf_exempt
+@ensure_csrf_cookie
+@never_cache
 def login_view(request):
     if request.method == "POST":
+        if not origin_ok(request):
+            return render(request, "network/login.html", {
+                "message": "Invalid username and/or password."
+            })
 
         # Attempt to sign user in
         username = request.POST["username"]
@@ -1579,6 +1679,19 @@ def csae(request):
 
 def register(request):
     if request.method == "POST":
+        from network.captcha import turnstile_required, verify_turnstile_token
+
+        if turnstile_required():
+            token = (request.POST.get("captcha_token") or request.POST.get("cf-turnstile-response") or "").strip()
+            ok, err = verify_turnstile_token(token, remote_ip=request.META.get("REMOTE_ADDR"))
+            if not ok:
+                form = RegistrationForm(request.POST, request.FILES)
+                form.add_error(None, err)
+                return render(request, "network/register.html", {
+                    'form': form,
+                    'turnstile_site_key': (getattr(settings, 'TURNSTILE_SITE_KEY', '') or ''),
+                })
+
         form = RegistrationForm(request.POST, request.FILES)
         if form.is_valid():
             user = form.save(commit=False)
@@ -1595,7 +1708,10 @@ def register(request):
             return redirect('index')
     else:
         form = RegistrationForm()
-    return render(request, "network/register.html", {'form': form})
+    return render(request, "network/register.html", {
+        'form': form,
+        'turnstile_site_key': (getattr(settings, 'TURNSTILE_SITE_KEY', '') or ''),
+    })
 
 
 
