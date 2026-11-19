@@ -177,7 +177,7 @@ class ChatManager {
                                      class="message-avatar" alt="Avatar">
                             ` : ''}
                             <div class="message-bubble ${isSender ? 'sender-bubble' : 'receiver-bubble'}">
-                                <div class="message-content">${this.escapeHtml(msg.content)}</div>
+                                <div class="message-content">${this.escapeHtml(msg.is_e2ee ? (msg.content || 'Encrypted message — open in the app') : msg.content)}</div>
                                 <div class="message-time">${timestamp}</div>
                             </div>
                         </div>

@@ -322,15 +322,106 @@ class Conversation(models.Model):
     class Meta:
         ordering = ['-updated_at']
     
+MESSAGE_REACTION_TYPES = (
+    ("like", "Like"),
+    ("love", "Love"),
+    ("haha", "Haha"),
+    ("sad", "Sad"),
+    ("shock", "Shock"),
+)
+
+
 class Message(models.Model):
+    ATTACH_NONE = ''
+    ATTACH_IMAGE = 'image'
+    ATTACH_VIDEO = 'video'
+    ATTACH_AUDIO = 'audio'
+    ATTACH_FILE = 'file'
+    ATTACH_CHOICES = (
+        (ATTACH_NONE, 'None'),
+        (ATTACH_IMAGE, 'Image'),
+        (ATTACH_VIDEO, 'Video'),
+        (ATTACH_AUDIO, 'Audio'),
+        (ATTACH_FILE, 'File'),
+    )
+
     conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='messages')
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_messages')
-    content = models.TextField()
+    content = models.TextField(blank=True, default='')
     timestamp = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(default=False)
+    reply_to = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='replies',
+    )
+    edited_at = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    attachment = models.FileField(upload_to='chat/files/', null=True, blank=True)
+    attachment_kind = models.CharField(max_length=10, choices=ATTACH_CHOICES, blank=True, default='')
+    attachment_name = models.CharField(max_length=255, blank=True, default='')
+    attachment_mime = models.CharField(max_length=120, blank=True, default='')
+    story = models.ForeignKey(
+        'Story',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='chat_replies',
+    )
+    story_preview = models.ImageField(upload_to='chat/story_previews/', null=True, blank=True)
+    story_caption = models.CharField(max_length=500, blank=True, default='')
+    story_media_type = models.CharField(max_length=10, blank=True, default='')
+    is_e2ee = models.BooleanField(default=False)
+    ciphertext = models.TextField(blank=True, default='')
+    e2ee_nonce = models.CharField(max_length=64, blank=True, default='')
+    attachment_nonce = models.CharField(max_length=64, blank=True, default='')
+    attachment_meta_cipher = models.TextField(blank=True, default='')
 
     def __str__(self):
         return f"{self.sender} | {self.conversation} | {self.timestamp}"
+
+    @property
+    def is_deleted(self):
+        return self.deleted_at is not None
+
+
+class UserE2EEKey(models.Model):
+    """Device identity public key. The matching secret never leaves the phone."""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='e2ee_key')
+    public_key = models.CharField(max_length=88)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ConversationE2EEWrap(models.Model):
+    """Conversation key boxed to one participant. Server cannot unwrap it."""
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='e2ee_wraps')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='e2ee_wraps')
+    from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='e2ee_wraps_sent')
+    wrapped_key = models.TextField()
+    nonce = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('conversation', 'user')
+
+
+class MessageReaction(models.Model):
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='reactions')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='message_reactions')
+    reaction_type = models.CharField(max_length=10, choices=MESSAGE_REACTION_TYPES)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('message', 'user')
+        indexes = [
+            models.Index(fields=['message', 'reaction_type']),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} {self.reaction_type} message {self.message_id}"
 
 
 class GigChatMessage(models.Model):
@@ -2912,11 +3003,13 @@ class VolunteerApplication(models.Model):
         return f"{self.full_name} — {self.email}"
 
 
+from network.models_ops import ErrorEvent, ErrorIssue  # noqa: E402,F401
 from network.models_auction import (  # noqa: E402,F401
     AuctionBid,
     AuctionBidderStatus,
     AuctionLot,
     AuctionLotImage,
+    AuctionLotView,
     AuctionModerationEvent,
     AuctionSettlement,
     AuctionWatch,

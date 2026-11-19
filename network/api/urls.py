@@ -13,6 +13,8 @@ from network.api import embedly_wallet_views
 from network.api import group_views
 from network.api import story_views
 from network.auction import api_views as auction_api
+from network.ops.client_views import OpsClientErrorView
+from network.api.e2ee_views import ConversationE2EEView, MyE2EEKeyView, UserE2EEKeyView
 from network.api.captcha_views import CaptchaConfigAPIView
 from rest_framework.routers import DefaultRouter
 from rest_framework.permissions import IsAuthenticated
@@ -124,6 +126,7 @@ urlpatterns = [
     path('stories/', story_views.StoryTrayListView.as_view(), name='api_stories-tray'),
     path('stories/create/', story_views.StoryCreateView.as_view(), name='api_stories-create'),
     path('stories/<int:pk>/', story_views.StoryDetailView.as_view(), name='api_stories-detail'),
+    path('stories/<int:pk>/reply/', story_views.StoryReplyView.as_view(), name='api_stories-reply'),
     path('stories/<int:pk>/add-remove-reaction/<str:reaction_type>/', story_views.StoryReactionView.as_view(), name='api_stories-reaction'),
     path('stories/<int:pk>/reactions/', story_views.StoryReactionView.as_view(), name='api_stories-reactions'),
     path('stories/<int:pk>/record-view/', story_views.StoryRecordViewView.as_view(), name='api_stories-record-view'),
@@ -136,10 +139,15 @@ urlpatterns = [
     path('friend-requests/count/', FriendRequestCountView.as_view(), name='api_friend-requests-count'),
     path('unfriend/<int:user_id>/', UnfriendView.as_view(), name='api_unfriend'),
     path('friends/search/', SearchFriendsView.as_view(), name='api_friends-search'),
+    path('e2ee/me/', MyE2EEKeyView.as_view(), name='api_e2ee-me'),
+    path('e2ee/users/<int:user_id>/', UserE2EEKeyView.as_view(), name='api_e2ee-user'),
+    path('conversations/<int:conversation_id>/e2ee/', ConversationE2EEView.as_view(), name='api_conversation-e2ee'),
     path('conversations/', ConversationsListView.as_view(), name='api_conversations-list'),
     path('conversations/<int:other_user_id>/', ConversationView.as_view(), name='api_conversation-detail'),
     path('conversations/<int:conversation_id>/accept-request/', MessageRequestAcceptView.as_view(), name='api_message-request-accept'),
     path('conversations/<int:conversation_id>/reject-request/', MessageRequestRejectView.as_view(), name='api_message-request-reject'),
+    path('messages/<int:message_id>/', MessageDetailView.as_view(), name='api_message-detail'),
+    path('messages/<int:message_id>/react/', MessageReactView.as_view(), name='api_message-react'),
 
     #Marketplace URLs
 
@@ -382,6 +390,7 @@ urlpatterns = [
     path('auction/lots/<int:pk>/state/', auction_api.AuctionLotStateView.as_view(), name='api-auction-state'),
     path('auction/lots/<int:pk>/watch/', auction_api.AuctionWatchView.as_view(), name='api-auction-watch'),
     path('auction/lots/<int:pk>/pay-wallet/', auction_api.AuctionPayWalletView.as_view(), name='api-auction-pay-wallet'),
+    path('ops/client-error/', OpsClientErrorView.as_view(), name='api-ops-client-error'),
 
     path('app-version/', views.get_app_version, name='app-version'),
     

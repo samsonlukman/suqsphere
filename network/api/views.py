@@ -129,6 +129,35 @@ class CustomPagination(PageNumberPagination):
             # Force HTTPS in production
             url = url.replace('http://', 'https://')
         return url
+def _lite_feed(request):
+    return str(request.query_params.get("lite") or "").lower() in {"1", "true", "yes"}
+
+
+def _feed_post_page(request, posts):
+    """Paginate first, then count reactions only for this page."""
+    posts = posts.select_related("user").prefetch_related("post_images")
+    paginator = CustomPagination()
+    page_posts = paginator.paginate_queryset(posts, request) or []
+    ids = [post.id for post in page_posts]
+    if ids:
+        annotated = {
+            post.id: post
+            for post in Post.objects.filter(id__in=ids)
+            .select_related("user")
+            .prefetch_related("post_images")
+            .annotate(
+                total_likes=Count("post_like", distinct=True),
+                total_sads=Count("postSad", distinct=True),
+                total_loves=Count("postLove", distinct=True),
+                total_hahas=Count("postHaha", distinct=True),
+                total_shocks=Count("postShock", distinct=True),
+                total_comments=Count("postComment", distinct=True),
+            )
+        }
+        page_posts = [annotated[post_id] for post_id in ids if post_id in annotated]
+    return paginator, page_posts
+
+
 #user gets posts from friends only
 class IndexView(APIView):
     """
@@ -139,6 +168,7 @@ class IndexView(APIView):
 
     def get(self, request):
         user = request.user
+        lite = _lite_feed(request)
 
         # Users followed by the current user
         following = Follow.objects.filter(follower=user).values_list('following', flat=True)
@@ -157,14 +187,18 @@ class IndexView(APIView):
 
         # Posts by friends and users the current user follows (but don't follow back)
         all_users_to_show = list(friends) + list(following_only_ids)
-        posts = Post.objects.filter(user__in=all_users_to_show).annotate(
-            total_likes=Count('post_like'),
-            total_sads=Count('postSad'),
-            total_loves=Count('postLove'),
-            total_hahas=Count('postHaha'),
-            total_shocks=Count('postShock'),
-        ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')  # Prefetch related comments
-        posts = filter_posts_for_viewer(posts, user)
+        posts = filter_posts_for_viewer(
+            Post.objects.filter(user__in=all_users_to_show).order_by('-pinned', '-timestamp'),
+            user,
+        )
+        posts_paginator, page_posts = _feed_post_page(request, posts)
+        post_ser = FeedPostSerializer if lite else PostSerializer
+        posts_serializer = post_ser(page_posts, many=True, context={'request': request})
+
+        if lite:
+            return posts_paginator.get_paginated_response({
+                "posts": posts_serializer.data,
+            })
 
         # Reels by friends and users the current user follows
         reels = Reel.objects.filter(user__in=all_users_to_show).select_related('user').prefetch_related(
@@ -172,40 +206,30 @@ class IndexView(APIView):
         ).order_by('-timestamp')
         reels = filter_reels_for_viewer(reels, user)
 
-        # Paginate posts
-        paginator = CustomPagination()
-        page_posts = paginator.paginate_queryset(posts, request)
-        
-        # Paginate reels
-        page_reels = paginator.paginate_queryset(reels, request)
+        # Paginate posts and reels separately. One paginator used twice
+        # overwrites `next`, so the feed stopped after the first page.
+        reels_paginator = CustomPagination()
+        page_reels = reels_paginator.paginate_queryset(reels, request)
 
-        # Suggested groups
-        suggested_groups = Group.objects.all()
-
-        # Groups the user is a member of
-        groups = Group.objects.filter(members=user)
+        suggested_groups = Group.objects.exclude(members=user)[:8]
+        groups = Group.objects.filter(members=user)[:20]
         is_member = groups.exists()
         is_not_member = not is_member
 
-        # Get random products for product slider (5 products)
-        import random
-        all_products = list(
+        random_products = list(
             filter_products_for_viewer(
                 Product.objects.filter(is_active=True, is_sold_out=False),
                 user,
-            ).prefetch_related('images')
+            ).prefetch_related('images').order_by('-id')[:5]
         )
-        random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
 
-        # Serialize data
-        posts_serializer = PostSerializer(page_posts, many=True)
         reels_serializer = ReelSerializer(page_reels, many=True, context={'request': request})
         groups_serializer = GroupSerializer(groups, many=True)
         suggested_groups_serializer = GroupSerializer(suggested_groups, many=True)
-        following_only_serializer = UserSerializer(following_only, many=True)
+        following_only_serializer = UserSerializer(following_only, many=True, context={'request': request})
         random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
 
-        return paginator.get_paginated_response({
+        return posts_paginator.get_paginated_response({
             "is_member": is_member,
             "is_not_member": is_not_member,
             "following_only": following_only_serializer.data,
@@ -296,23 +320,18 @@ class RandomPostsView(APIView):
     def get(self, request):
         user = request.user if request.user.is_authenticated else None
 
-        # Fetch all posts, ordered by latest
-        posts = Post.objects.annotate(
-            total_likes=Count('post_like'),
-            total_sads=Count('postSad'),
-            total_loves=Count('postLove'),
-            total_hahas=Count('postHaha'),
-            total_shocks=Count('postShock'),
-        ).prefetch_related('postComment__author').order_by('-pinned', '-timestamp')  # Prefetch comments for optimization
-        posts = filter_posts_for_viewer(posts, user)
+        lite = _lite_feed(request)
+        posts = filter_posts_for_viewer(
+            Post.objects.order_by('-pinned', '-timestamp'),
+            user,
+        )
+        paginator, page_posts = _feed_post_page(request, posts)
 
-        # Paginate posts
-        paginator = CustomPagination()
-        page_posts = paginator.paginate_queryset(posts, request)
-        
-        # Serialize data
-        posts_serializer = PostSerializer(page_posts, many=True, context={'request': request})
+        post_ser = FeedPostSerializer if lite else PostSerializer
+        posts_serializer = post_ser(page_posts, many=True, context={'request': request})
         posts_data = posts_serializer.data
+        if lite:
+            return paginator.get_paginated_response({"posts": posts_data})
 
         # Add friend status to each post (only when user is authenticated)
         if user:
@@ -337,15 +356,12 @@ class RandomPostsView(APIView):
                 post_data['is_friend'] = False
                 post_data['friend_request_pending'] = False
         
-        # Get random products for product slider (5 products)
-        import random
-        all_products = list(
+        random_products = list(
             filter_products_for_viewer(
                 Product.objects.filter(is_active=True, is_sold_out=False),
                 user,
-            ).prefetch_related('images')
+            ).prefetch_related('images').order_by('-id')[:5]
         )
-        random_products = random.sample(all_products, min(5, len(all_products))) if all_products else []
         random_products_serializer = ProductSerializer(random_products, many=True, context={'request': request})
 
         return paginator.get_paginated_response({
@@ -381,9 +397,13 @@ class ProfileView(APIView):
         # --- CRITICAL FIX START: Calculate connections for `profile_user` ---
         
         # Who does `profile_user` follow?
-        profile_user_following_ids = Follow.objects.filter(follower=profile_user).values_list('following', flat=True)
+        profile_user_following_ids = list(
+            Follow.objects.filter(follower=profile_user).values_list('following', flat=True)
+        )
         # Who follows `profile_user`?
-        profile_user_follower_ids = Follow.objects.filter(following=profile_user).values_list('follower', flat=True)
+        profile_user_follower_ids = list(
+            Follow.objects.filter(following=profile_user).values_list('follower', flat=True)
+        )
 
         # Friends of `profile_user` (mutual following)
         profile_user_friends_ids = set(profile_user_following_ids).intersection(profile_user_follower_ids)
@@ -418,6 +438,9 @@ class ProfileView(APIView):
                     else:
                         friend_request_status = 'none'
 
+        is_own_profile = requesting_user.is_authenticated and requesting_user.id == profile_user.id
+        can_view_connection_ids = is_own_profile or is_friend
+
         # --- CRITICAL FIX END ---
 
         # Get `profile_user`'s posts (this part was already correct)
@@ -447,10 +470,13 @@ class ProfileView(APIView):
             "is_friend": is_friend,                    # If the requesting_user and profile_user are friends
             "friend_request_status": friend_request_status,  # Friend request status
             
-            # --- Return connections for `profile_user` ---
-            "followers_count": list(profile_user_follower_ids), # Return list of IDs for profile_user's followers
-            "following_count": list(profile_user_following_ids),# Return list of IDs for profile_user's following
-            "friends": list(profile_user_friends_ids),           # Return list of IDs for profile_user's friends
+            # Legacy mobile builds use followers_count/.length and ID lists for connection modals.
+            # Keep array shape until the next app store release; new clients can use followers_ids.
+            "followers_count": list(profile_user_follower_ids),
+            "following_count": list(profile_user_following_ids),
+            "followers_ids": profile_user_follower_ids if can_view_connection_ids else [],
+            "following_ids": profile_user_following_ids if can_view_connection_ids else [],
+            "friends": list(profile_user_friends_ids),
             # Keep both keys for compatibility with existing/new clients
             "reels_count": profile_reels_count,
             "videos_count": profile_reels_count,
@@ -1741,9 +1767,25 @@ class MessagesPagination(PageNumberPagination):
     page_size_query_param = 'page_size'
     max_page_size = 50
 
+def _request_e2ee(request):
+    data = getattr(request, 'data', None) or {}
+    flag = str(data.get('is_e2ee') or '').strip().lower()
+    ciphertext = (data.get('ciphertext') or '').strip()
+    if flag not in ('1', 'true', 'yes') and not ciphertext:
+        return None
+    return {
+        'ciphertext': ciphertext,
+        'e2ee_nonce': data.get('e2ee_nonce') or data.get('nonce') or '',
+        'attachment_nonce': data.get('attachment_nonce') or '',
+        'attachment_meta_cipher': data.get('attachment_meta_cipher') or '',
+        'attachment_kind': data.get('attachment_kind') or '',
+    }
+
+
 class ConversationView(APIView):
     permission_classes = [IsAuthenticated]
     pagination_class = MessagesPagination
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request, other_user_id):
         try:
@@ -1775,10 +1817,13 @@ class ConversationView(APIView):
             )
             conversation.participants.add(request.user, other_user)
         
-        # Check if conversation is accepted (friends or accepted request)
+        # Recipients of a request cannot open the thread until they accept.
+        # The person who sent the request must still see their own messages.
         if conversation.status != 'accepted':
-            # If current user is not the requester, they can't view messages yet
-            if conversation.requested_by != request.user:
+            is_requester = conversation.requested_by_id == request.user.id
+            if conversation.requested_by_id is None:
+                is_requester = conversation.messages.filter(sender=request.user).exists()
+            if not is_requester:
                 return Response(
                     {
                         "error": "This conversation is pending approval",
@@ -1787,12 +1832,17 @@ class ConversationView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
         
-        messages_queryset = Message.objects.filter(conversation=conversation).order_by('-timestamp')
+        messages_queryset = (
+            Message.objects.filter(conversation=conversation)
+            .select_related('sender', 'reply_to', 'reply_to__sender', 'story')
+            .prefetch_related('reactions')
+            .order_by('-timestamp')
+        )
         
         paginator = self.pagination_class()
         paginated_messages = paginator.paginate_queryset(messages_queryset, request)
         
-        messages_serializer = MessageSerializer(paginated_messages, many=True)
+        messages_serializer = MessageSerializer(paginated_messages, many=True, context={'request': request})
         
         paginated_response = paginator.get_paginated_response(messages_serializer.data)
 
@@ -1804,6 +1854,70 @@ class ConversationView(APIView):
         response_data['results'].reverse()
         
         return Response(response_data)
+
+    def post(self, request, other_user_id):
+        """Send a message via HTTP (mobile fallback when WebSocket is unavailable)."""
+        try:
+            other_user = User.objects.get(id=other_user_id)
+        except User.DoesNotExist:
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        from network.chat_media import request_text, request_upload
+
+        content = request_text(request)
+        reply_to = request.data.get('reply_to') or request.data.get('reply_to_id')
+        e2ee = _request_e2ee(request)
+        try:
+            uploaded = request_upload(request)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if not content and not uploaded and not e2ee:
+            return Response({'error': 'Message content is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from network.chat_service import (
+            broadcast_conversation,
+            get_or_create_dm_conversation,
+            send_conversation_message,
+            serialize_message,
+        )
+
+        conversation, is_friend = get_or_create_dm_conversation(request.user, other_user)
+
+        if conversation.status != 'accepted' and conversation.requested_by != request.user:
+            return Response(
+                {
+                    'error': 'This conversation is pending approval',
+                    'status': conversation.status,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        try:
+            new_message = send_conversation_message(
+                conversation,
+                request.user,
+                content,
+                reply_to_id=reply_to,
+                uploaded=uploaded,
+                e2ee=e2ee,
+            )
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionError as e:
+            return Response({'error': str(e)}, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = MessageSerializer(new_message, context={'request': request})
+        payload = {
+            **serializer.data,
+            'conversation_id': conversation.id,
+            'status': conversation.status,
+            'is_friend': is_friend,
+        }
+        broadcast_conversation(
+            conversation.id,
+            {'type': 'chat_message', **serialize_message(new_message, request.user, request)},
+        )
+        return Response(payload, status=status.HTTP_201_CREATED)
 
 class ConversationsListView(APIView):
     permission_classes = [IsAuthenticated]
@@ -1824,6 +1938,7 @@ class ConversationsListView(APIView):
             # Separate accepted conversations and pending requests
             conversations_data = []
             message_requests = []
+            outgoing_requests = []
             
             for conv in conversations:
                 try:
@@ -1852,7 +1967,7 @@ class ConversationsListView(APIView):
                     other_user_data = UserSerializer(other_user, context={'request': request}).data
                     last_message_data = None
                     try:
-                        last_message_data = MessageSerializer(last_message).data
+                        last_message_data = MessageSerializer(last_message, context={'request': request}).data
                     except Exception as e:
                         print(f"Error serializing last message for conversation {conv.id}: {e}")
                         import traceback
@@ -1876,9 +1991,12 @@ class ConversationsListView(APIView):
                     if conv.status == 'accepted':
                         conversations_data.append(conv_data)
                     elif conv.status == 'pending':
-                        # Only include if current user is the recipient (not the requester)
-                        if conv.requested_by and conv.requested_by != user:
+                        if conv.requested_by_id == user.id:
+                            outgoing_requests.append(conv_data)
+                        elif conv.requested_by_id and conv.requested_by_id != user.id:
                             message_requests.append(conv_data)
+                        else:
+                            outgoing_requests.append(conv_data)
                 except Exception as e:
                     print(f"Error processing conversation {conv.id}: {e}")
                     import traceback
@@ -1901,6 +2019,13 @@ class ConversationsListView(APIView):
                 ),
                 reverse=True
             )
+            outgoing_requests.sort(
+                key=lambda x: (
+                    x['last_message']['timestamp'] if x.get('last_message') and x['last_message'].get('timestamp')
+                    else '1970-01-01T00:00:00Z'
+                ),
+                reverse=True
+            )
             
             # Return different structures based on status filter
             if status_filter == 'pending':
@@ -1911,7 +2036,8 @@ class ConversationsListView(APIView):
                 # Return both if no filter
                 return Response({
                     'conversations': conversations_data,
-                    'message_requests': message_requests
+                    'message_requests': message_requests,
+                    'outgoing_requests': outgoing_requests,
                 }, status=status.HTTP_200_OK)
         except Exception as e:
             print(f"Error in ConversationsListView: {e}")
@@ -2005,6 +2131,81 @@ class MessageRequestRejectView(APIView):
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     
+class MessageDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, message_id):
+        from network.chat_service import edit_conversation_message, message_for_participant
+
+        message = message_for_participant(message_id, request.user)
+        if not message:
+            return Response({'error': 'Message not found'}, status=status.HTTP_404_NOT_FOUND)
+        content = request.data.get('content') or request.data.get('message')
+        e2ee = _request_e2ee(request)
+        try:
+            message = edit_conversation_message(request.user, message, content, e2ee=e2ee)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionError as e:
+            return Response({'error': str(e)}, status=status.HTTP_403_FORBIDDEN)
+        from network.chat_service import broadcast_conversation, serialize_message
+        data = MessageSerializer(message, context={'request': request}).data
+        broadcast_conversation(
+            message.conversation_id,
+            {'type': 'message_edited', **serialize_message(message, request.user)},
+        )
+        return Response(data)
+
+    def delete(self, request, message_id):
+        from network.chat_service import delete_conversation_message, message_for_participant
+
+        message = message_for_participant(message_id, request.user)
+        if not message:
+            return Response({'error': 'Message not found'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            message = delete_conversation_message(request.user, message)
+        except PermissionError as e:
+            return Response({'error': str(e)}, status=status.HTTP_403_FORBIDDEN)
+        from network.chat_service import broadcast_conversation, serialize_message
+        data = MessageSerializer(message, context={'request': request}).data
+        broadcast_conversation(
+            message.conversation_id,
+            {'type': 'message_deleted', **serialize_message(message, request.user)},
+        )
+        return Response(data)
+
+
+class MessageReactView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, message_id):
+        from network.chat_service import message_for_participant, react_to_message, serialize_message
+
+        message = message_for_participant(message_id, request.user)
+        if not message:
+            return Response({'error': 'Message not found'}, status=status.HTTP_404_NOT_FOUND)
+        reaction_type = request.data.get('type') or request.data.get('reaction_type')
+        try:
+            message, my_reaction, status_name = react_to_message(request.user, message, reaction_type)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionError as e:
+            return Response({'error': str(e)}, status=status.HTTP_403_FORBIDDEN)
+        payload = serialize_message(message, request.user)
+        payload['status'] = status_name
+        payload['my_reaction'] = my_reaction
+        from network.chat_service import broadcast_conversation
+        broadcast_conversation(
+            message.conversation_id,
+            {
+                'type': 'message_reaction',
+                **payload,
+                'actor_id': request.user.id,
+            },
+        )
+        return Response(payload)
+
+
 class UserProfileUpdateView(generics.RetrieveUpdateAPIView):
     """
     GET: Retrieve the current authenticated user's profile data.
@@ -2069,18 +2270,31 @@ class RegisterAPIView(generics.CreateAPIView):
     serializer_class = UserRegistrationSerializer
     permission_classes = [permissions.AllowAny]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-
-    def perform_create(self, serializer):
-        user = serializer.save(is_active=False)
-
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
-        verify_url = f"{settings.FRONTEND_URL}/api/verify-email/{uid}/{token}/"
-        EmailService.send_verification_email(user, verify_url)
-
-        return user
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
 
     def create(self, request, *args, **kwargs):
+        from network.captcha import turnstile_required, verify_turnstile_token
+
+        if turnstile_required():
+            token = (
+                request.data.get("captcha_token")
+                or request.data.get("cf-turnstile-response")
+                or ""
+            )
+            ok, err = verify_turnstile_token(
+                token,
+                remote_ip=request.META.get("REMOTE_ADDR"),
+            )
+            if not ok:
+                return Response(
+                    {
+                        "message": err,
+                        "errors": {"captcha_token": [err]},
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         serializer = self.get_serializer(data=request.data)
         if not serializer.is_valid():
             return Response(
@@ -2101,6 +2315,17 @@ class RegisterAPIView(generics.CreateAPIView):
             headers=headers,
         )
 
+    def perform_create(self, serializer):
+        user = serializer.save(is_active=False)
+
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        verify_url = f"{settings.FRONTEND_URL}/api/verify-email/{uid}/{token}/"
+        EmailService.send_verification_email(user, verify_url)
+
+        return user
+
+
 class VerifyEmailAPIView(APIView):
     permission_classes = [permissions.AllowAny]
     
@@ -2115,8 +2340,15 @@ class VerifyEmailAPIView(APIView):
         accepts_html = 'text/html' in request.META.get('HTTP_ACCEPT', '')
         
         if user and default_token_generator.check_token(user, token):
+            was_active = user.is_active
             user.is_active = True
-            user.save()
+            user.save(update_fields=["is_active"])
+            if not was_active:
+                try:
+                    EmailService.send_welcome_email(user)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Welcome email failed for user %s", user.pk)
             
             # If browser request, render HTML template
             if accepts_html:
@@ -2148,6 +2380,12 @@ def get_csrf_token(request):
 class LoginView(ObtainAuthToken):
     """Allow login with username or email; resolve email to username before auth."""
 
+    # Phones still send the session that was cancelled. Token authentication
+    # rejects that before the password is checked, so ignore it here.
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
+
     def post(self, request, *args, **kwargs):
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         login_value = (data.get('username') or '').strip()
@@ -2174,7 +2412,7 @@ class LoginView(ObtainAuthToken):
                     )
                 return Response(
                     {
-                        "detail": "Please verify your email before signing in. Check your inbox for the SuqSphere verification link.",
+                        "detail": "Please verify your email before signing in. Check your inbox for the 1448 verification link.",
                         "code": "email_unverified",
                     },
                     status=status.HTTP_403_FORBIDDEN,
@@ -2271,50 +2509,37 @@ class LogoutView(APIView):
         logout(request)
         return Response({'message': 'Logged out successfully'})
 
-    
-class CustomPasswordResetView(PasswordResetView):
-    template_name = 'registration/password_reset_form.html'
-    success_url = reverse_lazy('registration/password_reset_done')
-    email_template_name = 'registration/password_reset_email.html'
-
-    def form_valid(self, form):
-        context = {'email': form.cleaned_data['email']}
-        return render(self.request, self.template_name, context)
-
-
-
 @method_decorator(csrf_exempt, name='dispatch')
-class CustomPasswordResetView(PasswordResetView):
-    """
-    JSON API password reset endpoint.
-    """
+class CustomPasswordResetView(APIView):
+    """JSON password reset for mobile and web clients (no CSRF/session required)."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
     def post(self, request, *args, **kwargs):
-        import json
-
-        try:
-            data = json.loads(request.body)
-            email = data.get("email", "").strip()
-        except Exception:
-            return JsonResponse({"detail": "Invalid request format."}, status=400)
-
+        email = (request.data.get("email") or "").strip()
         if not email:
-            return JsonResponse({"detail": "Email is required."}, status=400)
+            return Response({"detail": "Email is required."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if user exists (case-insensitive)
-        users = User.objects.filter(email__iexact=email)
+        # Accept either the account email or username. Login supports both,
+        # and accepting both here avoids a misleading reset failure.
+        users = User.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).distinct()
         if not users.exists():
-            return JsonResponse({"detail": "Invalid email address."}, status=400)
+            return Response({"detail": "Invalid email address."}, status=status.HTTP_400_BAD_REQUEST)
 
+        domain = get_current_site(request).domain
         for user in users:
             token = default_token_generator.make_token(user)
             uid = urlsafe_base64_encode(force_bytes(user.pk))
-            domain = get_current_site(request).domain
             reset_link = f"https://{domain}/reset/{uid}/{token}/"
+            try:
+                EmailService.send_password_reset_email(user, reset_link)
+            except Exception:
+                return Response(
+                    {"detail": "We could not send the reset email right now. Please try again later."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
-            # Send the reset email using HTML template
-            EmailService.send_password_reset_email(user, reset_link)
-
-        return JsonResponse({"detail": "Password reset email sent."}, status=200)
+        return Response({"detail": "Password reset email sent."}, status=status.HTTP_200_OK)
 
 
 class FeedbackListCreateView(generics.ListCreateAPIView):
@@ -2364,7 +2589,7 @@ def get_app_version(request):
                 "store_url_web": "https://play.google.com/store/apps/details?id=com.app.suqsphere",
             },
             "ios": {
-                "bundle_id": "com.app.suqsphere",
+                "bundle_id": "com.suqsphere.app",
                 "latest_version": getattr(settings, "IOS_LATEST_VERSION_NAME", "1.0.0"),
                 "latest_build_number": int(getattr(settings, "IOS_LATEST_BUILD_NUMBER", 1)),
                 "min_supported_build_number": int(getattr(settings, "IOS_MIN_SUPPORTED_BUILD_NUMBER", 1)),

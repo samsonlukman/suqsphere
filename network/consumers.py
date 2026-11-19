@@ -56,43 +56,83 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def receive(self, text_data):
-        text_data_json = json.loads(text_data)
-        message = text_data_json.get('message')
-
-        if not message:
-            print("⚠️ Empty message received, skipping.")
+        try:
+            data = json.loads(text_data)
+        except (TypeError, json.JSONDecodeError):
             return
+        action = data.get('type') or ('chat' if data.get('message') else None)
+        user = self.scope['user']
 
         try:
-            new_message = await self.save_message(self.scope['user'], message)
+            if action in ('chat', 'chat_message') or (action is None and data.get('message')):
+                new_message = await self.save_message(
+                    user,
+                    data.get('message'),
+                    data.get('reply_to'),
+                    data.get('e2ee'),
+                )
+                payload = await self._serialize(new_message, user)
+                payload['event'] = 'chat_message'
+                if data.get('temp_id'):
+                    payload['temp_id'] = data.get('temp_id')
+                await self.channel_layer.group_send(
+                    self.conversation_group_name,
+                    {'type': 'chat_message', **payload},
+                )
+                return
+            if action == 'edit':
+                message = await self._edit_message(
+                    user,
+                    data.get('message_id'),
+                    data.get('content') or data.get('message'),
+                    data.get('e2ee'),
+                )
+                payload = await self._serialize(message, user)
+                payload['event'] = 'message_edited'
+                await self.channel_layer.group_send(
+                    self.conversation_group_name,
+                    {'type': 'chat_event', 'payload': payload},
+                )
+                return
+            if action == 'delete':
+                message = await self._delete_message(user, data.get('message_id'))
+                payload = await self._serialize(message, user)
+                payload['event'] = 'message_deleted'
+                await self.channel_layer.group_send(
+                    self.conversation_group_name,
+                    {'type': 'chat_event', 'payload': payload},
+                )
+                return
+            if action == 'react':
+                message, my_reaction, status_name = await self._react_message(
+                    user, data.get('message_id'), data.get('reaction') or data.get('reaction_type')
+                )
+                payload = await self._serialize(message, user)
+                payload['event'] = 'message_reaction'
+                payload['actor_id'] = user.id
+                payload['status'] = status_name
+                payload['my_reaction'] = my_reaction
+                await self.channel_layer.group_send(
+                    self.conversation_group_name,
+                    {'type': 'chat_event', 'payload': payload},
+                )
+                return
         except (ValueError, PermissionError) as e:
             await self.send(text_data=json.dumps({'type': 'error', 'error': str(e)}))
             return
         except Exception as e:
-            print(f"❌ save_message failed: {e}")
-            await self.send(text_data=json.dumps({'type': 'error', 'error': 'Failed to send message'}))
-            return
-
-        # Broadcast to group
-        await self.channel_layer.group_send(
-            self.conversation_group_name,
-            {
-                'type': 'chat_message',
-                'id': new_message.id,
-                'sender': {
-                    'id': self.scope['user'].id,
-                    'username': self.scope['user'].username,
-                    'profile_pics': str(self.scope['user'].profile_pics)
-                    if getattr(self.scope['user'], "profile_pics", None) else None,
-                },
-                'content': new_message.content,
-                'timestamp': new_message.timestamp.isoformat(),
-            }
-        )
+            print(f"❌ chat action failed: {e}")
+            await self.send(text_data=json.dumps({'type': 'error', 'error': 'Failed to update message'}))
 
     async def chat_message(self, event):
-        """Send message event to WebSocket"""
-        await self.send(text_data=json.dumps(event))
+        payload = {k: v for k, v in event.items() if k != 'type'}
+        payload['type'] = payload.get('event') or 'chat_message'
+        await self.send(text_data=json.dumps(payload))
+
+    async def chat_event(self, event):
+        payload = event.get('payload') or {}
+        payload['type'] = payload.get('event') or payload.get('type')
+        await self.send(text_data=json.dumps(payload))
 
     @sync_to_async
     def _user_is_participant(self, user_id, conversation_id):
@@ -103,12 +143,47 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).exists()
 
     @sync_to_async
-    def save_message(self, user, message):
+    def save_message(self, user, message, reply_to_id=None, e2ee=None):
         from network.chat_service import send_conversation_message
         from network.models import Conversation
 
         conversation = get_object_or_404(Conversation, id=self.conversation_id)
-        return send_conversation_message(conversation, user, message)
+        return send_conversation_message(
+            conversation, user, message, reply_to_id=reply_to_id, e2ee=e2ee
+        )
+
+    @sync_to_async
+    def _serialize(self, message, viewer):
+        from network.chat_service import serialize_message
+
+        return serialize_message(message, viewer)
+
+    @sync_to_async
+    def _edit_message(self, user, message_id, content, e2ee=None):
+        from network.chat_service import edit_conversation_message, message_for_participant
+
+        message = message_for_participant(message_id, user)
+        if not message or str(message.conversation_id) != str(self.conversation_id):
+            raise PermissionError('Message not found')
+        return edit_conversation_message(user, message, content, e2ee=e2ee)
+
+    @sync_to_async
+    def _delete_message(self, user, message_id):
+        from network.chat_service import delete_conversation_message, message_for_participant
+
+        message = message_for_participant(message_id, user)
+        if not message or str(message.conversation_id) != str(self.conversation_id):
+            raise PermissionError('Message not found')
+        return delete_conversation_message(user, message)
+
+    @sync_to_async
+    def _react_message(self, user, message_id, reaction_type):
+        from network.chat_service import message_for_participant, react_to_message
+
+        message = message_for_participant(message_id, user)
+        if not message or str(message.conversation_id) != str(self.conversation_id):
+            raise PermissionError('Message not found')
+        return react_to_message(user, message, reaction_type)
 
 
 class AuctionLotConsumer(AsyncWebsocketConsumer):

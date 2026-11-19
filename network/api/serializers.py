@@ -7,10 +7,10 @@ from django.utils import timezone
 
 
 def _ensure_media_https(url):
-    """Force https for media URLs on production domain (e.g. suqsphere.com)."""
+    """Force https for media URLs on production domain (e.g. fourteenfortyeight.com)."""
     if not url or not isinstance(url, str) or not url.startswith('http://'):
         return url
-    host = getattr(django_settings, 'FRONTEND_URL', '') or 'https://suqsphere.com'
+    host = getattr(django_settings, 'FRONTEND_URL', '') or 'https://fourteenfortyeight.com'
     domain = host.replace('https://', '').replace('http://', '').rstrip('/').split('/')[0]
     if domain and domain in url:
         return 'https://' + url[7:]
@@ -117,10 +117,60 @@ class FriendRequestSerializer(serializers.ModelSerializer):
 
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
-    
+    content = serializers.SerializerMethodField()
+    is_deleted = serializers.SerializerMethodField()
+    reply_to = serializers.SerializerMethodField()
+    reactions = serializers.SerializerMethodField()
+    my_reaction = serializers.SerializerMethodField()
+
     class Meta:
         model = Message
-        fields = ['id', 'sender', 'content', 'timestamp']
+        fields = [
+            'id', 'sender', 'content', 'timestamp', 'edited_at',
+            'is_deleted', 'reply_to', 'reactions', 'my_reaction',
+        ]
+
+    def get_content(self, obj):
+        return '' if obj.deleted_at or obj.is_e2ee else obj.content
+
+    def get_is_deleted(self, obj):
+        return bool(obj.deleted_at)
+
+    def get_reply_to(self, obj):
+        from network.chat_service import reply_preview
+        return reply_preview(obj)
+
+    def get_reactions(self, obj):
+        from network.chat_service import reaction_counts
+        counts, _ = reaction_counts(obj, self.context.get('request') and self.context['request'].user)
+        return counts
+
+    def get_my_reaction(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        from network.chat_service import reaction_counts
+        _, mine = reaction_counts(obj, user if user and getattr(user, 'is_authenticated', False) else None)
+        return mine
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from network.chat_service import reaction_counts, reply_preview
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        viewer = user if user and getattr(user, 'is_authenticated', False) else None
+        counts, mine = reaction_counts(instance, viewer)
+        data['reply_to'] = reply_preview(instance)
+        data['reactions'] = counts
+        data['my_reaction'] = mine
+        data['is_deleted'] = bool(instance.deleted_at)
+        data['is_e2ee'] = bool(instance.is_e2ee)
+        data['ciphertext'] = '' if instance.deleted_at else (instance.ciphertext or '')
+        data['e2ee_nonce'] = '' if instance.deleted_at else (instance.e2ee_nonce or '')
+        data['content'] = '' if instance.deleted_at or instance.is_e2ee else instance.content
+        from network.chat_service import attachment_payload, story_reply_payload
+        data['story_reply'] = None if instance.deleted_at else story_reply_payload(instance, request)
+        data['attachment'] = None if instance.deleted_at else attachment_payload(instance, request)
+        return data
 
 class ConversationSerializer(serializers.ModelSerializer):
     messages = MessageSerializer(many=True, read_only=True)
@@ -255,33 +305,101 @@ class PostSerializer(serializers.ModelSerializer):
         ]
 
     def get_total_likes(self, obj):
+        if "total_likes" in obj.__dict__:
+            return obj.__dict__["total_likes"]
         return obj.post_like.count()
 
     def get_total_sads(self, obj):
+        if "total_sads" in obj.__dict__:
+            return obj.__dict__["total_sads"]
         return obj.postSad.count()
 
     def get_total_loves(self, obj):
+        if "total_loves" in obj.__dict__:
+            return obj.__dict__["total_loves"]
         return obj.postLove.count()
 
     def get_total_hahas(self, obj):
+        if "total_hahas" in obj.__dict__:
+            return obj.__dict__["total_hahas"]
         return obj.postHaha.count()
 
     def get_total_shocks(self, obj):
+        if "total_shocks" in obj.__dict__:
+            return obj.__dict__["total_shocks"]
         return obj.postShock.count()
 
     def get_total_reactions(self, obj):
-        base = (
-            obj.post_like.count() +
-            obj.postSad.count() +
-            obj.postLove.count() +
-            obj.postHaha.count() +
-            obj.postShock.count()
-        )
+        d = obj.__dict__
+        if "total_likes" in d:
+            base = (
+                (d.get("total_likes") or 0)
+                + (d.get("total_sads") or 0)
+                + (d.get("total_loves") or 0)
+                + (d.get("total_hahas") or 0)
+                + (d.get("total_shocks") or 0)
+            )
+        else:
+            base = (
+                obj.post_like.count()
+                + obj.postSad.count()
+                + obj.postLove.count()
+                + obj.postHaha.count()
+                + obj.postShock.count()
+            )
         boost = getattr(obj, "reaction_display_boost", 0) or 0
         return base + boost
 
     def get_total_comments(self, obj):
+        if "total_comments" in obj.__dict__:
+            return obj.__dict__["total_comments"]
         return obj.postComment.count()
+
+
+class FeedPostSerializer(serializers.ModelSerializer):
+    """Compact post payload for the web feed: no nested comments or extra counts."""
+
+    user = UserSerializer(read_only=True)
+    post_images = PostImageSerializer(many=True, read_only=True)
+    total_comments = serializers.SerializerMethodField()
+    total_reactions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Post
+        fields = [
+            "id",
+            "user",
+            "postContent",
+            "timestamp",
+            "post_images",
+            "total_comments",
+            "total_reactions",
+        ]
+
+    def get_total_comments(self, obj):
+        if "total_comments" in obj.__dict__:
+            return obj.__dict__["total_comments"]
+        return obj.postComment.count()
+
+    def get_total_reactions(self, obj):
+        d = obj.__dict__
+        if "total_likes" in d:
+            return (
+                (d.get("total_likes") or 0)
+                + (d.get("total_sads") or 0)
+                + (d.get("total_loves") or 0)
+                + (d.get("total_hahas") or 0)
+                + (d.get("total_shocks") or 0)
+                + (getattr(obj, "reaction_display_boost", 0) or 0)
+            )
+        return (
+            obj.post_like.count()
+            + obj.postSad.count()
+            + obj.postLove.count()
+            + obj.postHaha.count()
+            + obj.postShock.count()
+            + (getattr(obj, "reaction_display_boost", 0) or 0)
+        )
 
 
 # Reels Serializers
@@ -409,6 +527,124 @@ class ReelSerializer(serializers.ModelSerializer):
         if request and request.user.is_authenticated:
             return obj.reel_likes.filter(user=request.user).exists()
         return False
+
+
+class StorySerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+    media_url = serializers.SerializerMethodField()
+    preview_url = serializers.SerializerMethodField()
+    view_count = serializers.SerializerMethodField()
+    viewed_by_me = serializers.SerializerMethodField()
+    my_reaction = serializers.SerializerMethodField()
+    reaction_counts = serializers.SerializerMethodField()
+    reaction_list = serializers.SerializerMethodField()
+    is_owner = serializers.SerializerMethodField()
+    is_active = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Story
+        fields = [
+            "id",
+            "user",
+            "media_url",
+            "preview_url",
+            "media_type",
+            "caption",
+            "duration",
+            "created_at",
+            "expires_at",
+            "view_count",
+            "viewed_by_me",
+            "my_reaction",
+            "reaction_counts",
+            "reaction_list",
+            "is_owner",
+            "is_active",
+        ]
+        read_only_fields = fields
+
+    def _abs(self, url):
+        if not url:
+            return None
+        if url.startswith(("http://", "https://")):
+            return _ensure_media_https(url)
+        request = self.context.get("request")
+        if request:
+            return _ensure_media_https(request.build_absolute_uri(url))
+        return url
+
+    def get_media_url(self, obj):
+        return self._abs(obj.media.url) if obj.media else None
+
+    def get_preview_url(self, obj):
+        if obj.thumbnail:
+            return self._abs(obj.thumbnail.url)
+        return self.get_media_url(obj)
+
+    def get_viewed_by_me(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        if user.id == obj.user_id:
+            return True
+        viewed_ids = self.context.get("viewed_story_ids")
+        if viewed_ids is not None:
+            return obj.id in viewed_ids
+        return obj.view_records.filter(user=user).exists()
+
+    def get_view_count(self, obj):
+        """Only the story owner may see the aggregate view count."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user and user.is_authenticated and user.id == obj.user_id:
+            return obj.view_count
+        return None
+
+    def get_my_reaction(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return None
+        mine = self.context.get("my_reactions")
+        if mine is not None:
+            return mine.get(obj.id)
+        row = obj.reactions.filter(user=user).first()
+        return row.reaction_type if row else None
+
+    def get_reaction_counts(self, obj):
+        counts = {key: 0 for key, _ in STORY_REACTION_TYPES}
+        for reaction in obj.reactions.all():
+            if reaction.reaction_type in counts:
+                counts[reaction.reaction_type] += 1
+        return counts
+
+    def get_reaction_list(self, obj):
+        """Expose reactor identities only in the owner's story response."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or user.id != obj.user_id:
+            return []
+        return [
+            {
+                "user": {
+                    "id": reaction.user_id,
+                    "username": reaction.user.username,
+                    "first_name": reaction.user.first_name,
+                },
+                "reaction_type": reaction.reaction_type,
+                "created_at": reaction.created_at,
+            }
+            for reaction in obj.reactions.all()
+        ]
+
+    def get_is_owner(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return bool(user and user.is_authenticated and user.id == obj.user_id)
+
+    def get_is_active(self, obj):
+        return obj.is_active()
 
 
 class SocialMediaSearchSerializer(serializers.Serializer):
@@ -1729,22 +1965,34 @@ class ArtisanSkillSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'slug', 'description', 'icon', 'created_at']
 
 
+class ArtisanCustomSkillSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArtisanCustomSkill
+        fields = ['id', 'name', 'status', 'created_at']
+
+
 class ArtisanListItemSerializer(serializers.ModelSerializer):
     """Public artisan card for directory browse."""
     user_id = serializers.IntegerField(source='user.id', read_only=True)
     name = serializers.SerializerMethodField()
     avatar = serializers.SerializerMethodField()
     skills = ArtisanSkillSerializer(many=True, read_only=True)
+    custom_skills = serializers.SerializerMethodField()
     primary_skill = serializers.SerializerMethodField()
+    skill_label = serializers.SerializerMethodField()
     portfolio_preview = serializers.SerializerMethodField()
 
     class Meta:
         model = ArtisanProfile
         fields = [
             'id', 'user_id', 'name', 'avatar', 'country', 'state', 'city',
-            'skills_description', 'skills', 'primary_skill', 'is_active',
-            'portfolio_preview', 'updated_at',
+            'skills_description', 'skills', 'custom_skills', 'primary_skill', 'skill_label',
+            'is_active', 'portfolio_preview', 'updated_at',
         ]
+
+    def get_custom_skills(self, obj):
+        rows = obj.custom_skills.exclude(status=ArtisanCustomSkill.STATUS_REJECTED)
+        return [{'id': row.id, 'name': row.name, 'status': row.status} for row in rows]
 
     def get_name(self, obj):
         u = obj.user
@@ -1763,6 +2011,12 @@ class ArtisanListItemSerializer(serializers.ModelSerializer):
         skill = obj.skills.first()
         return ArtisanSkillSerializer(skill).data if skill else None
 
+    def get_skill_label(self, obj):
+        from network.artisan_skill_utils import artisan_public_skill_label
+
+        label = artisan_public_skill_label(obj)
+        return label or None
+
     def get_portfolio_preview(self, obj):
         photos = obj.work_photos.all()[:3]
         request = self.context.get('request')
@@ -1776,13 +2030,15 @@ class ArtisanListItemSerializer(serializers.ModelSerializer):
 
 
 class ExpertListSerializer(serializers.ModelSerializer):
-    """Public expert card for SuqSphere Hire directory."""
+    """Public expert card for 1448 Hire directory."""
     user_id = serializers.IntegerField(source='user.id', read_only=True)
     name = serializers.SerializerMethodField()
     avatar = serializers.SerializerMethodField()
     bio = serializers.SerializerMethodField()
     skills = ArtisanSkillBriefSerializer(many=True, read_only=True)
+    custom_skills = serializers.SerializerMethodField()
     primary_skill = serializers.SerializerMethodField()
+    skill_label = serializers.SerializerMethodField()
     hourly_rate = serializers.SerializerMethodField()
     availability = serializers.SerializerMethodField()
     rating = serializers.SerializerMethodField()
@@ -1799,7 +2055,8 @@ class ExpertListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'user_id', 'name', 'avatar', 'bio', 'country', 'state', 'city',
             'latitude', 'longitude', 'distance_km',
-            'phone', 'email', 'skills', 'primary_skill', 'hourly_rate', 'availability',
+            'phone', 'email', 'skills', 'custom_skills', 'primary_skill', 'skill_label',
+            'hourly_rate', 'availability',
             'rating', 'review_count', 'completed_jobs', 'is_verified', 'is_active',
             'portfolio_preview', 'skills_description', 'created_at',
         ]
@@ -1832,11 +2089,21 @@ class ExpertListSerializer(serializers.ModelSerializer):
         """Artisan about text — independent from social profile (User.about)."""
         return (obj.skills_description or '').strip()
 
+    def get_custom_skills(self, obj):
+        rows = obj.custom_skills.exclude(status=ArtisanCustomSkill.STATUS_REJECTED)
+        return [{'id': row.id, 'name': row.name, 'status': row.status} for row in rows]
+
     def get_primary_skill(self, obj):
         skill = obj.skills.first()
         if skill:
             return ArtisanSkillBriefSerializer(skill).data
         return None
+
+    def get_skill_label(self, obj):
+        from network.artisan_skill_utils import artisan_public_skill_label
+
+        label = artisan_public_skill_label(obj)
+        return label or None
 
     def get_hourly_rate(self, obj):
         sp = self._service_profile(obj)
@@ -1987,6 +2254,7 @@ class ArtisanWorkVideoSerializer(serializers.ModelSerializer):
 class ArtisanProfileSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
     skills = ArtisanSkillSerializer(many=True, read_only=True)
+    custom_skills = ArtisanCustomSkillSerializer(many=True, read_only=True)
     skill_ids = serializers.PrimaryKeyRelatedField(
         many=True, queryset=ArtisanSkill.objects.all(), write_only=True, required=False
     )
@@ -1998,7 +2266,7 @@ class ArtisanProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'user', 'country', 'state', 'city', 'latitude', 'longitude',
             'email', 'phone',
-            'skills_description', 'skills', 'skill_ids', 'is_active',
+            'skills_description', 'skills', 'custom_skills', 'skill_ids', 'is_active',
             'work_photos', 'work_videos', 'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at']
